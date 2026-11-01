@@ -12,7 +12,13 @@ export function Composeur({ departementId, desactive, jetonInitial }: { departem
   const zone = useRef<HTMLTextAreaElement>(null);
   // Jeton d'envoi : renouvelé après chaque envoi réussi ; un renvoi du même formulaire est ignoré.
   const [jeton, setJeton] = useState(jetonInitial);
-  useEffect(() => { if (!enCours && !etat.erreur && zone.current?.value) { zone.current.value = ""; setJeton(crypto.randomUUID()); } }, [enCours, etat]);
+  // Après chaque envoi terminé (réussi ou non), nouveau jeton : le message suivant ne peut jamais
+  // être pris pour un doublon. La zone n'est vidée qu'en cas de succès.
+  useEffect(() => {
+    if (!etat.envoye) return;
+    setJeton(crypto.randomUUID());
+    if (!etat.erreur && zone.current) zone.current.value = "";
+  }, [etat]);
   return (
     <form ref={form} action={action} className="rounded-xl border border-border bg-card p-2 focus-within:border-primary/60 focus-within:shadow-[0_0_0_3px_var(--c-primary-soft)]">
       <input type="hidden" name="departement" value={departementId} />

@@ -9,7 +9,7 @@ import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
-export interface EtatFormulaire { erreur?: string }
+export interface EtatFormulaire { erreur?: string; envoye?: number }
 
 const texte = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -50,13 +50,15 @@ export async function reprendreAction(f: FormData) {
 export async function envoyerMessageAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
   const user = await requireUser();
   try {
-    await envoyerMessage(user, texte(f, "departement"), texte(f, "contenu"), undefined, texte(f, "jeton"));
+    const enregistre = await envoyerMessage(user, texte(f, "departement"), texte(f, "contenu"), undefined, texte(f, "jeton"));
+    // Jamais de perte silencieuse : un envoi pris pour un doublon le dit.
+    if (!enregistre) return { erreur: "Ce message était déjà enregistré : l'envoi en double a été ignoré.", envoye: Date.now() };
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;
   }
   revalidatePath("/", "layout");
-  return {};
+  return { envoye: Date.now() };
 }
 
 export async function validerProfilAction(f: FormData) {

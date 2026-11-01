@@ -115,7 +115,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
               <ol className="list-decimal space-y-0.5 pl-5 text-text-2">{questionsEnAttente.map((q, i) => <li key={i}>{q}</li>)}</ol>
             </div>
           )}
-          <Composeur departementId={d.id} desactive={d.suspendu} jetonInitial={randomUUID()} />
+          <Composeur key={messages.length} departementId={d.id} desactive={d.suspendu} jetonInitial={randomUUID()} />
           {d.suspendu && <p className="mt-2 text-xs text-danger">Direction suspendue : reprenez-la pour converser.</p>}
         </div>
       </section>
