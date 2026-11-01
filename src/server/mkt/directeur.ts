@@ -200,7 +200,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       const r = await llm().json<{ ce_qui_a_fonctionne: string[]; ce_qui_na_pas_fonctionne: string[]; incertain: string[]; recommandations: string[] }>({
         systeme: `${DIRECTEUR()}\n\nTu fais le bilan d'une campagne terminée : compare les hypothèses du plan aux résultats chiffrés, sans inventer de chiffre. ${camp.simulation ? "Les résultats viennent du SIMULATEUR : dis-le, ce n'est pas une preuve de marché." : ""}`,
         schema: obj({ ce_qui_a_fonctionne: arr(S, 5), ce_qui_na_pas_fonctionne: arr(S, 5), incertain: arr(S, 5), recommandations: arr(S, 5) }), maxTokens: 1500, prioritaire: true,
-        messages: [{ role: "user", content: `Campagne « ${camp.nom} » (${camp.objectif}), ${camp.duree_jours} jours, ${Number(camp.budget_quotidien_cents) / 100} €/jour.\nCiblage : ${JSON.stringify(camp.ciblage)}\nHypothèses du plan : ${JSON.stringify(camp.hypotheses ?? [])}\nRésultats : ${JSON.stringify(t)}` }],
+        messages: [{ role: "user", content: `Campagne « ${camp.nom} » (${camp.objectif}), ${camp.duree_jours} jours prévus, ${Number(camp.budget_quotidien_cents) / 100} €/jour.\nFin : ${camp.statut === "terminee" ? "durée atteinte" : `arrêtée au jour ${camp.jour_simule} — ${camp.motif_statut}`} (cause exacte, ne la devine pas).\nCiblage : ${JSON.stringify(camp.ciblage)}\nHypothèses du plan : ${JSON.stringify(camp.hypotheses ?? [])}\nRésultats : ${JSON.stringify(t)}` }],
       });
       return { sortie: r.data, jetons: r.jetons, modele: r.modele };
     });
