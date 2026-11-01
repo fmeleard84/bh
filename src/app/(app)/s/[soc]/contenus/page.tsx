@@ -1,11 +1,12 @@
 import { redirect } from "next/navigation";
-import { Check, FileText, X } from "lucide-react";
+import { CalendarDays, Check, FileText, X } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { departementParSociete, peutGerer } from "@/server/mkt/departements";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CalendrierEditorial, type Sujet } from "@/components/mkt/calendrier-editorial";
 import { EtatVide } from "@/components/ui/etat-vide";
 import { deciderContenuAction } from "../../../mkt-actions";
 
@@ -17,10 +18,19 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, contenus] = await Promise.all([
+  const [gerer, contenus, sujets, connexion] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, (sql) => sql`select * from mkt.contenus where departement_id = ${d.id} order by statut = 'a_valider' desc, canal, cree_le`),
+    asUser(user.id, (sql) => sql`select * from mkt.commandes_editoriales where departement_id = ${d.id} and statut <> 'refusee' order by semaine, cree_le`),
+    asUser(user.id, async (sql) => (await sql`select x.mode, x.compte_externe, x.libelle,
+        (select l.contenu->'donnees'->'formats_a_activer' from mkt.livrables l join mkt.missions m on m.id = l.mission_id
+          where m.departement_id = ${d.id} and m.contexte->>'agent_slug' = 'editorial-manager' and l.statut = 'accepte' order by l.cree_le desc limit 1) as a_activer,
+        (select m.contexte->'redaction'->'etat'->'formats_actifs' from mkt.missions m where m.departement_id = ${d.id} and m.contexte->>'agent_slug' = 'editorial-manager' order by m.cree_le desc limit 1) as formats
+      from mkt.connexions x where x.departement_id = ${d.id} and x.fournisseur = 'redaction' limit 1`)[0]),
   ]);
+  const formatsActifs = (connexion?.formats as { format: string; autonomie?: string }[] | null) ?? [];
+  const autoPublication = formatsActifs.some((f) => f.format === "article" && f.autonomie === "auto");
+  const aActiver = (connexion?.a_activer as { format: string; raison: string }[] | null) ?? [];
   const aValider = contenus.filter((c) => c.statut === "a_valider").length;
   return (
     <div className="space-y-6">
@@ -28,6 +38,27 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
         <h1 className="text-3xl font-semibold tracking-tight">Contenus</h1>
         <p className="mt-1 text-text-2">{aValider ? `${aValider} contenu${aValider > 1 ? "s" : ""} à valider. ` : ""}Rédigés par le Copywriter à partir de la stratégie ; chaque chiffre vient d'une source. Valider un contenu ne le publie pas.</p>
       </header>
+      {(sujets.length > 0 || connexion) && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center gap-2"><CalendarDays size={18} className="text-primary" /> Calendrier éditorial
+              {connexion?.mode === "simulation" && <Badge variant="simulation">Rédaction simulée</Badge>}</CardTitle>
+            <CardDescription>
+              Bâti par le Responsable éditorial à partir de la stratégie. Les sujets approuvés sont commandés à la Rédaction{connexion ? ` (${connexion.libelle})` : ""}, qui écrit, vérifie, décline et publie.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {aActiver.length > 0 && (
+              <div className="rounded-md border border-violet/40 bg-violet/5 p-3 text-sm">
+                <div className="font-medium">Formats que le Responsable éditorial recommande d'activer dans la Rédaction</div>
+                <ul className="mt-1 list-disc pl-5 text-text-2">{aActiver.map((x) => <li key={x.format}><span className="font-medium">{x.format}</span> : {x.raison}</li>)}</ul>
+              </div>
+            )}
+            {sujets.length === 0 ? <p className="text-sm text-muted-foreground">Le Responsable éditorial prépare le calendrier.</p>
+              : <CalendrierEditorial sujets={sujets as unknown as Sujet[]} gerer={gerer} autoPublication={autoPublication} />}
+          </CardContent>
+        </Card>
+      )}
       {contenus.length === 0 ? (
         <EtatVide icone={<FileText />} titre="Pas encore de contenu" texte="Le Copywriter rédige les messages et contenus dès que la stratégie est validée." />
       ) : (

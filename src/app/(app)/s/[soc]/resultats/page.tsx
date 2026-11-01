@@ -30,6 +30,8 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
                              bool_or(simulation) as simulation
                       from mkt.budget_mouvements where departement_id = ${d.id} group by canal order by canal`,
     rapports: await sql`select periode, chiffres, cree_le from mkt.rapports where departement_id = ${d.id} order by cree_le desc limit 6`,
+    editorial: await sql`select titre, url, vues_30j, publie_le, statut, canal from mkt.commandes_editoriales where departement_id = ${d.id} and statut in ('publiee', 'a_relire', 'en_production', 'envoyee') order by publie_le desc nulls last, cree_le desc limit 12`,
+    connexionRedaction: (await sql`select mode from mkt.connexions where departement_id = ${d.id} and fournisseur = 'redaction' limit 1`)[0],
     apprentissages: await sql`select a.*, c.nom from mkt.apprentissages a left join mkt.campagnes c on c.id = a.campagne_id where a.departement_id = ${d.id} order by a.cree_le desc`,
   }));
   const s = r.strategie?.contenu as DonneesStrategie | undefined;
@@ -60,6 +62,20 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
         <Card className="border-dashed border-violet/50"><CardHeader><CardTitle className="flex items-center gap-2">Simulé <Badge variant="simulation">Simulation</Badge></CardTitle><CardDescription>Simulateur LinkedIn : valide le fonctionnement, pas le marché</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.simule.dep)} /><Chiffre libelle="Leads" valeur={r.simule.leads} /><Chiffre libelle="Qualifiés" valeur={q(true)} /></CardContent></Card>
       </div>
+      {r.editorial.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle className="flex items-center gap-2">Éditorial {r.connexionRedaction?.mode === "simulation" && <Badge variant="simulation">Rédaction simulée</Badge>}</CardTitle>
+            <CardDescription>{r.editorial.filter((x) => x.statut === "publiee").length} sujet(s) commandé(s) publié(s). Les vues ne sont affichées que lorsqu'elles sont mesurées article par article.</CardDescription></CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-sm"><thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2">Sujet</th><th>Canal</th><th>État</th><th className="text-right">Vues 30 j</th></tr></thead>
+              <tbody className="divide-y divide-border">{r.editorial.map((x, i) => (
+                <tr key={i}><td className="py-2">{x.url ? <a href={x.url} target="_blank" rel="noreferrer" className="text-primary underline">{x.titre}</a> : x.titre}</td><td className="text-text-2">{x.canal}</td>
+                  <td>{x.statut === "publiee" ? `publié le ${new Date(x.publie_le).toLocaleDateString("fr-FR")}` : x.statut === "a_relire" ? "à relire" : "en production"}</td>
+                  <td className="text-right tabular-nums">{x.statut === "publiee" ? (x.vues_30j ?? "non mesuré") : "—"}</td></tr>
+              ))}</tbody></table>
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader><CardTitle className="flex items-center gap-2"><Lightbulb size={16} className="text-primary" /> Bilans et apprentissages</CardTitle></CardHeader>
         <CardContent className="space-y-4 text-sm">

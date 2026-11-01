@@ -12,6 +12,7 @@ import { signaler } from "./evenements";
 import { controlerStrategie, montantMensuel, proposerStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondLinkedin, proposerCampagnes } from "./campagnes";
+import { controlerCalendrier, proposerCalendrier, type EtatMedia } from "./redaction";
 
 /**
  * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
@@ -39,7 +40,7 @@ const S = { type: "string", maxLength: 800 };
 
 export interface Brief { objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; contexte_entreprise: string; annexes?: string }
 
-const DECIDE_PAR_LE_PROPRIETAIRE = new Set(["marketing-strategist", "copywriter", "linkedin-ads-expert", "lead-generation-expert"]);
+const DECIDE_PAR_LE_PROPRIETAIRE = new Set(["marketing-strategist", "copywriter", "linkedin-ads-expert", "lead-generation-expert", "editorial-manager"]);
 
 function texteBrief(b: Brief): string {
   return [
@@ -219,6 +220,11 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null)];
       return { ...c, ok: problemes.length === 0, problemes };
     }
+    if (v.slug === "editorial-manager") {
+      const r = (m.contexte as { redaction?: { etat: EtatMedia }; canaux_strategie?: string[] });
+      const problemes = r.redaction ? [...c.problemes, ...controlerCalendrier(l, r.redaction.etat, r.canaux_strategie ?? [])] : c.problemes;
+      return { ...c, ok: problemes.length === 0, problemes };
+    }
     if (v.slug === "copywriter") {
       const problemes = [...c.problemes, ...controlerContenus(l, corpus)];
       return { ...c, ok: problemes.length === 0, problemes };
@@ -337,6 +343,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, livrable);
   // Plan LinkedIn accepté : campagnes proposées, chacune avec sa demande de dépense au propriétaire.
   if (accepte && v.slug === "linkedin-ads-expert") await proposerCampagnes(sql, m, livrable);
+  if (accepte && v.slug === "editorial-manager") await proposerCalendrier(sql, m, livrable);
   const c = cible as Awaited<ReturnType<typeof controlerCible>> | null;
   if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);

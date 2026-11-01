@@ -22,7 +22,7 @@ export interface Activite {
   directeur_travaille: boolean;
   attend_proprietaire: boolean;
   /** Ce que le directeur attend : une réponse, la validation du profil, la décision sur la stratégie. */
-  attend: "reponse" | "profil" | "strategie" | "depense" | null;
+  attend: "reponse" | "profil" | "strategie" | "depense" | "calendrier" | null;
   questions: number;
   dernier_message: { contenu: string; cree_le: Date } | null;
   missions: MissionActive[];
@@ -102,7 +102,8 @@ export async function activite(sql: Tx, departementId: string): Promise<Activite
   const [demande] = await sql`select 1 from mkt.decisions where departement_id = ${departementId} and type = 'demander_validation_profil'`;
   const [valide] = await sql`select 1 from mkt.profils where departement_id = ${departementId} and valide_le is not null`;
   const [camp] = await sql`select 1 from mkt.campagnes where departement_id = ${departementId} and statut = 'proposee' limit 1`;
-  const quoi: Activite["attend"] = strat?.statut === "proposee" ? "strategie" : camp ? "depense" : demande && !valide ? "profil" : attend && dir.n === 0 ? "reponse" : null;
+  const [cal] = await sql`select 1 from mkt.commandes_editoriales where departement_id = ${departementId} and statut = 'proposee' limit 1`;
+  const quoi: Activite["attend"] = strat?.statut === "proposee" ? "strategie" : camp ? "depense" : cal ? "calendrier" : demande && !valide ? "profil" : attend && dir.n === 0 ? "reponse" : null;
   return {
     directeur_travaille: dir.n > 0,
     attend_proprietaire: !!quoi && dir.n === 0,

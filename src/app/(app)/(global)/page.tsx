@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, CircleHelp, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus, Target, UserCheck } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleHelp, FileText, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus, Target, UserCheck } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { departementsVisibles } from "@/server/mkt/departements";
@@ -41,7 +41,8 @@ export default async function Direction() {
           and not exists (select 1 from mkt.profils x where x.departement_id = d.id and x.valide_le is not null) as profil_a_valider,
         (select count(*)::int from mkt.contenus x where x.departement_id = d.id and x.statut = 'a_valider') as contenus_a_valider,
         (select count(*)::int from mkt.propositions_cibles x where x.departement_id = d.id and x.statut = 'proposee') as cibles_a_creer,
-        (select count(*)::int from mkt.campagnes x where x.departement_id = d.id and x.statut = 'proposee') as campagnes_a_approuver
+        (select count(*)::int from mkt.campagnes x where x.departement_id = d.id and x.statut = 'proposee') as campagnes_a_approuver,
+        (select count(*)::int from mkt.commandes_editoriales x where x.departement_id = d.id and x.statut = 'proposee') as sujets_a_approuver
       from hub.societes s left join mkt.departements d on d.societe_code = s.code
       order by s.nom`),
     departementsVisibles(user.id),
@@ -52,6 +53,7 @@ export default async function Direction() {
   const decisions = liste.flatMap((s) => [
     s.strategie_a_valider && { societe: s, n: 1, icone: <Target />, quoi: "stratégie d'acquisition à valider", lien: `/s/${s.code}/strategie` },
     s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <UserCheck />, quoi: "profil de l'entreprise à valider (le directeur a ce qu'il lui faut)", lien: `/s/${s.code}/direction` },
+    s.sujets_a_approuver && { societe: s, n: s.sujets_a_approuver, icone: <FileText />, quoi: s.sujets_a_approuver > 1 ? "sujets du calendrier éditorial à approuver" : "sujet du calendrier éditorial à approuver", lien: `/s/${s.code}/contenus` },
     s.campagnes_a_approuver && { societe: s, n: s.campagnes_a_approuver, icone: <Target />, quoi: s.campagnes_a_approuver > 1 ? "campagnes LinkedIn : dépense à approuver" : "campagne LinkedIn : dépense à approuver", lien: `/s/${s.code}/campagnes` },
     s.contenus_a_valider && { societe: s, n: s.contenus_a_valider, icone: <PenLine />, quoi: s.contenus_a_valider > 1 ? "contenus rédigés par le Copywriter à valider" : "contenu rédigé par le Copywriter à valider", lien: `/s/${s.code}/contenus` },
     s.cibles_a_creer && { societe: s, n: s.cibles_a_creer, icone: <Target />, quoi: "cible de prospection proposée, à créer", lien: `/s/${s.code}/equipe` },

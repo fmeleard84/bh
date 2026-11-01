@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import { sysSql } from "../db";
+import { synchroniserRedaction } from "./redaction";
 import type { SessionUser } from "../auth";
 import { journaliser } from "./audit";
 import type { Livrable } from "./controles";
@@ -316,8 +317,10 @@ export function texteRapport(c: Record<string, unknown>): string {
  * Agenda des directions (toutes les minutes) : journées de simulation, rapport hebdomadaire des
  * directions actives (intervalle réglable par MKT_RAPPORT_HEURES, 168 h par défaut).
  */
-export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; rapports: number }> {
+export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; rapports: number; editorial: { envoyees: number; suivies: number; publiees: number } }> {
   const journees = await avancerSimulations(sql);
+  // Pôle éditorial : commandes approuvées envoyées à la Rédaction, suivi de production et de publication.
+  const editorial = await synchroniserRedaction(sql).catch((e) => { console.error("rédaction", e); return { envoyees: 0, suivies: 0, publiees: 0 }; });
   for (const c of await sql`select id from mkt.campagnes where statut in ('terminee', 'en_pause') and not exists
                               (select 1 from mkt.budget_mouvements y where y.reference = 'campagne:' || mkt.campagnes.id || ':fin')`) {
     await libererReliquat(sql, c.id);
@@ -333,5 +336,5 @@ export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; r
                           on conflict do nothing returning id`;
     if (r) { await signaler(d.id, "rapport_hebdo", { rapport_id: r.id }, sql); rapports++; }
   }
-  return { journees, rapports };
+  return { journees, rapports, editorial };
 }

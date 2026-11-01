@@ -10,6 +10,7 @@ import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, refuserCampagne } from "@/server/mkt/campagnes";
+import { deciderSujets } from "@/server/mkt/redaction";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
 export interface EtatFormulaire { erreur?: string; envoye?: number }
@@ -125,6 +126,21 @@ export async function deciderCampagneAction(_: EtatFormulaire, f: FormData): Pro
     if (d === "approuver") await approuverCampagne(user, id);
     else if (d === "refuser") await refuserCampagne(user, id, texte(f, "motif"));
     else if (d === "arreter") await arreterCampagne(user, id);
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Calendrier éditorial : les sujets cochés sont approuvés (envoyés à la Rédaction par l'agenda) ou refusés. */
+export async function deciderSujetsAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const ids = f.getAll("sujet").map(String).filter(Boolean);
+  if (!ids.length) return { erreur: "Cochez au moins un sujet." };
+  try {
+    await deciderSujets(user, ids, texte(f, "decision") === "approuvee" ? "approuvee" : "refusee");
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;

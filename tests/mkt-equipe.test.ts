@@ -15,7 +15,8 @@ describe("équipe : règles", () => {
   it("chaque canal appelle ses spécialistes", () => {
     expect(specialistesPourCanal("LinkedIn Ads (campagnes sponsorisées)").sort()).toEqual(["copywriter", "linkedin-ads-expert"]);
     expect(specialistesPourCanal("Prospection directe ciblée (email et LinkedIn)").sort()).toEqual(["copywriter", "lead-generation-expert"]);
-    expect(specialistesPourCanal("Contenu : baromètres sectoriels")).toEqual(["copywriter"]);
+    expect(specialistesPourCanal("Contenu : baromètres sectoriels")).toEqual(["editorial-manager", "copywriter"]);
+    expect(specialistesPourCanal("Salons professionnels")).toEqual(["copywriter"]);
   });
   it("un chiffre d'un contenu doit exister dans les sources", () => {
     expect(chiffres("Constat à 350 € HT, 1 200 clients, 15 %")).toEqual(["350", "1200", "15"]);
@@ -76,10 +77,10 @@ describe.skipIf(!ADMIN_URL)("mkt : équipe recrutée après la stratégie (lot L
   it("le directeur recrute selon les canaux ; le Copywriter rédige ; un chiffre inventé est renvoyé ; le contenu arrive à valider", async () => {
     await signaler(dep, "strategie_validee", {}, b.sql);
     await traiter("w", b.sql); // tour : recrutement
-    const missions = await b.sql`select cle, contexte->>'agent_slug' as agent from mkt.missions where departement_id = ${dep} and type = 'agent'`;
-    expect(missions.map((m) => m.agent)).toEqual(["copywriter"]);
+    const missions = await b.sql`select id, cle, contexte->>'agent_slug' as agent from mkt.missions where departement_id = ${dep} and type = 'agent' order by agent`;
+    expect(missions.map((m) => m.agent)).toEqual(["copywriter", "editorial-manager"]);
     expect(missions[0].cle).toBe("equipe-copywriter-v1");
-    await traiter("w", b.sql);
+    await traiter("w", b.sql, missions[0].id);
     const l = await b.sql`select version, controles from mkt.livrables l join mkt.missions m on m.id = l.mission_id where m.cle = 'equipe-copywriter-v1' order by version`;
     expect(l[0].controles.problemes.join(" ")).toMatch(/37/);
     expect(l.at(-1)!.controles.ok).toBe(true);
@@ -91,6 +92,6 @@ describe.skipIf(!ADMIN_URL)("mkt : équipe recrutée après la stratégie (lot L
     // Recrutement idempotent : un nouveau tour ne recrute pas une seconde fois.
     await signaler(dep, "message_proprietaire", {}, b.sql);
     await traiter("w", b.sql);
-    expect((await b.sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and type = 'agent'`)[0].n).toBe(1);
+    expect((await b.sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and type = 'agent'`)[0].n).toBe(2);
   });
 });

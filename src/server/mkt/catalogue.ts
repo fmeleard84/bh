@@ -134,6 +134,21 @@ export const CATALOGUE: DefinitionAgent[] = [
     plafonds: { pas: 30, jetons: 250_000, duree_s: 1500, tours_outils: 2, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
+  {
+    slug: "editorial-manager", version: "1.0.0", nom: "Responsable éditorial", categorie: "Contenu",
+    specialite: "Calendrier éditorial relié à la stratégie, commandé à la Rédaction (articles, déclinaisons, vidéos courtes)",
+    competences: ["ligne éditoriale", "calendrier", "angles", "choix des formats", "lecture de l'audience"],
+    outils: ["lire_page", "recherche_web"],
+    donnees: obj({
+      calendrier: arr(obj({
+        semaine: N, titre: T(110), angle: T(300), pourquoi: T(300), canal: T(120), segment: T(120),
+        formats: arr(T(30), 4), indicateur: T(120),
+      }), 8),
+      formats_a_activer: arr(obj({ format: T(30), raison: T(300) }), 3),
+    }),
+    plafonds: { pas: 30, jetons: 250_000, duree_s: 1500, tours_outils: 4, min_lectures: 0 },
+    politique: { escalade_proprietaire: false },
+  },
 ];
 
 /**

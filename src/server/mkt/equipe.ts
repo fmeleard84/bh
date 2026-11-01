@@ -11,6 +11,7 @@ import { signaler } from "./evenements";
 import { creerMission } from "./orchestrateur";
 import type { DonneesStrategie } from "./strategie";
 import { FACETTES } from "./simulateur-linkedin";
+import { clientRedaction, connexionRedaction, texteEtat } from "./redaction";
 
 /**
  * Équipe (lot L7). Une fois la stratégie validée, le directeur recrute les spécialistes que ses
@@ -26,6 +27,7 @@ export function specialistesPourCanal(canal: string): string[] {
   const r = new Set<string>();
   if (/linkedin/.test(c) && /(ads|publicit|sponsor|annonce|payant|campagne)/.test(c)) r.add("linkedin-ads-expert");
   if (/(prospection|outbound|e-?mail|direct|abm|account|appel|phoning|t[ée]l[ée]phon|social selling|linkedin)/.test(c) && !r.has("linkedin-ads-expert")) r.add("lead-generation-expert");
+  if (/(contenu|blog|seo|inbound|article|[ée]dito|barom[eè]tre|newsletter|vid[ée]o|short|organique|guide|livre blanc|content)/.test(c)) r.add("editorial-manager");
   r.add("copywriter");
   return [...r];
 }
@@ -34,6 +36,7 @@ const TITRES: Record<string, string> = {
   "copywriter": "Messages et contenus de la stratégie",
   "lead-generation-expert": "Cible de prospection directe",
   "linkedin-ads-expert": "Plan de campagne LinkedIn Ads",
+  "editorial-manager": "Calendrier éditorial commandé à la Rédaction",
 };
 
 /** Recrute l'équipe de la stratégie validée (une fois par version de stratégie). Renvoie les missions créées. */
@@ -58,17 +61,29 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
     if (deja) continue;
     const v = await versionPubliee(slug, sql);
     if (!v) continue; // spécialiste pas encore au catalogue (ex. LinkedIn Ads avant le lot L9)
+    // Responsable éditorial : l'état de la Rédaction est lu maintenant et figé dans la mission
+    // (le brief et les contrôles s'appuient sur la même photo).
+    let redaction: { media: string; mode: string; etat: unknown; texte: string } | null = null;
+    if (slug === "editorial-manager") {
+      const cx = await connexionRedaction(sql, dep);
+      const etat = await clientRedaction().etat(cx.media);
+      redaction = { media: cx.media, mode: cx.mode, etat, texte: texteEtat(etat, cx.mode) };
+    }
     const brief = {
       objectif: slug === "copywriter" ? `Rédiger les messages et contenus pour les canaux : ${canaux.join(", ")}.`
         : slug === "lead-generation-expert" ? "Proposer la cible de prospection directe, sourçable dans SIRENE, conforme à la stratégie."
+        : slug === "editorial-manager" ? `Bâtir le calendrier éditorial des 4 prochaines semaines, commandé à la Rédaction, pour les canaux : ${canaux.join(", ")}.`
         : "Préparer le plan de campagne LinkedIn Ads conforme à la stratégie et à son plafond budgétaire.",
       perimetre: `Stratégie v${s.version} validée ; canaux concernés : ${canaux.join(", ")}.`,
-      questions_cles: slug === "copywriter" ? ["Quel premier message pour chaque canal, et quelle variante à tester ?"] : [],
+      questions_cles: slug === "copywriter" ? ["Quel premier message pour chaque canal, et quelle variante à tester ?"]
+        : slug === "editorial-manager" ? ["Quels sujets font avancer les segments prioritaires vers une demande de diagnostic ou un rendez-vous ?", "Quels formats pour quel canal ?"] : [],
       criteres: slug === "copywriter" ? ["un contenu par canal concerné, avec une variante pour les messages clés", "aucun chiffre absent des sources"]
         : slug === "lead-generation-expert" ? ["codes NAF réels et justifiés", "volume compté dans SIRENE", "2 comptes exemples vérifiés au registre"]
+        : slug === "editorial-manager" ? ["4 à 8 sujets sur 4 semaines, reliés à un segment et à un canal de la stratégie", "aucun doublon d'un article déjà publié", "formats pris dans la liste de la Rédaction", "indicateur de résultat"]
         : ["budget dans le plafond du canal", "règles d'arrêt chiffrées"],
       contexte_entreprise: profilTexte,
-      annexes: slug === "linkedin-ads-expert"
+      annexes: slug === "editorial-manager" ? `${annexeStrategie}\n\n<source url="redaction:${redaction!.media}">\n${redaction!.texte}\n</source>`
+        : slug === "linkedin-ads-expert"
         ? `${annexeStrategie}\n\nPlafond mensuel du canal LinkedIn : ${(d.canaux_retenus ?? []).filter((c) => /linkedin/i.test(c.canal)).map((c) => `${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nFacettes disponibles sur la plateforme (orthographe exacte) :\n${Object.entries(FACETTES).map(([k, v]) => `- ${k} : ${v.join(" | ")}`).join("\n")}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`
         : annexeStrategie,
     };
@@ -76,7 +91,9 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
                             values (${dep}, ${v.id}, ${TITRES[slug] ?? slug}, ${`stratégie v${s.version} : ${canaux.join(", ")}`}) returning id`;
     crees.push(await creerMission({
       departementId: dep, type: "agent", titre: TITRES[slug] ?? slug, cle, affectationId: aff.id, brief, criteres: brief.criteres, outils: v.outils,
-      contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version, sources_internes: internes, strategie_id: s.id, canaux },
+      contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version, strategie_id: s.id, canaux,
+                  sources_internes: redaction ? [...internes, `redaction:${redaction.media}`] : internes,
+                  ...(redaction ? { redaction: { media: redaction.media, mode: redaction.mode, etat: redaction.etat }, canaux_strategie: (d.canaux_retenus ?? []).map((c) => c.canal) } : {}) },
       plafonds: { pas: v.plafonds.pas, jetons: v.plafonds.jetons, duree_s: v.plafonds.duree_s }, enFile: true, acteur,
     }, sql));
   }
