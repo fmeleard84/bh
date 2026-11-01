@@ -1,0 +1,36 @@
+# Guide d'utilisation : la direction marketing IA
+
+Une direction marketing par société. Un directeur IA la pilote, avec une équipe de spécialistes.
+Vous décidez ; rien ne se dépense ni ne se publie sans votre accord explicite.
+
+## Le parcours (vue d'ensemble de la société)
+
+En tête de la vue d'ensemble, six étapes montrent où en est la direction, et un encadré « À vous »
+dit ce qui vous attend, avec le bouton qui y mène. C'est le seul endroit à regarder pour savoir quoi faire.
+
+| Étape | Ce qui se passe | Ce que vous faites |
+|---|---|---|
+| 1. Profil | Le directeur vous interroge (au plus 9 questions), complète le profil de l'entreprise. | Répondre dans **Conversation**, puis **Valider ce profil**. |
+| 2. Audit | Trois études : offre, marché, concurrence. | Rien : suivez l'activité en direct. |
+| 3. Stratégie | Le stratège choisit les canaux et les moyens (prospection, Rédaction, LinkedIn Ads, Google Ads, publicité ChatGPT), chiffre l'entonnoir. | **Valider** ou **demander des modifications** (onglet Stratégie). |
+| 4. Équipe et plans | Les spécialistes retenus préparent leurs plans. | Valider les messages, choisir les sujets éditoriaux, créer la cible de prospection, approuver la dépense de chaque campagne. |
+| 5. Exécution | Campagnes lancées et suivies jour par jour (règles d'arrêt automatiques) ; sujets produits et publiés par la Rédaction ; prospection. | Faire avancer vos leads (rendez-vous, démo, client). |
+| 6. Résultats et pilotage | Chaque mois, l'Analyste de performance confronte objectifs et réalisé, propose des réallocations. | Appliquer ou refuser les réallocations (onglet Résultats). |
+
+## Les onglets
+
+- **Conversation** : parler au directeur ; profil de l'entreprise à droite.
+- **Stratégie** : la stratégie proposée ou validée, ses canaux, les moyens de chaque canal, l'entonnoir et les réserves éventuelles du directeur.
+- **Équipe** : les spécialistes recrutés, leurs missions, la cible de prospection proposée.
+- **Contenus** : le calendrier éditorial (cochez les sujets à commander à la Rédaction) et les messages du Copywriter à valider.
+- **Campagnes** : une carte par campagne (LinkedIn Ads, Google Ads, publicité ChatGPT) avec ciblage, créations, visuels, budget et règles d'arrêt ; **Approuver la dépense** ou **Refuser** ; **Arrêter** à tout moment.
+- **Leads** : de la première prise de contact au client. Les leads arrivent des campagnes, des réponses « intéressé » à la prospection, ou de vos ajouts. Choisissez l'étape et enregistrez ; indiquez la valeur mensuelle quand un lead devient client.
+- **Résultats** : objectifs de la stratégie, entonnoir prévu face au réel, analyse de performance, réel et simulé (jamais additionnés), audience du site (Umami), éditorial, bilans et apprentissages.
+
+## À savoir
+
+- **Simulation** : les régies publicitaires sont simulées tant que leur connecteur réel n'est pas branché. Tout ce qui en sort porte le badge « Simulation » : cela valide le fonctionnement, pas le marché.
+- **Publication** : la Rédaction publie selon le réglage de chaque média. Isoligne publie automatiquement après les contrôles de la Rédaction : un sujet commandé part en ligne.
+- **Budget** : chaque canal a un plafond mensuel fixé par la stratégie validée ; aucune dépense ne le dépasse, et chaque campagne demande votre approbation.
+- **Chiffres** : les chiffres des rapports, des analyses et de l'entonnoir sont calculés par la plateforme, jamais inventés par le modèle.
+- **Recommencer** : le bouton « Recommencer » (vue d'ensemble) efface la direction de la société pour repartir de zéro.
