@@ -66,7 +66,7 @@ describe.skipIf(!ADMIN_URL)("mkt : campagne LinkedIn de bout en bout, en simulat
   const vider = async () => { for (let i = 0; i < 40 && (await traiter("w", b.sql)); i++); };
 
   beforeAll(async () => {
-    process.env.MKT_SIM_MINUTES_PAR_JOUR = "0";
+    process.env.MKT_SIM_MINUTES_PAR_JOUR = "0.5"; // fractionnaire, comme en aperçu
     process.env.MKT_RAPPORT_HEURES = "1";
     brancherReveil(async () => {});
     brancherLLM(fauxLLM);
@@ -111,7 +111,15 @@ describe.skipIf(!ADMIN_URL)("mkt : campagne LinkedIn de bout en bout, en simulat
     expect(actions.map((r) => r.capacite)).toEqual(["creer_brouillon", "activer"]);
     const [res] = await b.sql`select montant_cents::int from mkt.budget_mouvements where reference = ${`campagne:${c.id}`} and type = 'reservation'`;
     expect(res.montant_cents).toBe(1500 * 5);
-    for (let j = 0; j < 6; j++) await avancerSimulations(b.sql);
+    for (let j = 0; j < 6; j++) {
+      await avancerSimulations(b.sql);
+      if (j === 0) {
+        const [p] = await b.sql`select extract(epoch from prochain_jour_le - now())::int as s from mkt.campagnes where id = ${c.id}`;
+        expect(p.s).toBeGreaterThan(20);
+        expect(p.s).toBeLessThanOrEqual(30);
+      }
+      await b.sql`update mkt.campagnes set prochain_jour_le = now() where id = ${c.id} and statut = 'active'`;
+    }
     const t = await totaux(b.sql, c.id);
     expect(t.jours).toBe(5);
     expect(t.depense_eur).toBeGreaterThan(0);

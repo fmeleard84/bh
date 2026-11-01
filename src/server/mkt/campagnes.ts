@@ -252,7 +252,7 @@ export async function avancerSimulations(sql: Sql = sysSql()): Promise<number> {
                  values (${c.departement_id}, ${c.id}, 'linkedin_lead_gen_form (simulation)', ${l.entreprise}, ${l.secteur}, ${l.taille}, ${l.fonction}, ${l.seniorite},
                          ${qualifie ? "qualifie" : "non_qualifie"}, ${qualifie ? "secteur, taille et fonction dans la cible" : "hors cible (secteur, taille ou fonction)"}, true)`;
       }
-      await tx`update mkt.campagnes set jour_simule = ${j}, prochain_jour_le = now() + make_interval(mins => ${MINUTES_PAR_JOUR()}), maj_le = now() where id = ${c.id}`;
+      await tx`update mkt.campagnes set jour_simule = ${j}, prochain_jour_le = now() + make_interval(secs => ${MINUTES_PAR_JOUR() * 60}), maj_le = now() where id = ${c.id}`;
     });
     const t = await totaux(sql, c.id);
     // Règles d'arrêt : appliquées sans attendre personne (action couverte par l'approbation).
