@@ -9,10 +9,11 @@ import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
-import { controlerStrategie, montantMensuel, proposerStrategie, type Entonnoir } from "./strategie";
+import { controlerStrategie, montantMensuel, proposerStrategie, type DonneesStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondLinkedin, proposerCampagnes } from "./campagnes";
 import { controlerCalendrier, proposerCalendrier, type EtatMedia } from "./redaction";
+import { controlerMoyens, type Moyen } from "./moyens";
 
 /**
  * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
@@ -231,7 +232,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     }
     if (v.slug !== "marketing-strategist") return c;
     const st = controlerStrategie(l, budgetAnnonce);
-    const problemes = [...c.problemes, ...st.problemes];
+    const moyens = (m.contexte as { moyens?: Moyen[] }).moyens;
+    const problemes = [...c.problemes, ...st.problemes, ...(moyens ? controlerMoyens((l.donnees as unknown as DonneesStrategie).canaux_retenus ?? [], moyens) : [])];
     return { ...c, ok: problemes.length === 0, problemes, calculs: st.calculs };
   };
   const annexes: string[] = [];

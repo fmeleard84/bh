@@ -13,8 +13,8 @@ import "../src/server/mkt/executeurs";
 
 const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategie["entonnoir"]> = {}): DonneesStrategie => ({
   segments_prioritaires: [{ segment: "Grandes PME", pourquoi: "budget" }], positionnement: "p", propositions_valeur: ["v"],
-  canaux_retenus: [{ canal: "Prospection directe", pourquoi: "cible étroite", budget_mensuel_eur: 300, indicateur: "rendez-vous", objectif_mensuel: 6 },
-    { canal: "LinkedIn", pourquoi: "décideurs", budget_mensuel_eur: 200, indicateur: "démos", objectif_mensuel: 2 }],
+  canaux_retenus: [{ canal: "Prospection directe", pourquoi: "cible étroite", moyens: ["prospection_directe", "messages"], budget_mensuel_eur: 300, indicateur: "rendez-vous", objectif_mensuel: 6 },
+    { canal: "LinkedIn", pourquoi: "décideurs", moyens: ["linkedin_ads"], budget_mensuel_eur: 200, indicateur: "démos", objectif_mensuel: 2 }],
   canaux_ecartes: [{ canal: "Meta", pourquoi: "B2C" }],
   entonnoir: { objectif_clients: 5, echeance: new Date(Date.now() + 8 * 7 * 86_400_000).toISOString().slice(0, 10), taux_contact_demo: 0.1, taux_demo_client: 0.25,
     cout_par_contact_eur: 4, demos_par_semaine_max: 4, taille_marche_cible: 800, bases: ["hypothèse"], ...e },

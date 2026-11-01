@@ -12,6 +12,7 @@ import { creerMission } from "./orchestrateur";
 import type { DonneesStrategie } from "./strategie";
 import { FACETTES } from "./simulateur-linkedin";
 import { clientRedaction, connexionRedaction, texteEtat } from "./redaction";
+import { specialistesDesMoyens } from "./moyens";
 
 /**
  * Équipe (lot L7). Une fois la stratégie validée, le directeur recrute les spécialistes que ses
@@ -46,7 +47,12 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
   if (!s) return [];
   const d = s.contenu as DonneesStrategie & { resume: string };
   const voulus = new Map<string, string[]>();
-  for (const c of d.canaux_retenus ?? []) for (const a of specialistesPourCanal(c.canal)) voulus.set(a, [...(voulus.get(a) ?? []), c.canal]);
+  // Les spécialistes suivent les moyens choisis par le stratège pour chaque canal ; une stratégie
+  // antérieure à ce choix explicite retombe sur la lecture du nom du canal.
+  for (const c of d.canaux_retenus ?? []) {
+    const equipe = c.moyens?.length ? specialistesDesMoyens(c.moyens) : specialistesPourCanal(c.canal);
+    for (const a of equipe) voulus.set(a, [...(voulus.get(a) ?? []), c.canal]);
+  }
   const audits = await sql`
     select m.cle from mkt.missions m where m.departement_id = ${dep} and m.type = 'agent' and m.statut = 'succeeded'
       and m.contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst')`;

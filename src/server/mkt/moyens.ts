@@ -1,0 +1,79 @@
+import type postgres from "postgres";
+import { clientRedaction, connexionRedaction, type EtatMedia } from "./redaction";
+
+/**
+ * Moyens à la disposition d'une direction marketing : ce que l'équipe sait réellement faire, avec
+ * l'état de chaque moyen (réel, simulé, non connecté). Construit par le code, jamais par le modèle.
+ *
+ * Le stratège choisit, pour chaque canal retenu, les moyens qu'il utilise ; le recrutement de
+ * l'équipe suit ces choix. Un moyen non connecté peut être recommandé (pour décision du
+ * propriétaire) mais pas utilisé.
+ */
+type Sql = postgres.Sql;
+
+export type IdMoyen = "prospection_directe" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "linkedin_organique";
+export interface Moyen {
+  id: IdMoyen; nom: string; permet: string; etat: "reel" | "simulation" | "non_connecte";
+  /** Spécialiste qui le met en œuvre (null : pas encore d'équipe). */
+  specialiste: string | null; detail?: string;
+}
+
+export const SPECIALISTE_DU_MOYEN: Record<IdMoyen, string | null> = {
+  prospection_directe: "lead-generation-expert", messages: "copywriter", redaction: "editorial-manager",
+  linkedin_ads: "linkedin-ads-expert", google_ads: null, linkedin_organique: null,
+};
+
+export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> {
+  let redaction: Moyen;
+  try {
+    const cx = await connexionRedaction(sql, dep);
+    const e: EtatMedia = await clientRedaction().etat(cx.media);
+    const actifs = e.formats_actifs.map((f) => f.format);
+    const declinables = e.formats_disponibles.filter((f) => f.type === "derivative" && (f.depuis ?? []).includes("article")).map((f) => `${f.format} (${f.nom})`);
+    redaction = {
+      id: "redaction", nom: `Rédaction (média ${e.media.nom})`, specialiste: "editorial-manager", etat: cx.mode === "live" ? "reel" : "simulation",
+      permet: "articles de blog vérifiés fait par fait, puis déclinaisons : couverture, post LinkedIn, vidéo courte 9:16 (Shorts, Reels), carrousel, chiffre clé, newsletter, version audio ; publication selon l'autonomie du média ; mesure d'audience",
+      detail: `formats actifs : ${actifs.join(", ")} ; déclinaisons possibles : ${declinables.join(", ")} ; ${e.recents.filter((r) => r.statut === "publiee").length} articles déjà publiés ; publication ${e.formats_actifs.find((f) => f.format === "article")?.autonomie === "auto" ? "automatique" : "après relecture humaine"}`,
+    };
+  } catch (err) {
+    redaction = { id: "redaction", nom: "Rédaction", specialiste: "editorial-manager", etat: "non_connecte", permet: "articles, déclinaisons, vidéos courtes", detail: `injoignable : ${(err as Error).message.slice(0, 120)}` };
+  }
+  return [
+    { id: "prospection_directe", nom: "Prospection directe BH", specialiste: "lead-generation-expert", etat: "reel",
+      permet: "cible d'entreprises réelles (codes NAF, registre SIRENE), comptes trouvés et enrichis, décideurs, séquences d'approche ; volume compté avant de promettre" },
+    { id: "messages", nom: "Messages et annonces", specialiste: "copywriter", etat: "reel",
+      permet: "emails et messages LinkedIn de prospection, accroches, annonces, pages ; variantes à tester ; aucun chiffre sans source" },
+    redaction,
+    { id: "linkedin_ads", nom: "LinkedIn Ads", specialiste: "linkedin-ads-expert", etat: "simulation",
+      permet: "campagnes sponsorisées ciblées par fonction, séniorité, secteur, taille, zone ; règles d'arrêt automatiques ; dépense approuvée campagne par campagne",
+      detail: "simulateur : valide le fonctionnement, pas le marché ; le connecteur réel attend l'accès à l'API LinkedIn" },
+    { id: "google_ads", nom: "Google Ads", specialiste: null, etat: "non_connecte", permet: "recherche payante sur intention", detail: "non connecté : recommandable, pas utilisable" },
+    { id: "linkedin_organique", nom: "Publication LinkedIn organique (page entreprise)", specialiste: null, etat: "non_connecte",
+      permet: "publication directe des posts de la Rédaction sur la page", detail: "non connecté : les posts sont produits par la Rédaction, publiés à la main" },
+  ];
+}
+
+export function texteMoyens(ms: Moyen[]): string {
+  const etat = { reel: "RÉEL", simulation: "SIMULÉ", non_connecte: "NON CONNECTÉ" } as const;
+  return ms.map((m) => `- ${m.id} — ${m.nom} [${etat[m.etat]}] : ${m.permet}${m.detail ? ` (${m.detail})` : ""}`).join("\n");
+}
+
+/** Contrôle des moyens déclarés par le stratège pour chaque canal retenu. */
+export function controlerMoyens(canaux: { canal: string; moyens?: string[] }[], ms: Moyen[]): string[] {
+  const p: string[] = [];
+  const parId = new Map(ms.map((m) => [m.id as string, m]));
+  for (const c of canaux) {
+    if (!c.moyens?.length) { p.push(`Canal « ${c.canal} » : dis quels moyens de l'équipe il utilise (liste des moyens à disposition).`); continue; }
+    for (const id of c.moyens) {
+      const m = parId.get(id);
+      if (!m) p.push(`Canal « ${c.canal} » : moyen inconnu « ${id} ». Moyens possibles : ${ms.map((x) => x.id).join(", ")}.`);
+      else if (m.etat === "non_connecte") p.push(`Canal « ${c.canal} » : « ${m.nom} » n'est pas connecté ; tu peux le recommander dans les risques ou le planning, pas le retenir comme moyen.`);
+    }
+  }
+  return p;
+}
+
+/** Spécialistes à recruter : ceux des moyens choisis (repli sur les mots du canal pour une stratégie antérieure). */
+export function specialistesDesMoyens(moyens: string[]): string[] {
+  return [...new Set(moyens.map((m) => SPECIALISTE_DU_MOYEN[m as IdMoyen]).filter((x): x is string => Boolean(x)))];
+}

@@ -66,7 +66,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.1.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.2.0", nom: "Marketing Strategist", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
     outils: ["recherche_web", "lire_page"],
@@ -74,7 +74,7 @@ export const CATALOGUE: DefinitionAgent[] = [
       segments_prioritaires: arr(obj({ segment: T(160), pourquoi: S }), 4),
       positionnement: T(600),
       propositions_valeur: arr(S, 4),
-      canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
+      canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, moyens: arr({ type: "string", enum: ["prospection_directe", "messages", "redaction", "linkedin_ads", "google_ads", "linkedin_organique"] }, 4), budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
       canaux_ecartes: arr(obj({ canal: T(80), pourquoi: S }), 6),
       entonnoir: obj({
         objectif_clients: N, echeance: { type: "string", pattern: "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$" }, taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,

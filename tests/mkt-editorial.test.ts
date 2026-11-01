@@ -105,13 +105,15 @@ describe.skipIf(!ADMIN_URL)("mkt : pôle éditorial de bout en bout, Rédaction 
     await b.sql`update mkt.departements set statut = 'actif' where id = ${dep}`;
     await b.sql`insert into mkt.strategies (departement_id, version, statut, contenu, budget_mensuel_cents)
                 values (${dep}, 1, 'validee', ${b.sql.json({ resume: "r", positionnement: "p", propositions_valeur: [], segments_prioritaires: [{ segment: "Directions marketing des mutuelles", pourquoi: "x" }],
-                  canaux_retenus: [{ canal: CANAL, budget_mensuel_eur: 0, indicateur: "demandes de diagnostic", objectif_mensuel: 4 }] } as never)}, 0)`;
+                  canaux_retenus: [{ canal: CANAL, moyens: ["redaction"], budget_mensuel_eur: 0, indicateur: "demandes de diagnostic", objectif_mensuel: 4 }] } as never)}, 0)`;
   }, 120_000);
   afterAll(async () => { brancherLLM(null); brancherRedaction(null); await b?.fermer(); });
 
   it("stratégie avec un canal de contenu → Responsable éditorial recruté avec l'état de la Rédaction ; calendrier contrôlé puis proposé ; rien n'est commandé", async () => {
     await creerMission({ departementId: dep, type: "tour_directeur", titre: "tour", enFile: true, acteur: { type: "systeme" } }, b.sql);
     await vider();
+    const recrues = await b.sql`select contexte->>'agent_slug' as a from mkt.missions where departement_id = ${dep} and type = 'agent'`;
+    expect(recrues.map((r) => r.a)).toEqual(["editorial-manager"]); // le stratège n'a choisi que la Rédaction : pas de Copywriter d'office
     const [m] = await b.sql`select brief, contexte from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'editorial-manager'`;
     expect(m.brief.annexes).toMatch(/Rédaction simulée|RÉDACTION SIMULÉE/);
     expect(m.contexte.redaction.media).toBe("isoligne");
@@ -168,5 +170,24 @@ describe.skipIf(!ADMIN_URL)("mkt : pôle éditorial de bout en bout, Rédaction 
     expect(y.statut).toBe("erreur");
     expect(y.erreur).toMatch(/422/);
     expect((await b.sql`select count(*)::int as n from mkt.evenements_directeur where departement_id = ${dep} and type = 'commande_erreur'`)[0].n).toBe(1);
+  });
+});
+
+describe("moyens : le stratège choisit, le recrutement suit", () => {
+  it("contrôle les moyens déclarés", async () => {
+    const { controlerMoyens, specialistesDesMoyens } = await import("../src/server/mkt/moyens");
+    const ms = [
+      { id: "prospection_directe", nom: "Prospection", permet: "", etat: "reel", specialiste: "lead-generation-expert" },
+      { id: "redaction", nom: "Rédaction", permet: "", etat: "simulation", specialiste: "editorial-manager" },
+      { id: "google_ads", nom: "Google Ads", permet: "", etat: "non_connecte", specialiste: null },
+    ] as const;
+    expect(controlerMoyens([{ canal: "Inbound", moyens: ["redaction"] }], [...ms])).toEqual([]);
+    const p = controlerMoyens([{ canal: "SEA", moyens: ["google_ads"] }, { canal: "X", moyens: ["tiktok"] }, { canal: "Y" }], [...ms]).join("\n");
+    expect(p).toMatch(/Google Ads » n'est pas connecté/);
+    expect(p).toMatch(/moyen inconnu « tiktok »/);
+    expect(p).toMatch(/« Y » : dis quels moyens/);
+    // Pas de Copywriter d'office : seulement si un canal demande des messages.
+    expect(specialistesDesMoyens(["redaction"])).toEqual(["editorial-manager"]);
+    expect(specialistesDesMoyens(["prospection_directe", "messages", "google_ads"])).toEqual(["lead-generation-expert", "copywriter"]);
   });
 });

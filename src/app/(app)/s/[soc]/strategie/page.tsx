@@ -11,6 +11,8 @@ import { EtatVide } from "@/components/ui/etat-vide";
 import { DecisionStrategie } from "@/components/mkt/decision-strategie";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 
+const NOM_MOYEN: Record<string, string> = { prospection_directe: "prospection BH", messages: "messages", redaction: "Rédaction", linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", linkedin_organique: "LinkedIn organique" };
+
 export const dynamic = "force-dynamic";
 
 const STATUT: Record<string, { libelle: string; variant: "alerte" | "succes" | "danger" | "info" | "neutre" }> = {
@@ -145,7 +147,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2 pr-3">Canal</th><th className="pr-3">Pourquoi</th><th className="pr-3 text-right">Budget / mois</th><th className="pr-3">Indicateur</th><th className="text-right">Objectif / mois</th></tr></thead>
             <tbody className="divide-y divide-border">{c.canaux_retenus?.map((x, i) => (
-              <tr key={i} className="align-top"><td className="py-2.5 pr-3 font-medium">{x.canal}</td><td className="pr-3 text-text-2">{x.pourquoi}</td>
+              <tr key={i} className="align-top"><td className="py-2.5 pr-3 font-medium">{x.canal}{!!x.moyens?.length && <div className="mt-1 flex flex-wrap gap-1">{x.moyens.map((m) => <Badge key={m} variant="neutre" className="font-normal">{NOM_MOYEN[m] ?? m}</Badge>)}</div>}</td><td className="pr-3 text-text-2">{x.pourquoi}</td>
                 <td className="pr-3 text-right tabular-nums">{eur(x.budget_mensuel_eur)}</td><td className="pr-3">{x.indicateur}</td><td className="text-right tabular-nums">{x.objectif_mensuel}</td></tr>
             ))}</tbody>
           </table>

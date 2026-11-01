@@ -2,6 +2,7 @@ import type postgres from "postgres";
 import { sysSql } from "../db";
 import type { SessionUser } from "../auth";
 import { journaliser } from "./audit";
+import { inventaireMoyens, texteMoyens } from "./moyens";
 import { versionPubliee } from "./catalogue";
 import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
@@ -21,7 +22,7 @@ export interface DonneesStrategie {
   segments_prioritaires: { segment: string; pourquoi: string }[];
   positionnement: string;
   propositions_valeur: string[];
-  canaux_retenus: { canal: string; pourquoi: string; budget_mensuel_eur: number; indicateur: string; objectif_mensuel: number }[];
+  canaux_retenus: { canal: string; pourquoi: string; moyens?: string[]; budget_mensuel_eur: number; indicateur: string; objectif_mensuel: number }[];
   canaux_ecartes: { canal: string; pourquoi: string }[];
   entonnoir: { objectif_clients: number; echeance: string; taux_contact_demo: number; taux_demo_client: number; cout_par_contact_eur: number;
     demos_par_semaine_max: number; taille_marche_cible: number; bases: string[] };
@@ -159,6 +160,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
     order by m.cree_le`;
   const version = (derniere?.version ?? 0) + 1;
   const cle = `strategie-v${version}-${essais.length + 1}`;
+  const moyens = await inventaireMoyens(sql, dep);
   const brief = {
     objectif: `Proposer la stratégie d'acquisition (version ${version}) qui permet d'atteindre l'objectif du profil avec ses moyens réels.`,
     perimetre: "Canaux retenus et écartés, budget mensuel par canal, entonnoir chiffré, faisabilité, plan de tests, planning.",
@@ -166,6 +168,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
     criteres: ["2 à 4 canaux retenus, chacun avec budget, indicateur de résultat et objectif mensuel", "canaux écartés justifiés", "entonnoir chiffré et sourcé ou en hypothèse", "faisabilité dite honnêtement"],
     contexte_entreprise: profilTexte,
     annexes: [
+      `MOYENS À DISPOSITION DE L'ÉQUIPE (identifiants à reprendre dans « moyens ») :\n${texteMoyens(moyens)}`,
       derniere?.statut === "modifications_demandees" && derniere.commentaire_proprietaire ? `DEMANDE DU PROPRIÉTAIRE sur la version ${derniere.version} : ${derniere.commentaire_proprietaire}` : "",
       ...audits.map((a) => annexe(a.cle, a.contenu)),
     ].filter(Boolean).join("\n\n"),
@@ -176,7 +179,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
     departementId: dep, type: "agent", titre: `Stratégie d'acquisition v${version}`, cle, affectationId: aff.id,
     brief, criteres: brief.criteres, outils: v.outils,
     contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version,
-      sources_internes: audits.map((a) => `livrable:${a.cle}`), strategie_version: version },
+      sources_internes: audits.map((a) => `livrable:${a.cle}`), strategie_version: version, moyens },
     plafonds: { pas: v.plafonds.pas, jetons: v.plafonds.jetons, duree_s: v.plafonds.duree_s }, enFile: true, acteur,
   }, sql);
 }
