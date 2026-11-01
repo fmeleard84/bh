@@ -71,23 +71,83 @@ async function appel(corps: Record<string, unknown>, prioritaire = false): Promi
   }
 }
 
+
+/**
+ * Appel JSON en flux : on lit la sortie au fil de l'eau et on coupe dès qu'elle dégénère
+ * (longue suite d'espaces, répétition), au lieu d'attendre la limite de jetons. Le décodage
+ * contraint de vLLM autorise des espaces à volonté entre les éléments : Gemma s'y perd parfois.
+ */
+export function degenere(t: string): string | null {
+  if (/\s{300,}$/.test(t)) return "suite d'espaces";
+  if (repetitif(t)) return "répétition";
+  return null;
+}
+
+async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolean): Promise<{ texte: string; fin: string; jetons: number; coupe: string | null }> {
+  await jeton(prioritaire);
+  const arret = new AbortController();
+  const delai = setTimeout(() => arret.abort(), 300_000);
+  let texte = "", fin = "", jetons = 0, coupe: string | null = null;
+  try {
+    const res = await fetch(URL_LLM(), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODELE, ...corps, stream: true, stream_options: { include_usage: true } }),
+      signal: arret.signal,
+    });
+    if (res.status >= 500 || res.status === 429) throw new ErreurTransitoire(`LLM ${res.status}`);
+    if (!res.ok || !res.body) throw new ErreurDefinitive(`LLM ${res.status} : ${(await res.text()).slice(0, 300)}`);
+    const lecteur = res.body.getReader();
+    const dec = new TextDecoder();
+    let tampon = "", compte = 0;
+    for (;;) {
+      const { value, done } = await lecteur.read();
+      if (done) break;
+      tampon += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = tampon.indexOf("\n")) >= 0) {
+        const ligne = tampon.slice(0, i).trim();
+        tampon = tampon.slice(i + 1);
+        if (!ligne.startsWith("data:")) continue;
+        const charge = ligne.slice(5).trim();
+        if (charge === "[DONE]") continue;
+        const d = JSON.parse(charge) as { choices?: { delta?: { content?: string }; finish_reason?: string | null }[]; usage?: { total_tokens: number } };
+        if (d.usage) jetons = d.usage.total_tokens;
+        const c = d.choices?.[0];
+        if (c?.delta?.content) texte += c.delta.content;
+        if (c?.finish_reason) fin = c.finish_reason;
+      }
+      if (++compte % 20 === 0 && (coupe = degenere(texte))) { arret.abort(); break; }
+    }
+    return { texte, fin, jetons, coupe };
+  } catch (e) {
+    if (coupe) return { texte, fin, jetons, coupe };
+    if (e instanceof ErreurDefinitive || e instanceof ErreurTransitoire) throw e;
+    throw new ErreurTransitoire(`LLM injoignable : ${(e as Error).message}`);
+  } finally {
+    clearTimeout(delai);
+    rendre();
+  }
+}
+
 const trooper: FournisseurLLM = {
   async json<T>(o: { systeme: string; messages: Message[]; schema: object; maxTokens?: number; prioritaire?: boolean }) {
     let jetons = 0;
     let derniere = "";
-    for (const temperature of [0.2, 0.5]) {
-      const r = await appel({
+    for (const temperature of [0.2, 0.5, 0.8]) {
+      const r = await appelJsonFlux({
         temperature, max_tokens: o.maxTokens ?? 6000, repetition_penalty: 1.05,
         messages: [{ role: "system", content: o.systeme }, ...o.messages],
         response_format: { type: "json_schema", json_schema: { name: "sortie", strict: true, schema: o.schema } },
-      }, o.prioritaire);
+      }, !!o.prioritaire);
       jetons += r.jetons;
-      const texte = r.choix.message.content ?? "";
-      if (r.choix.finish_reason === "length" || repetitif(texte)) { derniere = "sortie tronquée ou répétitive"; continue; }
+      // Un JSON complet suivi d'espaces (ou coupé dans les espaces finaux) reste valable.
+      const utile = r.texte.trimEnd();
       try {
-        return { data: JSON.parse(texte) as T, jetons, modele: MODELE };
+        return { data: JSON.parse(utile) as T, jetons, modele: MODELE };
       } catch {
-        derniere = "JSON invalide";
+        const fin = utile.slice(-160).replace(/\s+/g, " ");
+        derniere = r.coupe ? `sortie dégénérée (${r.coupe}, ${utile.length} car.) : …${fin}`
+          : r.fin === "length" ? `sortie tronquée (${utile.length} car.) : …${fin}` : `JSON invalide : …${fin}`;
       }
     }
     throw new ErreurTransitoire(`LLM : ${derniere}`);

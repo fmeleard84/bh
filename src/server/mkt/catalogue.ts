@@ -66,15 +66,22 @@ export const CATALOGUE: DefinitionAgent[] = [
   },
 ];
 
-/** Enveloppe commune à tout livrable : faits sourcés, hypothèses, inconnues, limites. */
+/**
+ * Enveloppe commune à tout livrable : faits sourcés, hypothèses, inconnues, limites. Rédigée en
+ * trois morceaux courts (constats, analyse, données) : une longue sortie JSON dégénère plus souvent.
+ */
+export const schemaConstats = () => obj({
+  resume: T(1200),
+  affirmations: arr(obj({ enonce: S, statut: { type: "string", enum: ["fait", "hypothese", "inconnu"] }, sources: arr(T(300), 3), confiance: { type: "number" } }), 14),
+});
+export const schemaAnalyse = () => obj({
+  sections: arr(obj({ titre: T(120), contenu: T(1500) }), 5),
+  limites: arr(S, 6), questions_ouvertes: arr(S, 6), recommandations: arr(S, 6),
+});
+export const schemaDonnees = (donnees: object) => obj({ donnees });
 export function schemaLivrable(donnees: object) {
-  return obj({
-    resume: T(1200),
-    affirmations: arr(obj({ enonce: S, statut: { type: "string", enum: ["fait", "hypothese", "inconnu"] }, sources: arr(T(300), 3), confiance: { type: "number" } }), 16),
-    sections: arr(obj({ titre: T(120), contenu: T(1500) }), 6),
-    donnees,
-    limites: arr(S, 6), questions_ouvertes: arr(S, 6), recommandations: arr(S, 6),
-  });
+  const c = schemaConstats(), a = schemaAnalyse();
+  return obj({ ...c.properties, ...a.properties, donnees } as Record<string, object>);
 }
 
 export const SCHEMA_CADRAGE = obj({

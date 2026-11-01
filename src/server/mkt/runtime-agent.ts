@@ -3,7 +3,7 @@ import type postgres from "postgres";
 import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { SCHEMA_CADRAGE, obj, arr, schemaLivrable, type VersionAgent } from "./catalogue";
+import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
 import { controler, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
@@ -177,22 +177,28 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
 
   // ── 4. Rédaction, contrôles, révision ──────────────────────────────────
   const lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
-  const schema = schemaLivrable(v.schema_donnees);
   const notes = compacter(messages);
-  const rediger = async (n: number, corrections: string[]): Promise<Livrable> =>
-    ctx.etape(`redaction:${n}`, { type: "modele", nom: n === 1 ? "rédaction" : `révision ${n - 1}` }, async () => {
-      const r = await llm().json<Livrable>({
-        systeme, schema, maxTokens: 7000,
-        messages: [{ role: "user", content: [
-          texteBrief(brief),
-          `Notes de ton travail (ce que tes outils ont renvoyé) :\n${notes}`,
-          `Pages réellement lues, seules citables comme sources de faits :\n${lues.map((u) => `- ${u}`).join("\n") || "(aucune)"}`,
-          corrections.length ? `À corriger impérativement dans cette version :\n${corrections.map((c) => `- ${c}`).join("\n")}` : "",
-          "Rédige ton livrable. Chaque fait cite au moins une page de la liste ci-dessus ; le reste est hypothèse ou inconnue.",
-        ].filter(Boolean).join("\n\n") }],
-      });
+  // Préfixe commun aux trois morceaux (réutilisé par le cache de préfixe de vLLM).
+  const prefixe = [
+    texteBrief(brief),
+    `Notes de ton travail (ce que tes outils ont renvoyé) :\n${notes}`,
+    `Pages réellement lues, seules citables comme sources de faits :\n${lues.map((u) => `- ${u}`).join("\n") || "(aucune)"}`,
+  ].join("\n\n");
+  const morceau = <T,>(n: number, nom: string, schema: object, maxTokens: number, consigne: string) =>
+    ctx.etape(`redaction:${n}:${nom}`, { type: "modele", nom: `${n === 1 ? "rédaction" : `révision ${n - 1}`} · ${nom}` }, async () => {
+      const r = await llm().json<T>({ systeme, schema, maxTokens, messages: [{ role: "user", content: `${prefixe}\n\n${consigne}` }] });
       return { sortie: r.data, ...modele(r) };
     });
+  const rediger = async (n: number, corrections: string[]): Promise<Livrable> => {
+    const aCorriger = corrections.length ? `À corriger impérativement dans cette version :\n${corrections.map((c) => `- ${c}`).join("\n")}\n\n` : "";
+    const constats = await morceau<Pick<Livrable, "resume" | "affirmations">>(n, "constats", schemaConstats(), 3500,
+      `${aCorriger}Rédige le résumé de ton livrable et ses affirmations : chaque fait cite au moins une page de la liste ci-dessus ; le reste est hypothèse (dis pourquoi) ou inconnue.`);
+    const analyse = await morceau<Pick<Livrable, "sections" | "limites" | "questions_ouvertes" | "recommandations">>(n, "analyse", schemaAnalyse(), 3500,
+      `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRédige maintenant l'analyse (sections courtes), les limites de ton travail, les questions ouvertes et tes recommandations au directeur.`);
+    const donnees = await morceau<{ donnees: Record<string, unknown> }>(n, "donnees", schemaDonnees(v.schema_donnees), 3500,
+      `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRemplis les données structurées de ton livrable, uniquement avec ce que tu as lu (« non affiché » ou liste vide sinon).`);
+    return { ...constats, ...analyse, donnees: donnees.donnees };
+  };
   const enregistrer = async (n: number, l: Livrable, c: ResultatControle) => {
     await sql`insert into mkt.livrables (departement_id, mission_id, version, contenu, controles)
               values (${m.departement_id}, ${m.id}, ${n}, ${sql.json(l as never)}, ${sql.json(c as never)})

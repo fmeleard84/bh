@@ -40,18 +40,20 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
       else if ("comprehension" in p) data = { comprehension: "Établir l'offre", plan: ["lire le site"], hypotheses: [], questions: escalader ? [{ question: "Quel est votre panier moyen ?", bloquante: true }] : [] };
       else if ("questions_pour_le_proprietaire" in p) data = { decision: "valider", consignes: "Lis aussi les tarifs.", reponses: [], questions_pour_le_proprietaire: escalader ? ["Quel est votre panier moyen ?"] : [] };
       else if ("points_forts" in p) data = { decision: "accepter", points_forts: ["sourcé"], a_corriger: [], synthese: "Bon livrable." };
-      else if ("resume" in p) {
+      else if ("affirmations" in p) {
         const corrige = contenu.includes("À corriger impérativement");
         const source = citerNonLue && !corrige ? "https://ailleurs.example/jamais-lue" : "https://exemple-test.fr/offre";
         data = {
-          resume: "L'entreprise vend un audit.", sections: [], limites: [], questions_ouvertes: [], recommandations: [],
+          resume: "L'entreprise vend un audit.",
           affirmations: [
             { enonce: "L'offre est un audit à 490 €", statut: "fait", sources: [source], confiance: 0.9 },
             { enonce: "Les clients sont des PME", statut: "hypothese", sources: [], confiance: 0.5 },
             { enonce: "Le taux de conversion est inconnu", statut: "inconnu", sources: [], confiance: 0 },
           ],
-          donnees: { offre: [{ nom: "Audit", description: "audit", prix: "490 €" }], cibles: [], modele_economique: "vente unitaire", canaux_existants: [], preuves: [] },
         };
+      } else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
+      else if ("donnees" in p) {
+        data = { donnees: { offre: [{ nom: "Audit", description: "audit", prix: "490 €" }], cibles: [], modele_economique: "vente unitaire", canaux_existants: [], preuves: [] } };
       } else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 10, modele: "faux" };
     },
