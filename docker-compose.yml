@@ -45,6 +45,8 @@ services:
       HOSTNAME: 0.0.0.0
       DATABASE_URL: postgres://bh:${POSTGRES_PASSWORD}@db:5432/bh
       APP_DATABASE_URL: postgres://bh_app:${APP_DB_PASSWORD}@db:5432/bh
+      # Directeur et agents : RLS par département (docs/marketing-department).
+      AGENT_DATABASE_URL: postgres://bh_agent:${AGENT_DB_PASSWORD}@db:5432/bh
       REDIS_URL: redis://redis:6379
       # Services locaux réutilisés (jamais de cloud sans validation).
       TROOPER_LLM_URL: http://172.18.0.1:17138/v1
