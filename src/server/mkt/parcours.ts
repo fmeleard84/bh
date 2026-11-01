@@ -13,7 +13,9 @@ export interface ActionProprietaire { quoi: string; pourquoi: string; lien: stri
 export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ etapes: Etape[]; actions: ActionProprietaire[] }> {
   const b = `/s/${soc}`;
   const [r] = await sql`select
-      (select valide_le is not null from mkt.profils where departement_id = ${dep} order by version desc limit 1) as profil_valide,
+      exists (select 1 from mkt.profils where departement_id = ${dep} and valide_le is not null) as profil_valide,
+      (select valide_le is null from mkt.profils where departement_id = ${dep} order by version desc limit 1) as profil_maj_a_relire,
+      (select max(version) from mkt.profils where departement_id = ${dep}) as profil_version,
       (select count(*)::int from mkt.missions where departement_id = ${dep} and type = 'agent' and contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst') and statut = 'succeeded') as audits_finis,
       (select count(*)::int from mkt.missions where departement_id = ${dep} and type = 'agent' and contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst')) as audits,
       (select statut from mkt.strategies where departement_id = ${dep} order by version desc limit 1) as strategie,
@@ -42,13 +44,14 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Copywriter.", lien: `${b}/contenus`, libelle: "Valider" });
   if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible" });
   if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider" });
+  if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction`, libelle: "Relire" });
   if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour" });
 
   const e = (cle: string, titre: string, detail: string, etat: EtatEtape, lien: string): Etape => ({ cle, titre, detail, etat, lien });
   const strategieFaite = Boolean(r.strategie_validee);
   const execution = r.campagnes_lancees + r.sujets_lances;
   const etapes: Etape[] = [
-    e("profil", "Profil", r.profil_valide ? "validé" : r.questions ? "questions du directeur" : "à valider", r.profil_valide ? "fait" : "a_vous", `${b}/direction`),
+    e("profil", "Profil", r.profil_valide ? (r.profil_maj_a_relire ? `validé (v${r.profil_version} à relire)` : "validé") : r.questions ? "questions du directeur" : "à valider", r.profil_valide ? "fait" : "a_vous", `${b}/direction`),
     e("audit", "Audit", r.audits ? `${r.audits_finis}/${r.audits} études terminées` : "à lancer par le directeur", r.audits && r.audits_finis === r.audits ? "fait" : r.audits ? "en_cours" : "a_venir", b),
     e("strategie", "Stratégie", strategieFaite ? `v${r.strategie_validee} validée` : r.strategie === "proposee" ? "à décider" : r.strategie_en_cours ? "en préparation" : "après le profil", strategieFaite ? "fait" : r.strategie === "proposee" ? "a_vous" : r.strategie_en_cours ? "en_cours" : "a_venir", `${b}/strategie`),
     e("equipe", "Équipe et plans", !strategieFaite ? "après la stratégie" : r.equipe_en_cours ? "les spécialistes préparent leurs plans" : `${r.equipe_finie} plan${r.equipe_finie > 1 ? "s" : ""} livré${r.equipe_finie > 1 ? "s" : ""}`, !strategieFaite ? "a_venir" : r.equipe_en_cours ? "en_cours" : (r.campagnes + r.sujets + r.contenus + r.cibles) ? "a_vous" : "fait", `${b}/equipe`),

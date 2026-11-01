@@ -17,6 +17,7 @@ import { ActiviteEnDirect } from "@/components/mkt/activite";
 import { Reinitialiser } from "@/components/mkt/reinitialiser";
 import { activite } from "@/server/mkt/activite";
 import { parcours } from "@/server/mkt/parcours";
+import { LIBELLE_ETAPE, type Etape } from "@/server/mkt/leads";
 import { Parcours } from "@/components/mkt/parcours";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
@@ -30,6 +31,29 @@ const ACTIONS: Record<string, (m: Record<string, unknown>) => string> = {
   "profil.valide": (m) => `Profil v${m.version} validé`,
   "departement.audit_lance": () => "Audit lancé par le directeur",
   "departement.reinitialise": (m) => `Direction réinitialisée (${m.missions ?? 0} missions, ${m.messages ?? 0} messages effacés)`,
+  "strategie.proposee": (m) => `Stratégie v${m.version ?? ""} proposée`,
+  "strategie.validee": (m) => `Stratégie v${m.version ?? ""} validée`,
+  "strategie.modifications_demandees": () => "Modifications de la stratégie demandées",
+  "strategie.refusee": () => "Stratégie refusée",
+  "campagnes.proposees": (m) => `${m.nombre ?? ""} campagne(s) proposée(s)${m.plateforme ? ` (${({ linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "publicité ChatGPT" } as Record<string, string>)[String(m.plateforme)] ?? m.plateforme})` : ""}`,
+  "depense.approuvee": () => "Dépense d'une campagne approuvée",
+  "depense.refusee": () => "Dépense d'une campagne refusée",
+  "campagne.activee": () => "Campagne lancée sur la régie",
+  "campagne.en_pause": (m) => `Campagne arrêtée${m.motif ? ` : ${m.motif}` : ""}`,
+  "campagne.bilan": () => "Bilan de campagne enregistré",
+  "contenu.valide": () => "Message validé",
+  "contenu.refuse": () => "Message refusé",
+  "cible.creee": () => "Cible de prospection créée",
+  "calendrier.propose": (m) => `Calendrier éditorial proposé (${m.sujets ?? ""} sujets)`,
+  "calendrier.approuve": (m) => `${m.sujets ?? ""} sujet(s) commandé(s) à la Rédaction`,
+  "calendrier.refuse": (m) => `${m.sujets ?? ""} sujet(s) refusé(s)`,
+  "commande.envoyee": () => "Sujet envoyé à la Rédaction",
+  "lead.ajoute": () => "Lead ajouté",
+  "lead.etape": (m) => `Lead passé de « ${LIBELLE_ETAPE[m.de as Etape] ?? m.de ?? ""} » à « ${LIBELLE_ETAPE[m.vers as Etape] ?? m.vers ?? ""} »`,
+  "analyse.enregistree": () => "Analyse de performance livrée",
+  "analyse.reallocations_appliquees": () => "Réallocation de budget appliquée",
+  "analyse.reallocations_refusees": () => "Réallocation de budget refusée",
+  "budget.reserve": () => "Budget réservé pour une campagne",
 };
 const ACTEURS: Record<string, string> = { systeme: "système", directeur: "directeur", agent: "agent" };
 
@@ -61,7 +85,9 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
   const [gerer, { profil, journal, missions, travaille, act, etapes }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
-      profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif from mkt.profils p join mkt.departements d on d.id = p.departement_id
+      profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif,
+                           exists (select 1 from mkt.profils x where x.departement_id = p.departement_id and x.valide_le is not null) as deja_valide
+                         from mkt.profils p join mkt.departements d on d.id = p.departement_id
                          where p.departement_id = ${d.id} order by p.version desc limit 1`)[0],
       journal: await sql`select a.action, a.acteur_type, a.cree_le, a.metadonnees, u.nom as qui
                          from mkt.audit a left join hub.utilisateurs u on a.acteur_type = 'utilisateur' and u.id::text = a.acteur_id
@@ -121,7 +147,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
           <CardHeader>
             <div className="flex items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2"><FileText size={16} className="text-primary" /> Profil de l'entreprise</CardTitle>
-              {profil && <Badge variant={profil.valide_le ? "succes" : "alerte"}>v{profil.version} · {profil.valide_le ? "validé" : "à compléter et valider"}</Badge>}
+              {profil && <Badge variant={profil.valide_le ? "succes" : "alerte"}>v{profil.version} · {profil.valide_le ? "validé" : profil.deja_valide ? "nouvelle version à relire" : "à compléter et valider"}</Badge>}
             </div>
             <CardDescription>Ce que le directeur sait de l'entreprise. Il le complète pendant l'entretien de découverte, en séparant les faits sourcés des hypothèses.</CardDescription>
           </CardHeader>
@@ -149,7 +175,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
               {journal.map((j, i) => (
                 <li key={i} className="relative">
                   <span className="absolute -left-[21px] top-1.5 size-2 rounded-full bg-primary" />
-                  <div className="text-sm">{ACTIONS[j.action]?.(j.metadonnees ?? {}) ?? j.action}</div>
+                  <div className="text-sm">{ACTIONS[j.action]?.(j.metadonnees ?? {}) ?? j.action.replace(/[._]/g, " ")}</div>
                   <div className="text-xs text-muted-foreground">{j.qui ?? ACTEURS[j.acteur_type] ?? j.acteur_type} · {quand(j.cree_le)}</div>
                 </li>
               ))}
