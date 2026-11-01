@@ -121,8 +121,12 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
       <div className="grid gap-4 md:grid-cols-2">
         <Card><CardHeader><CardTitle>Réel</CardTitle><CardDescription>Plateformes connectées en mode réel</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.reel.dep)} /><Chiffre libelle="Leads" valeur={r.reel.leads} /><Chiffre libelle="Qualifiés" valeur={q(false)} /></CardContent></Card>
+        {(r.simule.dep > 0 || r.simule.leads > 0) ? (
         <Card className="border-dashed border-violet/50"><CardHeader><CardTitle className="flex items-center gap-2">Simulé <Badge variant="simulation">Simulation</Badge></CardTitle><CardDescription>Régies simulées (LinkedIn, Google, ChatGPT) : valident le fonctionnement, pas le marché</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.simule.dep)} /><Chiffre libelle="Leads" valeur={r.simule.leads} /><Chiffre libelle="Qualifiés" valeur={q(true)} /></CardContent></Card>
+        ) : (
+        <Card className="border-dashed"><CardHeader><CardTitle>Simulé</CardTitle><CardDescription>Aucune campagne simulée n'a encore tourné.</CardDescription></CardHeader></Card>
+        )}
       </div>
       <Card>
         <CardHeader><CardTitle>Audience du site</CardTitle>
@@ -137,7 +141,8 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
               <div><div className="mb-1 text-xs text-muted-foreground">Pages les plus vues</div>
                 <ul className="space-y-1">{audience.pages.slice(0, 8).map((p) => <li key={p.url} className="flex justify-between gap-3"><span className="truncate">{p.url}</span><span className="tabular-nums text-text-2">{p.vues}</span></li>)}</ul></div>
               <div><div className="mb-1 text-xs text-muted-foreground">Sources</div>
-                <ul className="space-y-1">{audience.sources.slice(0, 8).map((p) => <li key={p.source} className="flex justify-between gap-3"><span className="truncate">{p.source}</span><span className="tabular-nums text-text-2">{p.visites}</span></li>)}</ul></div>
+                {audience.sources.length === 0 ? <p className="text-text-2">Accès direct uniquement : aucun site référent sur la période.</p>
+                  : <ul className="space-y-1">{audience.sources.slice(0, 8).map((p) => <li key={p.source} className="flex justify-between gap-3"><span className="truncate">{p.source}</span><span className="tabular-nums text-text-2">{p.visites}</span></li>)}</ul>}</div>
             </div>
           </CardContent>
         )}

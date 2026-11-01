@@ -34,7 +34,9 @@ function Etapes({ phase }: { phase: Phase }) {
  * Activité en direct d'une direction : d'abord ce qui attend le propriétaire, puis ce que font
  * le directeur et ses spécialistes, avec une fin estimée. Rafraîchi par la page tant que ça travaille.
  */
-export function ActiviteEnDirect({ a, soc, compact }: { a: Activite; soc: string; compact?: boolean }) {
+export function ActiviteEnDirect({ a: brut, soc, compact, sansAttente }: { a: Activite; soc: string; compact?: boolean; sansAttente?: boolean }) {
+  // Sur la vue d'ensemble, le parcours affiche déjà ce qui attend le propriétaire : ici, seulement le travail de l'équipe.
+  const a: Activite = sansAttente ? { ...brut, attend: null, attend_proprietaire: false } : brut;
   const travaille = a.directeur_travaille || a.en_cours > 0;
   if (!travaille && !a.attend_proprietaire && !a.missions.length) return null;
   return (

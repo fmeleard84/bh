@@ -114,7 +114,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
 
       <Parcours etapes={etapes.etapes} actions={etapes.actions} />
 
-      <ActiviteEnDirect a={act} soc={s.code} />
+      <ActiviteEnDirect a={act} soc={s.code} sansAttente />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
