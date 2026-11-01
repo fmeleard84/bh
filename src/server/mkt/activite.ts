@@ -88,7 +88,9 @@ export async function activite(sql: Tx, departementId: string): Promise<Activite
     const enCours = ["queued", "running", "waiting"].includes(l.statut);
     return {
       id: l.id, titre: l.titre, agent: l.agent ?? "Spécialiste", statut: l.statut, phase,
-      action: l.derniere ? decrire(l.derniere, l.derniere_nom, l.derniere_entree) : enCours ? "prend connaissance du brief" : null,
+      action: l.derniere ? decrire(l.derniere, l.derniere_nom, l.derniere_entree)
+        : l.statut === "queued" && !l.debut ? "en file d'attente : démarre dès qu'un spécialiste se libère"
+        : enCours ? "prend connaissance du brief" : null,
       action_le: l.derniere_le ?? null, debut, pages: l.pages, livrable: l.livrable ?? null,
       fin_estimee: enCours ? new Date(Math.max(debut.getTime() + duree * 1000, Date.now() + 30_000)) : null,
     };

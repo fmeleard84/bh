@@ -14,6 +14,7 @@ import { Rafraichir } from "@/components/mkt/rafraichir";
 import { validerProfilAction } from "../../../mkt-actions";
 import { ActiviteEnDirect } from "@/components/mkt/activite";
 import { activite } from "@/server/mkt/activite";
+import { DefilerEnBas } from "@/components/mkt/defiler-en-bas";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,11 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
       act: await activite(sql, d.id),
     })),
   ]);
+  // Questions du dernier message du directeur, s'il attend une réponse : épinglées au-dessus de la saisie.
+  const dernier = messages.at(-1);
+  const questionsEnAttente = dernier && dernier.auteur === "directeur" && !travaille
+    ? String(dernier.contenu).split("\n").filter((l) => /^\s*(\d+\.|-)\s/.test(l)).map((l) => l.replace(/^\s*(\d+\.|-)\s*/, ""))
+    : [];
   const heure = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
   const lignes: [string, string][] = profil ? [
     ["Offre", liste(profil.offre).join(" · ")], ["Modèle économique", texte(profil.modele_economique)],
@@ -99,9 +105,16 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
           {travaille && messages.length > 0 && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 size={14} className="animate-spin text-primary" /> Le directeur réfléchit…</div>
           )}
+          <DefilerEnBas n={messages.length + (travaille ? 1 : 0)} />
         </div>
 
-        <div className="sticky bottom-4 mt-6">
+        <div className="sticky bottom-4 mt-6 space-y-2">
+          {questionsEnAttente.length > 0 && (
+            <div className="max-h-44 overflow-y-auto rounded-xl border border-warning/40 bg-elevated/95 px-4 py-3 text-sm shadow-lg backdrop-blur">
+              <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-warning"><CircleHelp size={13} /> Les questions du directeur, auxquelles vous répondez</div>
+              <ol className="list-decimal space-y-0.5 pl-5 text-text-2">{questionsEnAttente.map((q, i) => <li key={i}>{q}</li>)}</ol>
+            </div>
+          )}
           <Composeur departementId={d.id} desactive={d.suspendu} jetonInitial={randomUUID()} />
           {d.suspendu && <p className="mt-2 text-xs text-danger">Direction suspendue : reprenez-la pour converser.</p>}
         </div>
