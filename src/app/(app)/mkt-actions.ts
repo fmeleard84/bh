@@ -11,6 +11,8 @@ import { demanderModifications, refuserStrategie, validerStrategie } from "@/ser
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, refuserCampagne } from "@/server/mkt/campagnes";
 import { deciderSujets } from "@/server/mkt/redaction";
+import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
+import { appliquerReallocations, demanderAnalyse, refuserReallocations } from "@/server/mkt/analyse";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
 export interface EtatFormulaire { erreur?: string; envoye?: number }
@@ -141,6 +143,62 @@ export async function deciderSujetsAction(_: EtatFormulaire, f: FormData): Promi
   if (!ids.length) return { erreur: "Cochez au moins un sujet." };
   try {
     await deciderSujets(user, ids, texte(f, "decision") === "approuvee" ? "approuvee" : "refusee");
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Fait avancer un lead (rendez-vous, démo, client, perdu), avec une note et une valeur mensuelle facultatives. */
+export async function deplacerLeadAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const etape = texte(f, "etape") as Etape;
+  if (!ETAPES.includes(etape)) return { erreur: "Étape inconnue." };
+  const v = texte(f, "valeur").replace(",", ".");
+  try {
+    await deplacerLead(user, texte(f, "lead"), etape, { note: texte(f, "note") || undefined, valeur_mensuelle_eur: v ? Number(v) : undefined });
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Ajoute un lead venu d'ailleurs (appel, salon, formulaire du site…). */
+export async function ajouterLeadAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  try {
+    await ajouterLead(user, texte(f, "departement"), { entreprise: texte(f, "entreprise"), contact: texte(f, "contact"), email: texte(f, "email"), source: texte(f, "source"), note: texte(f, "note") });
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Lance une analyse de performance tout de suite. */
+export async function demanderAnalyseAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  try {
+    await demanderAnalyse(user, texte(f, "departement"));
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Applique ou refuse les réallocations proposées par une analyse. */
+export async function deciderAnalyseAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  try {
+    if (texte(f, "decision") === "appliquer") await appliquerReallocations(user, texte(f, "analyse"));
+    else await refuserReallocations(user, texte(f, "analyse"));
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;

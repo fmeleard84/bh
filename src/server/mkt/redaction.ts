@@ -6,6 +6,7 @@ import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
 import { ErreurTransitoire } from "./orchestrateur";
+import { clientUmami } from "./umami";
 
 /**
  * Pôle éditorial. La Rédaction (salle de rédaction multi-médias, /opt/blog) est le moteur : veille,
@@ -40,11 +41,17 @@ export interface SuiviCommande {
   erreur: string | null; vues_30j: number | null; declinaisons: { format: string; statut: string; url: string | null }[];
 }
 
+export interface CommandeVisuel { cle: string; titre: string; texte: string; appel_action?: string; formats: string[] }
+export interface SuiviVisuel { cle: string; statut: "en_production" | "pret" | "erreur" | "inconnue"; visuels: { format: string; statut: string; erreur?: string | null; images: { url: string; w: number | null; h: number | null }[]; texte?: string | null }[] }
+
 export interface ClientRedaction {
   mode: "live" | "simulation";
   etat(slug: string): Promise<EtatMedia>;
   commander(slug: string, c: CommandeRedaction): Promise<{ sujet_id: string; cree: boolean }>;
   suivre(slug: string, cles: string[]): Promise<SuiviCommande[]>;
+  /** Visuels d'une campagne à la charte du média (support interne, jamais publié). */
+  commanderVisuels(slug: string, c: CommandeVisuel): Promise<{ support_id: string; cree: boolean }>;
+  suivreVisuels(slug: string, cles: string[]): Promise<SuiviVisuel[]>;
 }
 
 // ─── Client HTTP (API v1 de la Rédaction) ─────────────────────────────────
@@ -70,6 +77,8 @@ function clientHttp(base: string, jeton: string): ClientRedaction {
     etat: (slug) => appel<EtatMedia>(`/api/v1/media/${encodeURIComponent(slug)}/etat`),
     commander: (slug, c) => appel(`/api/v1/media/${encodeURIComponent(slug)}/commandes`, { method: "POST", body: JSON.stringify(c) }),
     suivre: async (slug, cles) => (await appel<{ commandes: SuiviCommande[] }>(`/api/v1/media/${encodeURIComponent(slug)}/commandes?cles=${cles.map(encodeURIComponent).join(",")}`)).commandes,
+    commanderVisuels: (slug, c) => appel(`/api/v1/media/${encodeURIComponent(slug)}/visuels`, { method: "POST", body: JSON.stringify(c) }),
+    suivreVisuels: async (slug, cles) => (await appel<{ visuels: SuiviVisuel[] }>(`/api/v1/media/${encodeURIComponent(slug)}/visuels?cles=${cles.map(encodeURIComponent).join(",")}`)).visuels,
   };
 }
 
@@ -78,6 +87,7 @@ function clientHttp(base: string, jeton: string): ClientRedaction {
 const ETAPES = ["en_production", "en_production", "a_relire", "publiee"];
 export function clientSimule(): ClientRedaction {
   const commandes = new Map<string, { suivis: number; c: CommandeRedaction }>();
+  const visuels = new Map<string, { suivis: number; c: CommandeVisuel }>();
   return {
     mode: "simulation",
     async etat(slug) {
@@ -105,6 +115,21 @@ export function clientSimule(): ClientRedaction {
           publie_le: statut === "publiee" ? new Date().toISOString() : null, erreur: null, vues_30j: statut === "publiee" ? 0 : null,
           declinaisons: x.c.formats.map((f) => ({ format: f, statut: statut === "publiee" ? "a_relire" : "en_production", url: null })),
         };
+      });
+    },
+    async commanderVisuels(_slug, c) {
+      const deja = visuels.has(c.cle);
+      if (!deja) visuels.set(c.cle, { suivis: 0, c });
+      return { support_id: `sim-${c.cle}`, cree: !deja };
+    },
+    async suivreVisuels(_slug, cles) {
+      return cles.map((cle) => {
+        const x = visuels.get(cle);
+        if (!x) return { cle, statut: "inconnue" as const, visuels: [] };
+        x.suivis++;
+        const pret = x.suivis >= 2;
+        return { cle, statut: pret ? "pret" as const : "en_production" as const,
+          visuels: x.c.formats.map((f) => ({ format: f, statut: pret ? "a_relire" : "en_production", images: pret ? [{ url: `https://exemple.invalid/visuels/${cle}-${f}.png`, w: 1080, h: 1350 }] : [], texte: pret ? x.c.texte : null })) };
       });
     },
   };
@@ -287,7 +312,54 @@ export async function synchroniserRedaction(sql: Sql = sysSql()): Promise<{ envo
       }
     }
   }
+  // 3. Vues par article quand la Rédaction ne les mesure pas (site qui affiche les articles sous ses
+  //    propres adresses) : la mesure du site (Umami) les retrouve par le titre de la page.
+  const sansVues = await sql`select c.id, c.titre, s.site from mkt.commandes_editoriales c join mkt.departements d on d.id = c.departement_id
+                             join hub.societes s on s.code = d.societe_code
+                             where c.statut = 'publiee' and c.vues_30j is null and c.publie_le > now() - interval '45 days'`;
+  const parSite = new Map<string, { titre: string; vues: number }[] | null>();
+  for (const c of sansVues) {
+    const domaine = String(c.site ?? "").replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+    if (!domaine) continue;
+    if (!parSite.has(domaine)) parSite.set(domaine, await clientUmami().vuesParTitre(domaine, 30).catch(() => null));
+    const pages = parSite.get(domaine);
+    if (!pages) continue;
+    const t = pages.filter((p) => proximite(p.titre, c.titre) >= 0.6).reduce((a, p) => a + p.vues, 0);
+    if (t > 0) await sql`update mkt.commandes_editoriales set vues_30j = ${t}, maj_le = now() where id = ${c.id}`;
+  }
+  await synchroniserVisuels(sql, client).catch((e) => console.error("visuels", e));
   return { envoyees, suivies, publiees };
+}
+
+// ─── Visuels des campagnes LinkedIn, commandés à la Rédaction ─────────────
+
+/**
+ * Chaque campagne LinkedIn proposée reçoit ses visuels à la charte du média : un post LinkedIn
+ * (visuel ou carrousel), et un chiffre clé quand le message contient un chiffre. Les campagnes
+ * Google et ChatGPT sont des annonces texte : pas de visuel.
+ */
+export async function synchroniserVisuels(sql: Sql, client: ClientRedaction = clientRedaction()): Promise<number> {
+  const aCommander = await sql`select c.id, c.departement_id, c.creations from mkt.campagnes c
+                               where c.plateforme = 'linkedin_ads' and c.visuels_cle is null and c.statut in ('proposee', 'approuvee', 'brouillon', 'active') limit 10`;
+  for (const c of aCommander) {
+    const cr = ((c.creations as { titre?: string; texte?: string; appel_action?: string }[]) ?? [])[0];
+    if (!cr?.titre || !cr?.texte) continue;
+    const cx = await connexionRedaction(sql, c.departement_id);
+    const cle = `bh-visuel-${c.id}`;
+    try {
+      await client.commanderVisuels(cx.media, { cle, titre: cr.titre, texte: cr.texte, appel_action: cr.appel_action, formats: /\d/.test(`${cr.titre} ${cr.texte}`) ? ["linkedin-post", "key-figure"] : ["linkedin-post"] });
+      await sql`update mkt.campagnes set visuels_cle = ${cle}, visuels_statut = 'commandes', maj_le = now() where id = ${c.id}`;
+    } catch (e) { console.error("visuels : commande", (e as Error).message); }
+  }
+  const enCours = await sql`select c.id, c.departement_id, c.visuels_cle, x.compte_externe as media from mkt.campagnes c
+                            join mkt.connexions x on x.departement_id = c.departement_id and x.fournisseur = 'redaction'
+                            where c.visuels_statut = 'commandes'`;
+  for (const c of enCours) {
+    const [s] = await client.suivreVisuels(c.media, [c.visuels_cle]).catch(() => [null]);
+    if (!s || s.statut === "en_production" || s.statut === "inconnue") continue;
+    await sql`update mkt.campagnes set visuels = ${sql.json(s.visuels as never)}, visuels_statut = ${s.statut === "pret" ? "prets" : "erreur"}, maj_le = now() where id = ${c.id}`;
+  }
+  return aCommander.length;
 }
 
 /** Chiffres éditoriaux d'un département (contexte du directeur, page Résultats). */

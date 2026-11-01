@@ -173,6 +173,21 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
+    slug: "performance-analyst", version: "1.0.0", nom: "Analyste de performance", categorie: "Pilotage",
+    specialite: "Objectifs de la stratégie face au réalisé : verdict par canal, réallocations de budget, tests, apprentissages",
+    competences: ["lecture des résultats", "entonnoir", "allocation budgétaire", "plans de test"],
+    outils: [],
+    donnees: obj({
+      verdicts: arr(obj({ canal: T(80), realise: T(300), verdict: { type: "string", enum: ["continuer", "ajuster", "arreter", "tester_davantage"] }, raison: T(400) }), 6),
+      reallocations: arr(obj({ de: T(80), vers: T(80), montant_mensuel_eur: N, raison: T(300) }), 3),
+      tests: arr(obj({ hypothese: T(200), test: T(300), critere: T(200) }), 3),
+      apprentissages: arr(T(300), 6),
+      priorites: arr(T(200), 3),
+    }),
+    plafonds: { pas: 20, jetons: 200_000, duree_s: 1200, tours_outils: 0, min_lectures: 0 },
+    politique: { escalade_proprietaire: false },
+  },
+  {
     slug: "editorial-manager", version: "1.0.0", nom: "Responsable éditorial", categorie: "Contenu",
     specialite: "Calendrier éditorial relié à la stratégie, commandé à la Rédaction (articles, déclinaisons, vidéos courtes)",
     competences: ["ligne éditoriale", "calendrier", "angles", "choix des formats", "lecture de l'audience"],

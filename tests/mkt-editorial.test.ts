@@ -67,6 +67,8 @@ describe.skipIf(!ADMIN_URL)("mkt : pôle éditorial de bout en bout, Rédaction 
     etat: (s) => base.etat(s),
     async commander(s, c) { if (panne) throw panne; appels.push(c.cle); return base.commander(s, c); },
     suivre: (s, cles) => base.suivre(s, cles),
+    commanderVisuels: (s, c) => base.commanderVisuels(s, c),
+    suivreVisuels: (s, cles) => base.suivreVisuels(s, cles),
   };
   const fauxLLM: FournisseurLLM = {
     async json<T>({ schema }: { schema: object }) {

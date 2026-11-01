@@ -91,7 +91,7 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
 
   it("le catalogue est publié et une version publiée est immuable", async () => {
     const v = await b.sql`select a.slug, v.version from mkt.agent_versions v join mkt.agents a on a.id = v.agent_id order by a.slug`;
-    expect(v.map((x) => x.slug).sort()).toEqual(["business-analyst", "chatgpt-ads-expert", "competitor-analyst", "copywriter", "editorial-manager", "google-ads-expert", "lead-generation-expert", "linkedin-ads-expert", "market-researcher", "marketing-strategist", "test-escalade"]);
+    expect(v.map((x) => x.slug).sort()).toEqual(["business-analyst", "chatgpt-ads-expert", "competitor-analyst", "copywriter", "editorial-manager", "google-ads-expert", "lead-generation-expert", "linkedin-ads-expert", "market-researcher", "marketing-strategist", "performance-analyst", "test-escalade"]);
     expect(await synchroniserCatalogue(b.sql)).toEqual([]);
     await expect(b.sql`update mkt.agent_versions set instructions = 'autre'`).rejects.toThrow(/nouvelle version/);
   });

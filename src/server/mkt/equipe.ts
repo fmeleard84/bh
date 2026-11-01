@@ -13,6 +13,7 @@ import type { DonneesStrategie } from "./strategie";
 import { PLATEFORME_DU_SPECIALISTE, plateforme } from "./plateformes";
 import { clientRedaction, connexionRedaction, texteEtat } from "./redaction";
 import { specialistesDesMoyens } from "./moyens";
+import { texteApprentissages } from "./analyse";
 
 /**
  * Équipe (lot L7). Une fois la stratégie validée, le directeur recrute les spécialistes que ses
@@ -49,7 +50,10 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
   const [s] = await sql`select s.id, s.version, s.contenu, m.cle as mission_cle from mkt.strategies s left join mkt.missions m on m.id = s.mission_id
                         where s.departement_id = ${dep} and s.statut = 'validee' order by s.version desc limit 1`;
   if (!s) return [];
-  const d = s.contenu as DonneesStrategie & { resume: string };
+  const d = s.contenu as DonneesStrategie & { resume: string; ajustement_de?: unknown };
+  // Un ajustement de budget (réallocation approuvée) ne change ni les canaux ni les moyens :
+  // l'équipe en place continue, avec ses nouveaux plafonds.
+  if (d.ajustement_de) return [];
   const voulus = new Map<string, string[]>();
   // Les spécialistes suivent les moyens choisis par le stratège pour chaque canal ; une stratégie
   // antérieure à ce choix explicite retombe sur la lecture du nom du canal.
@@ -62,6 +66,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
       and m.contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst')`;
   const internes = [...(s.mission_cle ? [`livrable:${s.mission_cle}`] : []), ...audits.map((a) => `livrable:${a.cle}`)];
   const annexeStrategie = `<source url="livrable:${s.mission_cle ?? "strategie"}">\nStratégie v${s.version} validée : ${d.resume}\nPositionnement : ${d.positionnement}\nPropositions de valeur : ${(d.propositions_valeur ?? []).join(" ; ")}\nSegments : ${(d.segments_prioritaires ?? []).map((x) => x.segment).join(" ; ")}\nCanaux : ${(d.canaux_retenus ?? []).map((c) => `${c.canal} (${c.budget_mensuel_eur} €/mois, ${c.indicateur}, objectif ${c.objectif_mensuel}/mois)`).join(" ; ")}\n</source>`;
+  const apprentissages = await texteApprentissages(sql, dep);
   const contenusValides = (await sql`select titre, texte, appel_action from mkt.contenus where departement_id = ${dep} and statut in ('valide', 'a_valider') order by cree_le limit 6`)
     .map((x) => `- ${x.titre} : ${x.texte} (${x.appel_action})`).join("\n");
   const crees: string[] = [];
@@ -91,7 +96,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
         : slug === "lead-generation-expert" ? ["codes NAF réels et justifiés", "volume compté dans SIRENE", "2 comptes exemples vérifiés au registre"]
         : slug === "editorial-manager" ? ["4 à 8 sujets sur 4 semaines, reliés à un segment et à un canal de la stratégie", "aucun doublon d'un article déjà publié", "formats pris dans la liste de la Rédaction", "indicateur de résultat"]
         : ["budget dans le plafond du canal", "règles d'arrêt chiffrées"],
-      contexte_entreprise: profilTexte,
+      contexte_entreprise: apprentissages ? `${profilTexte}\n\n${apprentissages}` : profilTexte,
       annexes: slug === "editorial-manager" ? `${annexeStrategie}\n\n<source url="redaction:${redaction!.media}">\n${redaction!.texte}\n</source>`
         : PLATEFORME_DU_SPECIALISTE[slug]
         ? `${annexeStrategie}\n\nPlafond mensuel du canal : ${(d.canaux_retenus ?? []).filter((c) => c.moyens?.includes(PLATEFORME_DU_SPECIALISTE[slug]) || canaux.includes(c.canal)).map((c) => `${c.canal} : ${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nRègles de la régie ${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).nom} (SIMULÉE pour l'instant) :\n${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).regles()}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`

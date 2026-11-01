@@ -16,6 +16,8 @@ import { Rafraichir } from "@/components/mkt/rafraichir";
 import { ActiviteEnDirect } from "@/components/mkt/activite";
 import { Reinitialiser } from "@/components/mkt/reinitialiser";
 import { activite } from "@/server/mkt/activite";
+import { parcours } from "@/server/mkt/parcours";
+import { Parcours } from "@/components/mkt/parcours";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +58,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
     );
   }
 
-  const [gerer, { profil, journal, missions, travaille, act }] = await Promise.all([
+  const [gerer, { profil, journal, missions, travaille, act, etapes }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif from mkt.profils p join mkt.departements d on d.id = p.departement_id
@@ -69,6 +71,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
                            where departement_id = ${d.id} and type = 'agent' order by cree_le limit 30`) as unknown as LigneMission[],
       travaille: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and statut in ('queued', 'running')`)[0].n > 0,
       act: await activite(sql, d.id),
+      etapes: await parcours(sql, d.id, soc),
     })),
   ]);
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -108,6 +111,8 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
           <div><div className="font-medium text-danger">Direction suspendue</div><div className="text-text-2">Le directeur et ses agents n'engagent aucune action tant qu'elle n'est pas reprise. Motif : {profil?.suspendu_motif ?? "—"}</div></div>
         </div>
       )}
+
+      <Parcours etapes={etapes.etapes} actions={etapes.actions} />
 
       <ActiviteEnDirect a={act} soc={s.code} />
 

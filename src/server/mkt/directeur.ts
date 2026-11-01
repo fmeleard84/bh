@@ -13,6 +13,8 @@ import { texteRapport, totaux } from "./campagnes";
 import { chiffresEditoriaux } from "./redaction";
 import { inventaireMoyens, texteMoyens } from "./moyens";
 import { mesureDuSite, texteMesure } from "./umami";
+import { entonnoirReel, texteEntonnoir } from "./leads";
+import { texteApprentissages } from "./analyse";
 
 /**
  * Tour du directeur (PROJECT_ARCHITECTURE.md §5). Déclenché par les événements ; le modèle
@@ -139,9 +141,12 @@ async function contexteTour(sql: Sql, departementId: string) {
   const totauxCampagnes = await Promise.all((campagnes as unknown as LigneCampagne[]).map(async (x) => ({ ...x, t: await totaux(sql, x.id) })));
   const moyens = await inventaireMoyens(sql, departementId);
   const audience = await mesureDuSite(sql, departementId);
+  const entonnoir = await entonnoirReel(sql, departementId);
+  const apprentissages = await texteApprentissages(sql, departementId);
+  const [analyse] = await sql`select periode, statut, contenu from mkt.analyses where departement_id = ${departementId} order by cree_le desc limit 1`;
   const editorial = await chiffresEditoriaux(sql, departementId);
   const publications = await sql`select titre, url, vues_30j, publie_le from mkt.commandes_editoriales where departement_id = ${departementId} and statut = 'publiee' order by publie_le desc limit 5`;
-  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, strategie, profilValide, campagnes: totauxCampagnes, editorial, publications, moyens, audience };
+  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, strategie, profilValide, campagnes: totauxCampagnes, editorial, publications, moyens, audience, entonnoir, apprentissages, analyse };
 }
 
 function resumeLivrable(l: Record<string, unknown> | null): string {
@@ -189,6 +194,9 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       c.campagnes.length ? `CAMPAGNES (${c.campagnes.some((x) => x.simulation) ? "SIMULATION : ces chiffres viennent du simulateur, pas de la plateforme réelle ; dis-le" : "réelles"})\n${c.campagnes.map((x) => `- [${x.plateforme}] « ${x.nom} » : ${x.statut}${x.motif_statut ? ` (${x.motif_statut})` : ""}, jour ${x.jour_simule}/${x.duree_jours}, dépense ${x.t.depense_eur} €, ${x.t.leads} leads dont ${x.t.leads_qualifies} qualifiés, coût par lead ${x.t.cout_par_lead_eur ?? "—"} €, taux de clic ${x.t.ctr_pct ?? "—"} %`).join("\n")}\nLes campagnes proposées attendent l'approbation de dépense du propriétaire (onglet Campagnes). Les règles d'arrêt s'appliquent seules.` : "",
       (c.editorial.proposees + c.editorial.en_cours + c.editorial.a_relire + c.editorial.publiees + c.editorial.erreurs) ? `ÉDITORIAL (la Rédaction produit et publie ; tu commandes les sujets du calendrier approuvé)\n- sujets à approuver par le propriétaire : ${c.editorial.proposees} (onglet Contenus)\n- en production : ${c.editorial.en_cours} ; à relire dans la Rédaction : ${c.editorial.a_relire} ; publiés : ${c.editorial.publiees} ; en erreur : ${c.editorial.erreurs}${c.publications.length ? `\nDernières publications :\n${c.publications.map((x) => `- « ${x.titre} »${x.url ? ` ${x.url}` : ""}${x.vues_30j != null ? `, ${x.vues_30j} vues sur 30 jours` : ", audience non mesurée par article"}`).join("\n")}` : ""}` : "",
       `AUDIENCE DU SITE\n${texteMesure(c.audience)}`,
+      `LEADS\n${texteEntonnoir(c.entonnoir)}\nLes rendez-vous, démos et clients sont mis à jour par le propriétaire dans l'onglet Leads.`,
+      c.analyse ? `DERNIÈRE ANALYSE DE PERFORMANCE (${c.analyse.periode}, ${c.analyse.statut === "proposee" ? "réallocations à approuver par le propriétaire dans Résultats" : c.analyse.statut}) : ${(c.analyse.contenu as { resume?: string }).resume ?? ""}` : "",
+      c.apprentissages,
       `MOYENS DE TON ÉQUIPE (ta boîte à outils : tu choisis, avec le stratège, ceux que la cible et la stratégie justifient ; un moyen non connecté se recommande au propriétaire, il ne s'utilise pas)\n${texteMoyens(c.moyens)}`,
       `ÉVÉNEMENTS NOUVEAUX\n${c.evenements.map((e) => `- ${e.type} ${JSON.stringify(e.charge)}`).join("\n") || "Aucun."}`,
       "Si le propriétaire n'a rien écrit depuis ton dernier message, ton message est un court point d'étape (ce qui a changé), sans répéter ce que tu as déjà dit. Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",

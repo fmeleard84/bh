@@ -5,6 +5,10 @@ import { asUser } from "@/server/db";
 import { departementParSociete } from "@/server/mkt/departements";
 import type { DonneesStrategie } from "@/server/mkt/strategie";
 import { mesureDuSite } from "@/server/mkt/umami";
+import { entonnoirReel } from "@/server/mkt/leads";
+import { peutGerer } from "@/server/mkt/departements";
+import { DecisionReallocations, LancerAnalyse } from "@/components/mkt/analyse-actions";
+import type { DonneesAnalyse } from "@/server/mkt/analyse";
 import { sysSql } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +27,7 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
   const r = await asUser(user.id, async (sql) => ({
-    strategie: (await sql`select version, contenu from mkt.strategies where departement_id = ${d.id} and statut = 'validee' order by version desc limit 1`)[0],
+    strategie: (await sql`select version, contenu, calculs from mkt.strategies where departement_id = ${d.id} and statut = 'validee' order by version desc limit 1`)[0],
     reel: (await sql`select coalesce(sum(depense_cents), 0)::int as dep, coalesce(sum(leads), 0)::int as leads from mkt.metriques where departement_id = ${d.id} and not simulation`)[0],
     simule: (await sql`select coalesce(sum(depense_cents), 0)::int as dep, coalesce(sum(leads), 0)::int as leads from mkt.metriques where departement_id = ${d.id} and simulation`)[0],
     qualifies: await sql`select simulation, count(*)::int as n from mkt.leads where departement_id = ${d.id} and qualification = 'qualifie' group by simulation`,
@@ -34,9 +38,17 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
     rapports: await sql`select periode, chiffres, cree_le from mkt.rapports where departement_id = ${d.id} order by cree_le desc limit 6`,
     editorial: await sql`select titre, url, vues_30j, publie_le, statut, canal from mkt.commandes_editoriales where departement_id = ${d.id} and statut in ('publiee', 'a_relire', 'en_production', 'envoyee') order by publie_le desc nulls last, cree_le desc limit 12`,
     connexionRedaction: (await sql`select mode from mkt.connexions where departement_id = ${d.id} and fournisseur = 'redaction' limit 1`)[0],
+    analyse: (await sql`select * from mkt.analyses where departement_id = ${d.id} order by cree_le desc limit 1`)[0],
+    analyseEnCours: (await sql`select 1 from mkt.missions where departement_id = ${d.id} and contexte->>'agent_slug' = 'performance-analyst' and statut in ('planned', 'queued', 'running', 'waiting')`).length > 0,
+    entonnoir: await entonnoirReel(sql, d.id),
     apprentissages: await sql`select a.*, c.nom from mkt.apprentissages a left join mkt.campagnes c on c.id = a.campagne_id where a.departement_id = ${d.id} order by a.cree_le desc`,
   }));
   const audience = await mesureDuSite(sysSql(), d.id);
+  const gerer = await peutGerer(user.id, d.id);
+  const reel = r.entonnoir.find((x) => !x.simulation);
+  const calc = (r.strategie?.calculs ?? {}) as { demos_necessaires?: number; contacts_necessaires?: number };
+  const an = r.analyse?.contenu as (DonneesAnalyse & { resume?: string }) | undefined;
+  const VERDICT: Record<string, { l: string; v: "succes" | "alerte" | "danger" | "info" }> = { continuer: { l: "continuer", v: "succes" }, ajuster: { l: "ajuster", v: "alerte" }, arreter: { l: "arrêter", v: "danger" }, tester_davantage: { l: "tester davantage", v: "info" } };
   const s = r.strategie?.contenu as DonneesStrategie | undefined;
   const q = (sim: boolean) => r.qualifies.find((x) => x.simulation === sim)?.n ?? 0;
   const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
@@ -56,6 +68,53 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
                 return <tr key={c.canal}><td className="py-2 font-medium">{c.canal}</td><td>{c.indicateur}</td><td className="text-right tabular-nums">{c.objectif_mensuel}</td>
                   <td className="text-right tabular-nums">{b ? eur(b.plafond) : "—"}</td><td className="text-right tabular-nums">{b ? eur(b.consomme) : "—"} {b?.simulation && b.consomme > 0 && <Badge variant="simulation" className="ml-1">Simulation</Badge>}</td></tr>;
               })}</tbody></table>
+          </CardContent>
+        </Card>
+      )}
+      {s && (
+        <Card>
+          <CardHeader><CardTitle>Entonnoir : objectif et réel</CardTitle>
+            <CardDescription>Ce que la stratégie prévoit pour atteindre l'objectif, face aux leads réels que vous faites avancer dans l'onglet Leads.</CardDescription></CardHeader>
+          <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Chiffre libelle="Contacts nécessaires" valeur={calc.contacts_necessaires ?? null} precision={reel ? `${reel.contactes} contactés` : "aucun lead réel"} />
+            <Chiffre libelle="Démos nécessaires" valeur={calc.demos_necessaires ?? null} precision={reel ? `${reel.demos} démos réalisées` : undefined} />
+            <Chiffre libelle="Rendez-vous" valeur={reel?.rendez_vous ?? 0} />
+            <Chiffre libelle="Clients" valeur={reel?.clients ?? 0} precision={`objectif ${s.entonnoir.objectif_clients}`} />
+          </CardContent>
+        </Card>
+      )}
+      {s && (
+        <Card className={r.analyse?.statut === "proposee" ? "border-warning/50" : ""}>
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><CardTitle>Analyse de performance</CardTitle>
+                <CardDescription>Chaque mois, l'Analyste de performance confronte les objectifs au réalisé et propose des ajustements. Les chiffres viennent de la plateforme, jamais du modèle.</CardDescription></div>
+              {gerer && <LancerAnalyse departementId={d.id} enCours={r.analyseEnCours} />}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4 text-sm">
+            {!an ? <p className="text-muted-foreground">{r.analyseEnCours ? "L'analyse est en cours : elle arrive dans quelques minutes." : "Pas encore d'analyse : la première arrive un mois après la validation de la stratégie, ou maintenant si vous la lancez."}</p> : (<>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">Analyse du {new Date(r.analyse.cree_le).toLocaleDateString("fr-FR")}</div>
+              {an.resume && <p className="text-text-2">{an.resume}</p>}
+              <div className="space-y-2">{an.verdicts.map((v) => (
+                <div key={v.canal} className="rounded-md border border-border p-3">
+                  <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{v.canal}</span><Badge variant={VERDICT[v.verdict]?.v ?? "info"}>{VERDICT[v.verdict]?.l ?? v.verdict}</Badge></div>
+                  <div className="mt-1 text-text-2">{v.realise}</div><div className="text-xs text-muted-foreground">{v.raison}</div>
+                </div>
+              ))}</div>
+              {an.reallocations.length > 0 && (
+                <div className="space-y-2 rounded-md border border-warning/50 bg-warning-soft/30 p-3">
+                  <div className="font-medium">Réallocations proposées {r.analyse.statut === "appliquee" ? "(appliquées)" : r.analyse.statut === "refusee" ? "(refusées)" : "— à décider"}</div>
+                  <ul className="space-y-1">{an.reallocations.map((x, i) => <li key={i}><span className="font-medium">{x.montant_mensuel_eur} €/mois</span> de « {x.de} » vers « {x.vers} » : <span className="text-text-2">{x.raison}</span></li>)}</ul>
+                  {gerer && r.analyse.statut === "proposee" && <DecisionReallocations analyseId={r.analyse.id} />}
+                  {r.analyse.statut === "proposee" && <p className="text-xs text-muted-foreground">Appliquer crée une nouvelle version de la stratégie (budgets seuls) ; les plafonds des canaux suivent.</p>}
+                </div>
+              )}
+              <div className="grid gap-3 md:grid-cols-2">
+                {an.tests.length > 0 && <div><div className="text-xs text-muted-foreground">Tests à lancer</div><ul className="list-disc pl-4 text-text-2">{an.tests.map((t, i) => <li key={i}>{t.test} <span className="text-muted-foreground">(succès si : {t.critere})</span></li>)}</ul></div>}
+                {an.priorites.length > 0 && <div><div className="text-xs text-muted-foreground">Priorités du mois</div><ul className="list-disc pl-4 text-text-2">{an.priorites.map((t, i) => <li key={i}>{t}</li>)}</ul></div>}
+              </div>
+            </>)}
           </CardContent>
         </Card>
       )}
@@ -103,9 +162,10 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
           {r.apprentissages.length === 0 && <p className="text-muted-foreground">Le directeur fait le bilan de chaque campagne terminée.</p>}
           {r.apprentissages.map((a) => {
             const b = a.bilan as Record<string, string[]>;
+            const titre = a.nom ?? (b.source === ("analyse" as unknown as string[]) ? "Analyse de performance" : "Campagne");
             return (
               <div key={a.id} className="space-y-2 rounded-md border border-border p-4">
-                <div className="flex items-center gap-2 font-medium">{a.nom ?? "Campagne"} {a.issu_de_simulation && <Badge variant="simulation">Simulation</Badge>}</div>
+                <div className="flex items-center gap-2 font-medium">{titre} {a.issu_de_simulation && <Badge variant="simulation">Simulation</Badge>}</div>
                 <div className="grid gap-3 md:grid-cols-2">
                   {[["Ce qui a fonctionné", "ce_qui_a_fonctionne"], ["Ce qui n'a pas fonctionné", "ce_qui_na_pas_fonctionne"], ["Incertain", "incertain"], ["Recommandations", "recommandations"]].map(([t, k]) => (
                     <div key={k}><div className="text-xs text-muted-foreground">{t}</div><ul className="list-disc pl-4 text-text-2">{(b[k] ?? []).map((x, i) => <li key={i}>{x}</li>)}</ul></div>

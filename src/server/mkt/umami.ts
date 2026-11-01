@@ -19,22 +19,37 @@ export interface MesureSite {
 
 export interface ClientUmami {
   mesurer(domaine: string, jours: number): Promise<MesureSite | null>;
+  /** Vues par titre de page : sert à retrouver un article publié sous une adresse que la Rédaction ignore. */
+  vuesParTitre(domaine: string, jours: number): Promise<{ titre: string; vues: number }[] | null>;
 }
 
 const partages = () => new Map((process.env.UMAMI_PARTAGES ?? "").split(",").map((x) => x.split("=").map((y) => y.trim()) as [string, string]).filter(([a, b]) => a && b));
 
 function clientHttp(base: string): ClientUmami {
+  const lire = async (chemin: string, h: Record<string, string> = {}) => {
+    const r = await fetch(`${base.replace(/\/$/, "")}/api${chemin}`, { headers: h, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error(`Umami ${r.status} sur ${chemin.split("?")[0]}`);
+    return r.json();
+  };
+  const acces = async (domaine: string) => {
+    const id = partages().get(domaine);
+    if (!id) return null;
+    const p = await lire(`/share/${encodeURIComponent(id)}`) as { websiteId: string; token: string };
+    return { site: p.websiteId, h: { "x-umami-share-token": p.token } };
+  };
   return {
+    async vuesParTitre(domaine, jours) {
+      const a = await acces(domaine);
+      if (!a) return null;
+      const fin = Date.now();
+      const r = await lire(`/websites/${a.site}/metrics?type=title&limit=500&startAt=${fin - jours * 86_400_000}&endAt=${fin}`, a.h) as { x: string; y: number }[];
+      return r.map((x) => ({ titre: x.x, vues: x.y }));
+    },
     async mesurer(domaine, jours) {
-      const id = partages().get(domaine);
-      if (!id) return null;
-      const lire = async (chemin: string, h: Record<string, string> = {}) => {
-        const r = await fetch(`${base.replace(/\/$/, "")}/api${chemin}`, { headers: h, signal: AbortSignal.timeout(20_000) });
-        if (!r.ok) throw new Error(`Umami ${r.status} sur ${chemin.split("?")[0]}`);
-        return r.json();
-      };
-      const p = await lire(`/share/${encodeURIComponent(id)}`) as { websiteId: string; token: string };
-      const h = { "x-umami-share-token": p.token };
+      const a = await acces(domaine);
+      if (!a) return null;
+      const p = { websiteId: a.site };
+      const h = a.h;
       const fin = Date.now(); const debut = fin - jours * 86_400_000;
       const q = `startAt=${debut}&endAt=${fin}`;
       const [s, pages, sources] = await Promise.all([

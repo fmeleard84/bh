@@ -1,0 +1,59 @@
+import type postgres from "postgres";
+
+/**
+ * Parcours d'une direction marketing, calculé depuis l'état réel : où en est-on, qu'est-ce qui
+ * attend le propriétaire, et où cliquer. Affiché en tête de la vue d'ensemble.
+ */
+type Sql = postgres.Sql | postgres.TransactionSql;
+
+export type EtatEtape = "fait" | "en_cours" | "a_vous" | "a_venir";
+export interface Etape { cle: string; titre: string; detail: string; etat: EtatEtape; lien: string }
+export interface ActionProprietaire { quoi: string; pourquoi: string; lien: string; libelle: string }
+
+export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ etapes: Etape[]; actions: ActionProprietaire[] }> {
+  const b = `/s/${soc}`;
+  const [r] = await sql`select
+      (select valide_le is not null from mkt.profils where departement_id = ${dep} order by version desc limit 1) as profil_valide,
+      (select count(*)::int from mkt.missions where departement_id = ${dep} and type = 'agent' and contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst') and statut = 'succeeded') as audits_finis,
+      (select count(*)::int from mkt.missions where departement_id = ${dep} and type = 'agent' and contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst')) as audits,
+      (select statut from mkt.strategies where departement_id = ${dep} order by version desc limit 1) as strategie,
+      (select version from mkt.strategies where departement_id = ${dep} and statut = 'validee' order by version desc limit 1) as strategie_validee,
+      (select count(*)::int from mkt.missions where departement_id = ${dep} and cle like 'equipe-%' and statut in ('planned', 'queued', 'running', 'waiting')) as equipe_en_cours,
+      (select count(*)::int from mkt.missions where departement_id = ${dep} and cle like 'equipe-%' and statut = 'succeeded') as equipe_finie,
+      (select count(*)::int from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('planned', 'queued', 'running', 'waiting')) as strategie_en_cours,
+      (select count(*)::int from mkt.contenus where departement_id = ${dep} and statut = 'a_valider') as contenus,
+      (select count(*)::int from mkt.commandes_editoriales where departement_id = ${dep} and statut = 'proposee') as sujets,
+      (select count(*)::int from mkt.commandes_editoriales where departement_id = ${dep} and statut in ('envoyee', 'en_production', 'a_relire', 'publiee')) as sujets_lances,
+      (select count(*)::int from mkt.campagnes where departement_id = ${dep} and statut = 'proposee') as campagnes,
+      (select count(*)::int from mkt.campagnes where departement_id = ${dep} and statut in ('approuvee', 'brouillon', 'active', 'terminee', 'en_pause')) as campagnes_lancees,
+      (select count(*)::int from mkt.propositions_cibles where departement_id = ${dep} and statut = 'proposee') as cibles,
+      (select count(*)::int from mkt.analyses where departement_id = ${dep}) as analyses,
+      (select count(*)::int from mkt.analyses where departement_id = ${dep} and statut = 'proposee') as reallocations,
+      (select count(*)::int from mkt.leads where departement_id = ${dep} and qualification = 'qualifie' and etape in ('nouveau', 'contacte', 'rendez_vous', 'demo')) as leads_ouverts`;
+  // Questions en attente : le dernier message est du directeur et pose des questions numérotées.
+  const [dernier] = await sql`select auteur, contenu from mkt.messages where departement_id = ${dep} order by cree_le desc limit 1`;
+  r.questions = dernier?.auteur === "directeur" && /^\d+\.\s/m.test(String(dernier.contenu)) ? 1 : 0;
+  const actions: ActionProprietaire[] = [];
+  if (r.questions) actions.push({ quoi: "Le directeur attend votre réponse", pourquoi: "Ses questions servent à établir le profil de l'entreprise.", lien: `${b}/direction`, libelle: "Répondre" });
+  if (r.profil_valide === false && r.audits_finis >= 1 && !r.questions) actions.push({ quoi: "Validez le profil de l'entreprise", pourquoi: "La stratégie se lance dès que le profil est validé.", lien: `${b}/direction`, libelle: "Relire et valider" });
+  if (r.strategie === "proposee") actions.push({ quoi: "Une stratégie attend votre décision", pourquoi: "Canaux, budgets et objectifs : rien ne démarre sans votre validation.", lien: `${b}/strategie`, libelle: "Décider" });
+  if (r.campagnes) actions.push({ quoi: `${r.campagnes} campagne${r.campagnes > 1 ? "s" : ""} : dépense à approuver`, pourquoi: "Aucune dépense sans votre accord, campagne par campagne.", lien: `${b}/campagnes`, libelle: "Examiner" });
+  if (r.sujets) actions.push({ quoi: `${r.sujets} sujet${r.sujets > 1 ? "s" : ""} du calendrier éditorial`, pourquoi: "Cochez ceux à commander à la Rédaction.", lien: `${b}/contenus`, libelle: "Choisir" });
+  if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Copywriter.", lien: `${b}/contenus`, libelle: "Valider" });
+  if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible" });
+  if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider" });
+  if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour" });
+
+  const e = (cle: string, titre: string, detail: string, etat: EtatEtape, lien: string): Etape => ({ cle, titre, detail, etat, lien });
+  const strategieFaite = Boolean(r.strategie_validee);
+  const execution = r.campagnes_lancees + r.sujets_lances;
+  const etapes: Etape[] = [
+    e("profil", "Profil", r.profil_valide ? "validé" : r.questions ? "questions du directeur" : "à valider", r.profil_valide ? "fait" : "a_vous", `${b}/direction`),
+    e("audit", "Audit", r.audits ? `${r.audits_finis}/${r.audits} études terminées` : "à lancer par le directeur", r.audits && r.audits_finis === r.audits ? "fait" : r.audits ? "en_cours" : "a_venir", b),
+    e("strategie", "Stratégie", strategieFaite ? `v${r.strategie_validee} validée` : r.strategie === "proposee" ? "à décider" : r.strategie_en_cours ? "en préparation" : "après le profil", strategieFaite ? "fait" : r.strategie === "proposee" ? "a_vous" : r.strategie_en_cours ? "en_cours" : "a_venir", `${b}/strategie`),
+    e("equipe", "Équipe et plans", !strategieFaite ? "après la stratégie" : r.equipe_en_cours ? "les spécialistes préparent leurs plans" : `${r.equipe_finie} plan${r.equipe_finie > 1 ? "s" : ""} livré${r.equipe_finie > 1 ? "s" : ""}`, !strategieFaite ? "a_venir" : r.equipe_en_cours ? "en_cours" : (r.campagnes + r.sujets + r.contenus + r.cibles) ? "a_vous" : "fait", `${b}/equipe`),
+    e("execution", "Exécution", execution ? `${r.campagnes_lancees} campagne${r.campagnes_lancees > 1 ? "s" : ""}, ${r.sujets_lances} sujet${r.sujets_lances > 1 ? "s" : ""} lancés` : "après vos approbations", execution ? "en_cours" : "a_venir", `${b}/campagnes`),
+    e("pilotage", "Résultats et pilotage", r.analyses ? `${r.analyses} analyse${r.analyses > 1 ? "s" : ""}${r.reallocations ? ", réallocation à décider" : ""}` : "analyse mensuelle", r.reallocations ? "a_vous" : r.analyses ? "fait" : execution ? "en_cours" : "a_venir", `${b}/resultats`),
+  ];
+  return { etapes, actions };
+}

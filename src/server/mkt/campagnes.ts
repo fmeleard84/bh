@@ -1,6 +1,8 @@
 import type postgres from "postgres";
 import { sysSql } from "../db";
 import { synchroniserRedaction } from "./redaction";
+import { synchroniserProspection } from "./leads";
+import { assurerAnalyse } from "./analyse";
 import type { SessionUser } from "../auth";
 import { journaliser } from "./audit";
 import type { Livrable } from "./controles";
@@ -345,6 +347,11 @@ export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; r
   const journees = await avancerSimulations(sql);
   // Pôle éditorial : commandes approuvées envoyées à la Rédaction, suivi de production et de publication.
   const editorial = await synchroniserRedaction(sql).catch((e) => { console.error("rédaction", e); return { envoyees: 0, suivies: 0, publiees: 0 }; });
+  // Prospection → leads (réponses « intéressé »), puis analyse mensuelle des directions actives.
+  await synchroniserProspection(sql).catch((e) => console.error("prospection → leads", e));
+  for (const d of await sql`select id from mkt.departements where statut = 'actif' and not suspendu`) {
+    await assurerAnalyse(sql, d.id, { type: "systeme" }).catch((e) => console.error("analyse", e));
+  }
   for (const c of await sql`select id from mkt.campagnes where statut in ('terminee', 'en_pause') and not exists
                               (select 1 from mkt.budget_mouvements y where y.reference = 'campagne:' || mkt.campagnes.id || ':fin')`) {
     await libererReliquat(sql, c.id);

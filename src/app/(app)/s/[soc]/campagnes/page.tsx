@@ -85,6 +85,21 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
                 {Object.entries(cib).map(([k, v]) => <div key={k}><span className="text-xs text-muted-foreground">{LIBELLE[k] ?? k} : </span>{lisible(v)}</div>)}
                 <div className="sm:col-span-2"><span className="text-xs text-muted-foreground">Règles d'arrêt : </span>coût par lead ≤ {regles.cout_par_lead_max_eur} €, dépense ≤ {regles.depense_max_eur} €, taux de clic ≥ {regles.ctr_min_pct} %</div>
               </div>
+              {c.plateforme === "linkedin_ads" && (
+                <div className="space-y-2">
+                  <div className="text-xs text-muted-foreground">Visuels à la charte (Rédaction) : {c.visuels_statut === "prets" ? "prêts" : c.visuels_statut === "erreur" ? "non produits" : c.visuels_statut === "commandes" ? "en préparation…" : "commandés à la proposition"}</div>
+                  {c.visuels_statut === "prets" && (
+                    <div className="flex flex-wrap gap-3">
+                      {(c.visuels as { format: string; images: { url: string }[] }[]).flatMap((v) => v.images.slice(0, 3).map((im, i) => (
+                        <a key={`${v.format}-${i}`} href={im.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-md border border-border">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={im.url} alt={`Visuel ${v.format} ${i + 1}`} className="h-40 w-auto object-cover" loading="lazy" />
+                        </a>
+                      )))}
+                    </div>
+                  )}
+                </div>
+              )}
               <details><summary className="cursor-pointer text-muted-foreground">Créations ({(c.creations as unknown[]).length})</summary>
                 <div className="mt-2 grid gap-2 md:grid-cols-2">{(c.creations as { titre?: string; texte?: string; appel_action?: string; titres?: string[]; descriptions?: string[]; url_finale?: string }[]).map((x, i) => (
                   <div key={i} className="rounded-md border border-border p-3"><div className="font-medium">{x.titre ?? x.titres?.join(" | ")}</div><p className="text-text-2">{x.texte ?? x.descriptions?.join(" / ")}</p>

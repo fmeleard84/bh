@@ -3,6 +3,7 @@ import { sysSql } from "../db";
 import type { SessionUser } from "../auth";
 import { journaliser } from "./audit";
 import { inventaireMoyens, texteMoyens } from "./moyens";
+import { texteApprentissages } from "./analyse";
 import { versionPubliee } from "./catalogue";
 import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
@@ -182,6 +183,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
     contexte_entreprise: profilTexte,
     annexes: [
       `MOYENS À DISPOSITION DE L'ÉQUIPE (identifiants à reprendre dans « moyens ») :\n${texteMoyens(moyens)}`,
+      await texteApprentissages(sql, dep),
       derniere?.statut === "modifications_demandees" && derniere.commentaire_proprietaire ? `DEMANDE DU PROPRIÉTAIRE sur la version ${derniere.version} : ${derniere.commentaire_proprietaire}` : "",
       ...audits.map((a) => annexe(a.cle, a.contenu)),
     ].filter(Boolean).join("\n\n"),
