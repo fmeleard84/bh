@@ -57,6 +57,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
   const tours: Tour[] = [];
   let strategieIncoherente = true;
   let revueRenvoie = false;
+  let toujoursFausse = false;
   const vide = (o: Partial<Tour> = {}): Tour => ({
     message_proprietaire: "", questions_au_proprietaire: [], reponses_agents: [], missions: [],
     profil_maj: { offre: [], modele_economique: "", segments: [], zones: [], cycle_vente: "", valeur_client: "", capacite_commerciale: "", contraintes: [], objectifs: "", budget: "", questions_ouvertes: [] }, ...o,
@@ -77,7 +78,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
       else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
       else if ("donnees" in p && p.donnees.properties && "canaux_retenus" in p.donnees.properties) {
         const corrige = contenu.includes("À corriger impérativement");
-        data = { donnees: strategieIncoherente && !corrige ? strategie({}, { demos_par_semaine_max: 1 }) : strategie() };
+        data = { donnees: toujoursFausse || (strategieIncoherente && !corrige) ? strategie({}, { demos_par_semaine_max: 1 }) : strategie() };
       } else if ("donnees" in p) data = { donnees: { offre: [], cibles: [], modele_economique: "", canaux_existants: [], preuves: [] } };
       else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 1, modele: "faux" };
@@ -153,8 +154,23 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     expect(versions).toEqual([{ version: 1, statut: "modifications_demandees" }, { version: 2, statut: "proposee" }]);
   });
 
-  it("valider fixe les plafonds par canal ; aucune dépense possible sans approbation, ni au-delà du plafond", async () => {
+  it("deux essais sans livrable conforme : la meilleure version est soumise, les contrôles non passés affichés en réserves (pas d'arrêt silencieux)", async () => {
     const [s2] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and version = 2`;
+    await demanderModifications({ id: admin }, s2.id, "Réduire le budget LinkedIn.", b.sql);
+    toujoursFausse = true;
+    await vider();
+    toujoursFausse = false;
+    const essais = await b.sql`select cle from mkt.missions where departement_id = ${dep} and cle like 'strategie-v3-%' order by cle`;
+    expect(essais.map((e) => e.cle)).toEqual(["strategie-v3-1", "strategie-v3-2"]);
+    const [s3] = await b.sql`select statut, contenu from mkt.strategies where departement_id = ${dep} and version = 3`;
+    expect(s3.statut).toBe("proposee");
+    expect(s3.contenu.reserves_directeur.join(" ")).toMatch(/Contrôle non passé : .*calcul de l'entonnoir dit le contraire/);
+    await vider();
+    expect((await b.sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and cle like 'strategie-v3-%'`)[0].n).toBe(2);
+  });
+
+  it("valider fixe les plafonds par canal ; aucune dépense possible sans approbation, ni au-delà du plafond", async () => {
+    const [s2] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and statut = 'proposee' order by version desc limit 1`;
     await validerStrategie({ id: admin }, s2.id, b.sql);
     const alloc = await b.sql`select canal, montant_cents::int from mkt.budget_mouvements where departement_id = ${dep} and type = 'allocation' order by canal`;
     expect(alloc).toEqual([{ canal: "LinkedIn", montant_cents: 20000 }, { canal: "Prospection directe", montant_cents: 30000 }]);

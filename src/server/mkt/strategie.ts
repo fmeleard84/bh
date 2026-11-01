@@ -109,14 +109,14 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
     problemes.push(`Budget proposé (${d.budget_mensuel_total_eur} €/mois) au-delà du budget annoncé (${budgetAnnonce} €/mois) sans l'expliquer dans la faisabilité.`);
   }
   for (const c of d.canaux_retenus ?? []) {
-    if (/clic|impression|vue|like|abonn|follower|port[ée]e/i.test(c.indicateur) && !/rendez|d[ée]mo|lead|client|contact|inscription/i.test(c.indicateur)) {
+    if (/clic|impression|vue|like|abonn|follower|port[ée]e/i.test(c.indicateur) && !/rendez|d[ée]mo|lead|client|contact|inscription|t[ée]l[ée]chargement|demande|diagnostic|formulaire/i.test(c.indicateur)) {
       problemes.push(`Canal « ${c.canal} » : indicateur de vanité (${c.indicateur}) ; donne un indicateur de résultat (rendez-vous, démos, clients).`);
     }
   }
   const fin = lireEcheance(e.echeance);
   if (!fin) problemes.push(`Échéance illisible (« ${e.echeance} ») : donne-la au format AAAA-MM-JJ.`);
   else if (fin.getTime() < Date.now()) problemes.push(`Échéance ${e.echeance} déjà passée : nous sommes le ${new Date().toISOString().slice(0, 10)}. Reprends l'échéance du profil avec la bonne année.`);
-  if (!(e.taille_marche_cible > 0 && e.taille_marche_cible <= 10_000_000)) problemes.push(`Entonnoir : taille_marche_cible = ${e.taille_marche_cible} n'est pas un nombre d'entreprises ou de décideurs plausible ; donne le nombre de comptes cibles.`);
+  if (!(e.taille_marche_cible > 0 && e.taille_marche_cible <= 10_000_000)) problemes.push(`Entonnoir : taille_marche_cible = ${e.taille_marche_cible} ne peut pas être un nombre de comptes. C'est le NOMBRE D'ENTREPRISES (ou de décideurs) que la stratégie vise, par exemple 200 ou 1 500, jamais un chiffre d'affaires ni un nombre d'habitants. Compte-le ou estime-le (hypothèse dans « bases »).`);
   const calculs = calculerEntonnoir(d);
   if (d.faisabilite?.atteignable && !calculs.atteignable) {
     problemes.push(`Tu annonces l'objectif atteignable, mais le calcul de l'entonnoir dit le contraire : ${calculs.raisons.join(" ; ")}. Corrige l'entonnoir ou dis honnêtement ce qu'il faudrait.`);
@@ -150,7 +150,20 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
                            where m.departement_id = ${dep} and m.contexte->>'agent_slug' = 'marketing-strategist'
                              and l.version = (select max(version) from mkt.livrables x where x.mission_id = m.id)
                              and m.cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
-  if (essais.filter((e) => e.statut === "renvoye").length >= 2) return null;
+  if (essais.filter((e) => e.statut === "renvoye").length >= 2) {
+    // Deux essais sans livrable conforme : plutôt qu'un arrêt silencieux, la meilleure version (le
+    // moins de problèmes restants) est soumise au propriétaire, problèmes affichés comme réserves.
+    const [meilleur] = await sql`select l.id, l.contenu, l.controles, l.revue, m.id as mission_id, m.departement_id, m.contexte
+                                 from mkt.missions m join mkt.livrables l on l.mission_id = m.id
+                                 where m.departement_id = ${dep} and m.contexte->>'agent_slug' = 'marketing-strategist' and l.contenu->'donnees' ? 'canaux_retenus'
+                                   and m.cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')
+                                 order by jsonb_array_length(coalesce(l.controles->'problemes', '[]'::jsonb)), l.cree_le desc limit 1`;
+    if (!meilleur) return null;
+    const reserves = [...((meilleur.controles?.problemes as string[]) ?? []).map((p) => `Contrôle non passé : ${p}`), ...((meilleur.revue?.a_corriger as string[]) ?? [])];
+    await proposerStrategie(sql, { id: meilleur.mission_id, departement_id: dep, contexte: meilleur.contexte }, meilleur.id, meilleur.contenu as Livrable,
+      (meilleur.controles?.calculs ?? calculerEntonnoir((meilleur.contenu as Livrable).donnees as unknown as DonneesStrategie)) as Entonnoir, reserves);
+    return null;
+  }
   const v = await versionPubliee("marketing-strategist", sql);
   if (!v) return null;
   const audits = await sql`
