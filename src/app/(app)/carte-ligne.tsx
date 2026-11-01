@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, Eye, RefreshCw } from "lucide-react";
 import type { Carte, Point, Serie } from "@/server/cartes";
 
 /**
- * Une carte par ligne : d'abord ce qui attend un humain, puis ce que BH fait seul,
+ * Une carte par cible : d'abord ce qui attend un humain, puis ce que BH fait seul,
  * l'entonnoir, l'évolution sur 8 semaines, les points à surveiller ; la cible en dépliant.
  */
 export function CarteLigne({ c, large }: { c: Carte; large?: boolean }) {
@@ -11,8 +11,8 @@ export function CarteLigne({ c, large }: { c: Carte; large?: boolean }) {
     <article className={`card p-5 text-sm ${large ? "grid gap-6 lg:grid-cols-3 items-start [&>header]:lg:col-span-3" : "space-y-5"}`}>
       <header className="flex justify-between items-start gap-3">
         <div>
-          <div className="muted text-xs">{c.marque}</div>
-          <Link href={`/lignes/${c.code}`} className="font-semibold text-base hover:underline">{c.nom}</Link>
+          <div className="muted text-xs">Cible</div>
+          <Link href={`/s/${c.societe}/cibles/${c.code}`} className="font-semibold text-base hover:underline">{c.nom}</Link>
           <div className="muted text-xs mt-1">{c.domaine ?? "domaine d'envoi à définir"} · {c.boites.map((b) => b.email).join(", ") || "aucune boîte"}</div>
         </div>
         <span className={`pill whitespace-nowrap ${c.envoi === "ouvert" ? "pill-ok" : ""}`}>envoi {c.envoi}</span>
@@ -36,7 +36,7 @@ export function CarteLigne({ c, large }: { c: Carte; large?: boolean }) {
 
       <section>
         <h3 className="font-semibold mb-2">Ce que nous avons</h3>
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div className={`grid grid-cols-3 gap-2 ${large ? "" : "sm:grid-cols-6"}`}>
           {c.entonnoir.map((e) => (
             <div key={e.etape} className="rounded-lg p-2 text-center" style={{ background: "var(--surface-2)" }}>
               <div className="text-lg font-bold tabular-nums">{e.n}</div>
@@ -83,7 +83,7 @@ export function CarteLigne({ c, large }: { c: Carte; large?: boolean }) {
           {c.cherche.offre && <li>Offre d'entrée : {c.cherche.offre}</li>}
           <li>Qualifié à partir de {c.cherche.seuil}/100 · canaux : {c.cherche.canaux.join(", ")}</li>
         </ul>
-        <Link href={`/lignes/${c.code}`} className="inline-block mt-2 underline muted">Fiche complète de la ligne</Link>
+        <Link href={`/s/${c.societe}/cibles/${c.code}`} className="inline-block mt-2 underline muted">Définition et modèle de séquence</Link>
       </details>
     </article>
   );

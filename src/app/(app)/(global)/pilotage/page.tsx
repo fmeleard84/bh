@@ -1,7 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
-import { marqueCourante } from "@/server/marque";
 import { queue } from "@/server/queue";
 
 async function genererRapports() {
@@ -18,8 +17,7 @@ const STATUTS = ["source", "enrichi", "qualifie", "ecarte", "en_sequence", "repo
 
 export default async function Pilotage() {
   const user = await requireUser();
-  const marque = await marqueCourante(user.id);
-  const code = marque?.code ?? null;
+  const code: string | null = null;
   const { entonnoir, runs, rapports, connecteurs, depense } = await asUser(user.id, async (sql) => ({
     connecteurs: await sql`select * from hub.connecteurs order by plateforme, usage, principal desc, priorite`,
     depense: Number((await sql`select coalesce(sum(cout_cents), 0) as c from hub.consommation
@@ -43,7 +41,7 @@ export default async function Pilotage() {
   return (
     <div className="space-y-6">
       <header>
-        <div className="muted text-sm">{marque ? marque.marque : "Vue d'ensemble"}</div>
+        <div className="muted text-sm">Toutes les sociétés</div>
         <h1 className="text-2xl font-bold">Pilotage</h1>
         <p className="muted text-sm">Rapport hebdomadaire par ligne (lundi 7 h), entonnoir et santé des flux.</p>
       </header>

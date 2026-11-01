@@ -10,7 +10,7 @@ import { queue, QUEUES } from "./queue";
 export interface Point { texte: string; href?: string }
 export interface Serie { nom: string; semaines: { semaine: string; n: number }[] }
 export interface Carte {
-  code: string; marque: string; nom: string;
+  code: string; societe: string; marque: string; nom: string;
   envoi: "ouvert" | "en préparation";
   domaine: string | null;
   boites: { email: string; active: boolean; pause_motif: string | null }[];
@@ -66,20 +66,20 @@ async function files(sql: postgres.TransactionSql) {
   return parLigne;
 }
 
-export async function cartesLignes(sql: postgres.TransactionSql): Promise<Carte[]> {
+export async function cartesLignes(sql: postgres.TransactionSql, societe?: string): Promise<Carte[]> {
   const envoiGlobal = process.env.BH_ENVOI_ACTIF === "1";
   const lignes = await sql`
     select l.*,
       (select coalesce(json_object_agg(statut, n), '{}') from (select statut, count(*)::int n from hub.ciblages c where c.ligne_code = l.code group by statut) s) as statuts,
       (select coalesce(json_agg(json_build_object('email', b.email, 'active', b.active, 'pause_motif', b.pause_motif) order by b.email), '[]')
-         from hub.boites b where b.ligne_code = l.code) as boites,
+         from hub.boites b join hub.lignes lb on lb.code = b.ligne_code where lb.societe_code = l.societe_code) as boites,
       (select count(*)::int from hub.v_a_traiter v where v.ligne_code = l.code) as reponses,
       (select count(*)::int from hub.v_brouillons v where v.ligne_code = l.code) as brouillons,
       (select count(*)::int from hub.taches t where t.ligne_code = l.code and t.fait_le is null and t.echeance < now() + interval '1 day') as taches,
       (select count(*)::int from hub.sequences s where s.ligne_code = l.code and s.statut = 'en_cours') as sequences,
       (select count(*)::int from hub.echanges x where x.ligne_code = l.code and x.statut_envoi = 'planifie') as planifies,
       (select r.alertes from hub.rapports r where r.ligne_code = l.code order by r.cree_le desc limit 1) as alertes
-    from hub.lignes l order by l.code`;
+    from hub.lignes l ${societe ? sql`where l.societe_code = ${societe}` : sql``} order by l.nom`;
 
   const series = await sql`
     with semaines as (select generate_series(date_trunc('week', now()) - make_interval(weeks => ${SEMAINES - 1}), date_trunc('week', now()), interval '1 week') as s)
@@ -92,7 +92,7 @@ export async function cartesLignes(sql: postgres.TransactionSql): Promise<Carte[
          and x.envoye_le >= w.s and x.envoye_le < w.s + interval '1 week') as envois,
       (select count(*)::int from hub.echanges x where x.ligne_code = l.code and x.sens = 'entrant' and x.classe_reponse <> 'absent'
          and x.repondu_le >= w.s and x.repondu_le < w.s + interval '1 week') as reponses
-    from hub.lignes l cross join semaines w order by l.code, w.s`;
+    from hub.lignes l cross join semaines w ${societe ? sql`where l.societe_code = ${societe}` : sql``} order by l.code, w.s`;
 
   const definitions: Record<string, string> = Object.assign({}, ...lignes.map((l) => l.classes));
   const travaux = await files(sql);
@@ -102,6 +102,7 @@ export async function cartesLignes(sql: postgres.TransactionSql): Promise<Carte[
     const boites = l.boites as Carte["boites"];
     const t = travaux.get(l.code) ?? { attente: 0, echecs: 0 };
     const aFaire: Point[] = [];
+    const fiche = `/s/${l.societe_code}/cibles/${l.code}`;
     const attention: Point[] = [];
     const enCours: string[] = [];
 
@@ -110,11 +111,11 @@ export async function cartesLignes(sql: postgres.TransactionSql): Promise<Carte[
     if (l.brouillons) aFaire.push({ texte: `${pluriel(l.brouillons, "séquence", "séquences")} à relire et valider`, href: "#brouillons" });
     if (l.taches) aFaire.push({ texte: `${pluriel(l.taches, "tâche", "tâches")} du jour (LinkedIn, appels)`, href: "#taches" });
     if (!l.naf.length || !l.departements.length)
-      aFaire.push({ texte: "Définir les codes NAF et les départements : la recherche de comptes ne peut pas démarrer", href: `/lignes/${l.code}` });
+      aFaire.push({ texte: "Définir les codes NAF et les départements : la recherche de comptes ne peut pas démarrer", href: fiche });
     if (!l.enrichissement_actif && st.source)
-      aFaire.push({ texte: `${pluriel(st.source, "compte sourcé attend", "comptes sourcés attendent")} : décider d'activer l'enrichissement (crédits de recherche)`, href: `/lignes/${l.code}` });
+      aFaire.push({ texte: `${pluriel(st.source, "compte sourcé attend", "comptes sourcés attendent")} : décider d'activer l'enrichissement (crédits de recherche)`, href: fiche });
     if (t.echecs) aFaire.push({ texte: `${pluriel(t.echecs, "traitement en échec", "traitements en échec")} à relancer`, href: "/pilotage" });
-    if (!boites.length) aFaire.push({ texte: "Déclarer une boîte d'envoi" });
+    if (!boites.length) aFaire.push({ texte: "Déclarer une boîte d'envoi pour la société" });
     for (const b of boites) if (b.pause_motif) aFaire.push({ texte: `Boîte ${b.email} en pause : ${b.pause_motif}` });
     for (const a of (l.alertes as string[] | null) ?? []) aFaire.push({ texte: a, href: "/pilotage" });
 
@@ -137,7 +138,7 @@ export async function cartesLignes(sql: postgres.TransactionSql): Promise<Carte[
     const classes = (l.classes_retenues as string[]).map((c) => `${c} : ${definitions[c] ?? "?"}`);
 
     return {
-      code: l.code, marque: l.marque, nom: l.nom,
+      code: l.code, societe: l.societe_code, marque: l.marque, nom: l.nom,
       envoi: ouvert ? "ouvert" : "en préparation",
       domaine: (l.domaines_envoi as string[])[0] ?? null,
       boites, aFaire, attention, enCours,

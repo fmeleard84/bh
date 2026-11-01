@@ -144,7 +144,9 @@ export async function envoyerDus(): Promise<{ envoyes: number; motif?: string }>
     const [prec] = await sql`select boite_id, message_id from hub.echanges where sequence_id = ${m.sequence_id} and statut_envoi = 'envoye' order by etape desc limit 1`;
     const [b] = await sql`
       select b.*, (select count(*) from hub.echanges e where e.boite_id = b.id and e.envoye_le::date = current_date)::int as du_jour
-      from hub.boites b where b.ligne_code = ${m.ligne_code} and b.active and b.pause_motif is null
+      from hub.boites b join hub.lignes lb on lb.code = b.ligne_code
+      -- Les boîtes appartiennent à la société : toutes ses cibles s'en servent.
+      where lb.societe_code = (select societe_code from hub.lignes where code = ${m.ligne_code}) and b.active and b.pause_motif is null
         ${prec ? sql`and b.id = ${prec.boite_id}` : sql``}
       order by du_jour limit 1`;
     if (!b || b.du_jour >= b.quota_jour) continue;

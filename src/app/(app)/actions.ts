@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { peutPiloter, requireUser } from "@/server/auth";
 import { asUser, sysSql } from "@/server/db";
 import { enqueue } from "@/server/queue";
-import { validerSequence } from "@/server/flux/envoi";
+import { arreterSequences, validerSequence } from "@/server/flux/envoi";
 
 /**
  * Décisions humaines de « Ma journée ». La RLS garantit que l'utilisateur voit
@@ -25,7 +25,7 @@ export async function valider(form: FormData) {
     if ((champ === "objet" || champ === "corps") && id) (retouches[id] ??= {})[champ] = String(v);
   }
   await validerSequence(String(form.get("sequence")), user.id, retouches);
-  revalidatePath("/");
+  revalidatePath("/", "layout");
 }
 
 async function supprimerBrouillon(sequenceId: string) {
@@ -40,7 +40,7 @@ export async function regenerer(form: FormData) {
   const [c] = await sysSql()`select siren from hub.contacts where id = ${s.contact_id}`;
   await supprimerBrouillon(s.id);
   await enqueue("sequencer", { ligne: s.ligne_code, siren: c.siren, max: 1 }, `${s.ligne_code}:${c.siren}`);
-  revalidatePath("/");
+  revalidatePath("/", "layout");
 }
 
 export async function ecarter(form: FormData) {
@@ -49,7 +49,7 @@ export async function ecarter(form: FormData) {
   await supprimerBrouillon(s.id);
   await sysSql()`update hub.ciblages set statut = 'ecarte', motif_ecart = ${`écarté par ${user.nom}`}, maj_le = now()
                  where siren = ${c.siren} and ligne_code = ${s.ligne_code}`;
-  revalidatePath("/");
+  revalidatePath("/", "layout");
 }
 
 export async function tacheFaite(form: FormData) {
@@ -57,7 +57,7 @@ export async function tacheFaite(form: FormData) {
   const id = String(form.get("tache"));
   await asUser(user.id, (sql) => sql`update hub.taches set fait_le = now(), fait_par = ${user.id}, resultat = ${String(form.get("resultat") ?? "fait")}
                                      where id = ${id} and fait_le is null`);
-  revalidatePath("/");
+  revalidatePath("/", "layout");
 }
 
 /** Réponse traitée ; « opportunite » fait passer le compte dans le suivi commercial. */
@@ -72,5 +72,25 @@ export async function reponseTraitee(form: FormData) {
                 where ligne_code = ${x.ligne_code} and siren = (select siren from hub.contacts where id = ${x.contact_id})`;
     }
   });
-  revalidatePath("/");
+  revalidatePath("/", "layout");
+}
+
+/** Arrêter une séquence à la main : les messages non partis sont annulés, les tâches closes. */
+export async function arreterSequence(form: FormData) {
+  const { user, s } = await sequenceAutorisee(String(form.get("sequence")));
+  await arreterSequences(s.contact_id, `arrêtée par ${user.nom}`);
+  revalidatePath("/", "layout");
+}
+
+/** Retoucher un message pas encore parti (à valider ou planifié). */
+export async function retoucherMessage(form: FormData) {
+  const id = String(form.get("message"));
+  const [m] = await sysSql()`select sequence_id from hub.echanges where id = ${id}`;
+  if (!m) throw new Error("Message introuvable.");
+  await sequenceAutorisee(m.sequence_id);
+  const objet = form.get("objet");
+  await sysSql()`update hub.echanges set corps = ${String(form.get("corps") ?? "").trim()},
+                 objet = ${objet === null ? sysSql()`objet` : String(objet).trim()}
+                 where id = ${id} and statut_envoi in ('a_valider', 'valide', 'planifie')`;
+  revalidatePath("/", "layout");
 }

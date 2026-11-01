@@ -3,6 +3,7 @@ import { json, prompt } from "../ia";
 import { controler, type Controle } from "./gabarit";
 import { deNom, prenomUsuel } from "../prenoms";
 import { Run, evenement } from "./runs";
+import { ETAPES_MODELE, modele as modeleSequence } from "../cibles";
 
 /**
  * F6 — Séquencer. Pour chaque compte qualifié et joignable, dans la limite du
@@ -144,6 +145,11 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
       compte.source_constats === "site"
         ? "Les constats ont été observés sur le site de sa société."
         : "Les constats viennent de son profil LinkedIn (sa société n'a pas de site connu) : ne parle JAMAIS de « votre site » ; tu peux dire « votre profil ».",
+      "Consignes de la cible, message par message (l'exemple donne la structure et le ton, jamais les faits) :",
+      ...ETAPES_MODELE.map(([k]) => {
+        const e = modeleSequence(l.sequence_modele)[k];
+        return `- ${k} : ${e.consigne}${e.exemple.trim() ? `\n  Exemple : « ${e.exemple.trim()} »` : ""}`;
+      }),
       "Constats :",
       ...constats.map((c, i) => `${i + 1}. ${c}`),
       retour ? `\nTa version précédente ne respectait pas : ${retour}. Corrige ces points.` : "",
