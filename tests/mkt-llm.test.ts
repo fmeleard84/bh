@@ -71,3 +71,22 @@ describe("profil", () => {
     expect(fusionnerListes(["France"], ["France"])).toEqual(["France"]);
   });
 });
+
+import { reparerJson } from "../src/server/mkt/llm";
+import { SCHEMA_TOUR } from "../src/server/mkt/directeur";
+describe("réparation d'une sortie coupée", () => {
+  it("garde ce qui est complet, écarte l'élément inachevé, complète d'après le schéma", () => {
+    const coupe = `{"message_proprietaire": "Je lance la stratégie.", "questions_au_proprietaire": [], "profil_maj": {"offre": ["Constat 350 €"], "budget": "500 €"},
+      "missions": [{"cle": "strategie", "agent": "marketing-strategist", "titre": "Stratégie", "objectif": "o", "perimetre": "p", "questions_cles": ["q"], "criteres": [ "Plan d'action détaillé par canal", "Calcul de l'entonnoir"` + " \n".repeat(400);
+    const r = reparerJson(coupe, SCHEMA_TOUR) as { message_proprietaire: string; profil_maj: { offre: string[]; segments: string[] }; missions: { cle: string; criteres: string[]; justification: string }[]; reponses_agents: unknown[] };
+    expect(r.message_proprietaire).toBe("Je lance la stratégie.");
+    expect(r.profil_maj.offre).toEqual(["Constat 350 €"]);
+    expect(r.profil_maj.segments).toEqual([]);
+    expect(r.reponses_agents).toEqual([]);
+    expect(r.missions[0].cle).toBe("strategie");
+    expect(r.missions[0].justification).toBe("");
+  });
+  it("renvoie null si rien n'est exploitable", () => {
+    expect(reparerJson("   ", SCHEMA_TOUR)).toBeNull();
+  });
+});

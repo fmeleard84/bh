@@ -146,6 +146,16 @@ function resumeLivrable(l: Record<string, unknown> | null): string {
 async function executerTour(ctx: Contexte): Promise<Issue> {
   const sql = connexion();
   const dep = ctx.mission.departement_id;
+  // Étapes déterministes d'abord : elles ne dépendent pas du modèle (un tour en échec ne bloque rien).
+  await ctx.etape("assurances", { type: "calcul", nom: "stratégie et équipe" }, async () => {
+    const [d] = await sql`select d.*, s.nom, s.site, s.presentation from mkt.departements d join hub.societes s on s.code = d.societe_code where d.id = ${dep}`;
+    const [p] = await sql`select * from mkt.profils where departement_id = ${dep} order by version desc limit 1`;
+    const texteProfil = profilTexte(p as Record<string, unknown>, d);
+    const acteur = { type: "directeur" as const, id: ctx.mission.id };
+    const strategie = await assurerMissionStrategie(sql, dep, texteProfil, acteur);
+    const equipe = await assurerEquipe(sql, dep, texteProfil, acteur);
+    return { sortie: { strategie, equipe } };
+  });
   const c = await contexteTour(sql, dep);
   const evenementsIds = c.evenements.map((e) => e.id as string);
 

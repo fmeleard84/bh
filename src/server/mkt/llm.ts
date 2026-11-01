@@ -73,6 +73,58 @@ async function appel(corps: Record<string, unknown>, prioritaire = false): Promi
 
 
 /**
+ * Réparation d'une sortie JSON coupée (troncature, dégénérescence en espaces) : tout ce qui précède
+ * la coupure est un préfixe valide ; on retire l'élément inachevé, on referme les structures
+ * ouvertes, puis on complète les champs obligatoires manquants d'après le schéma (chaînes vides,
+ * listes vides, zéros). Renvoie null si rien d'exploitable.
+ */
+export function reparerJson(brut: string, schema: object): unknown | null {
+  const t = brut.trimEnd();
+  const pile: string[] = [];
+  let dansChaine = false, echappe = false, dernierSur = -1;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (dansChaine) {
+      if (echappe) echappe = false; else if (c === "\\") echappe = true; else if (c === '"') dansChaine = false;
+      continue;
+    }
+    if (c === '"') dansChaine = true;
+    else if (c === "{" || c === "[") pile.push(c);
+    else if (c === "}" || c === "]") { pile.pop(); dernierSur = i; }
+    else if (c === ",") dernierSur = i - 1;
+  }
+  // On coupe après le dernier élément complet (fin de valeur fermée ou avant une virgule).
+  for (let fin = dernierSur; fin > 0; fin--) {
+    const prefixe = t.slice(0, fin + 1).replace(/,\s*$/, "");
+    const ouverts: string[] = [];
+    let ch = false, es = false;
+    for (const c of prefixe) {
+      if (ch) { if (es) es = false; else if (c === "\\") es = true; else if (c === '"') ch = false; continue; }
+      if (c === '"') ch = true; else if (c === "{" || c === "[") ouverts.push(c); else if (c === "}" || c === "]") ouverts.pop();
+    }
+    if (ch) continue;
+    const ferme = prefixe.replace(/,\s*$/, "").replace(/:\s*$/, ": null") + ouverts.reverse().map((o) => (o === "{" ? "}" : "]")).join("");
+    try { return completer(JSON.parse(ferme), schema); } catch { /* on recule d'un caractère */ }
+    if (dernierSur - fin > 4000) break;
+  }
+  return null;
+}
+
+/** Complète une valeur avec les champs obligatoires manquants du schéma (valeurs neutres). */
+export function completer(v: unknown, schema: object): unknown {
+  const s = schema as { type?: string; properties?: Record<string, object>; items?: object; enum?: unknown[] };
+  if (s.type === "object" && s.properties) {
+    const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(s.properties).map(([k, sk]) => [k, completer(o[k], sk)]));
+  }
+  if (s.type === "array") return Array.isArray(v) ? v.filter((x) => x !== null).map((x) => completer(x, s.items ?? {})) : [];
+  if (s.type === "string") return typeof v === "string" ? v : (s.enum?.[0] as string) ?? "";
+  if (s.type === "number" || s.type === "integer") return typeof v === "number" ? v : 0;
+  if (s.type === "boolean") return typeof v === "boolean" ? v : false;
+  return v ?? null;
+}
+
+/**
  * Appel JSON en flux : on lit la sortie au fil de l'eau et on coupe dès qu'elle dégénère
  * (longue suite d'espaces, répétition), au lieu d'attendre la limite de jetons. Le décodage
  * contraint de vLLM autorise des espaces à volonté entre les éléments : Gemma s'y perd parfois.
@@ -145,6 +197,9 @@ const trooper: FournisseurLLM = {
       try {
         return { data: JSON.parse(utile) as T, jetons, modele: MODELE };
       } catch {
+        // Sortie coupée (dégénérescence, troncature) : on garde ce qui a été écrit de valide.
+        const repare = reparerJson(utile, o.schema);
+        if (repare && (r.coupe || r.fin === "length")) return { data: repare as T, jetons, modele: `${MODELE} (sortie réparée)` };
         const fin = utile.slice(-160).replace(/\s+/g, " ");
         derniere = r.coupe ? `sortie dégénérée (${r.coupe}, ${utile.length} car.) : …${fin}`
           : r.fin === "length" ? `sortie tronquée (${utile.length} car.) : …${fin}` : `JSON invalide : …${fin}`;
