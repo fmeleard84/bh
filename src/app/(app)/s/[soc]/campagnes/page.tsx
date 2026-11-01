@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 
 const STATUT: Record<string, { l: string; v: "alerte" | "succes" | "danger" | "info" | "neutre" | "primaire" }> = {
   proposee: { l: "dépense à approuver", v: "alerte" }, approuvee: { l: "approuvée, lancement en cours", v: "info" }, refusee: { l: "refusée", v: "danger" },
-  brouillon: { l: "brouillon sur la régie", v: "info" }, active: { l: "active", v: "primaire" }, en_pause: { l: "en pause", v: "neutre" },
+  brouillon: { l: "brouillon sur la régie", v: "info" }, active: { l: "active", v: "primaire" }, en_pause: { l: "arrêtée", v: "neutre" },
   terminee: { l: "terminée", v: "succes" }, erreur: { l: "erreur", v: "danger" },
 };
 type Jour = { jour: number; impressions: number; clics: number; depense: number; leads: number };
