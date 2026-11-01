@@ -121,9 +121,14 @@ export function chiffres(t: string): string[] {
 export function controlerContenus(l: Livrable, corpus: string): string[] {
   const connus = new Set(chiffres(corpus));
   const problemes: string[] = [];
-  const contenus = (l.donnees?.contenus as { canal: string; titre: string; texte: string }[] | undefined) ?? [];
+  const contenus = (l.donnees?.contenus as { canal: string; format?: string; titre: string; texte: string }[] | undefined) ?? [];
   if (!contenus.length) problemes.push("Aucun contenu rédigé.");
   for (const c of contenus) {
+    // Un message complet : une sortie coupée (« Bonjour, ») ne doit jamais arriver au propriétaire.
+    const t = String(c.texte ?? "").trim();
+    const annonce = /annonce|ad\b|ads|titre|accroche|banni/i.test(`${c.format ?? ""} ${c.canal}`);
+    const mots = t.split(/\s+/).filter(Boolean).length;
+    if (mots < (annonce ? 6 : 25)) problemes.push(`Contenu « ${c.titre || c.canal} » : texte incomplet (${mots} mots). Écris le message en entier, en une seule chaîne, sans retours à la ligne répétés.`);
     const inconnus = chiffres(`${c.titre} ${c.texte}`).filter((x) => !connus.has(x));
     if (inconnus.length) problemes.push(`Contenu « ${c.titre || c.canal} » : chiffre(s) absent(s) des sources (${[...new Set(inconnus)].join(", ")}). Retire-les ou cite un chiffre des sources.`);
   }

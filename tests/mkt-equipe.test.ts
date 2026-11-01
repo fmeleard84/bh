@@ -22,8 +22,12 @@ describe("équipe : règles", () => {
     expect(chiffres("Constat à 350 € HT, 1 200 clients, 15 %")).toEqual(["350", "1200", "15"]);
     const l = { resume: "r", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [],
       donnees: { contenus: [{ canal: "email", titre: "Votre site", texte: "Dès 350 € par mois, 98 % de nos clients…" }] } };
-    expect(controlerContenus(l, "Offre Constat : 350 € HT par mois")[0]).toMatch(/98/);
-    expect(controlerContenus({ ...l, donnees: { contenus: [{ canal: "email", titre: "", texte: "Dès 350 € par mois." }] } }, "Constat 350 €")).toEqual([]);
+    expect(controlerContenus(l, "Offre Constat : 350 € HT par mois").join(" ")).toMatch(/98/);
+    const complet = "Dès 350 € par mois, vous voyez ce que les assistants IA répondent sur votre entreprise, question par question, et ce qui manque sur votre site pour qu'ils répondent juste. Voulez-vous un diagnostic ?";
+    expect(controlerContenus({ ...l, donnees: { contenus: [{ canal: "email", titre: "", texte: complet }] } }, "Constat 350 €")).toEqual([]);
+    // Sortie coupée par le modèle : renvoyée, jamais proposée au propriétaire.
+    expect(controlerContenus({ ...l, donnees: { contenus: [{ canal: "email", titre: "t", texte: "Bonjour," }] } }, "")[0]).toMatch(/texte incomplet \(1 mots\)/);
+    expect(controlerContenus({ ...l, donnees: { contenus: [{ canal: "LinkedIn Ads", format: "annonce", titre: "t", texte: "Ce que ChatGPT dit de votre mutuelle" }] } }, "")).toEqual([]);
   });
 });
 
@@ -47,7 +51,7 @@ describe.skipIf(!ADMIN_URL)("mkt : équipe recrutée après la stratégie (lot L
       else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
       else if ("donnees" in p && p.donnees.properties && "contenus" in p.donnees.properties) data = { donnees: { contenus: [
         { canal: "Prospection directe", format: "email", cible: "DG mutuelles", variante: "A", titre: "Ce que les IA disent de vous",
-          texte: inventer && !corrige ? "Nos clients gagnent 37 % de visibilité. Dès 590 € par mois." : "Dès 590 € par mois, vos réponses servies aux assistants.", appel_action: "Réserver 20 minutes" }] } };
+          texte: inventer && !corrige ? "Nos clients gagnent 37 % de visibilité. Dès 590 € par mois." : "Dès 590 € par mois, vos réponses servies directement aux assistants IA, à jour et vérifiées, pour que vos prospects lisent vos vrais tarifs et vos vraies garanties quand ils posent la question. Un échange de vingt minutes ?", appel_action: "Réserver 20 minutes" }] } };
       else throw new Error(`schéma inattendu ${Object.keys(p)}`);
       return { data: data as T, jetons: 1, modele: "faux" };
     },

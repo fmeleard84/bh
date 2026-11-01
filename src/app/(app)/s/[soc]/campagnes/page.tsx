@@ -19,6 +19,7 @@ const STATUT: Record<string, { l: string; v: "alerte" | "succes" | "danger" | "i
 };
 type Jour = { jour: number; impressions: number; clics: number; depense: number; leads: number };
 type Action = { capacite: string; statut: string };
+const AUDIENCE: Record<string, string> = { linkedin_ads: "membres (audience estimée)", google_ads: "recherches par mois (estimation)", chatgpt_ads: "conversations par mois (estimation)" };
 const REGIE: Record<string, string> = { linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "Publicité ChatGPT" };
 const LIBELLE: Record<string, string> = { mots_cles: "mots-clés", mots_cles_negatifs: "mots-clés négatifs", sujets: "sujets de conversation", seniorites: "séniorités", cible_qualification: "lead qualifié si" };
 /** Valeur de ciblage lisible, quelle que soit la régie. */
@@ -74,7 +75,7 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
                 {c.simulation && <Badge variant="simulation">Simulation</Badge>}
               </div>
               <CardDescription>
-                {c.objectif} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · audience estimée {c.audience_estimee?.toLocaleString("fr-FR")} membres · {c.compte}
+                {c.objectif} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · {c.audience_estimee?.toLocaleString("fr-FR")} {AUDIENCE[c.plateforme] ?? "membres (audience estimée)"} · {c.compte}
                 {c.motif_statut ? ` · ${c.motif_statut}` : ""}
               </CardDescription>
             </CardHeader>
