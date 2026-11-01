@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { degenere, repetitif } from "../src/server/mkt/llm";
 import { controler, normaliserUrl, rectifier, surSonSite, NON_VERIFIE } from "../src/server/mkt/controles";
-import { semblables } from "../src/server/mkt/directeur";
+import { fusionnerListes, semblables } from "../src/server/mkt/directeur";
 
 describe("garde-fous de génération", () => {
   it("détecte une sortie qui part en espaces ou qui boucle", () => {
@@ -61,5 +61,13 @@ describe("questions du directeur", () => {
     expect(semblables("Quel budget marketing global pouvez-vous allouer pour atteindre cet objectif ?",
       "Quel est votre budget marketing global pour atteindre l'objectif de 5 clients ?")).toBe(true);
     expect(semblables("Quel budget marketing pouvez-vous allouer ?", "Ciblez-vous des PME ou des grands comptes ?")).toBe(false);
+  });
+});
+
+describe("profil", () => {
+  it("les listes s'enrichissent sans perdre ce qui était acquis", () => {
+    const avant = ["Constat 350 € HT/mois", "Socle 590 € HT/mois", "Complet 890 € HT/mois"];
+    expect(fusionnerListes(avant, ["Modèle SaaS par abonnement mensuel sans engagement"])).toEqual([...avant, "Modèle SaaS par abonnement mensuel sans engagement"]);
+    expect(fusionnerListes(["France"], ["France"])).toEqual(["France"]);
   });
 });

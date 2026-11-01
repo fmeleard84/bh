@@ -47,6 +47,16 @@ export const utile = (v: string) => !VIDE.test(v.trim());
 const texte = (x: unknown) => (typeof x === "object" && x && "texte" in x ? String((x as { texte: string }).texte) : "");
 const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(String) : []);
 
+/** Union de deux listes, sans doublon (ni reformulation proche), plafonnée à 12 éléments. */
+export function fusionnerListes(avant: string[], apres: string[]): string[] {
+  const r = [...avant];
+  for (const x of apres) {
+    const i = r.findIndex((y) => y.trim().toLowerCase() === x.trim().toLowerCase() || semblables(y, x));
+    if (i >= 0) r[i] = x.length >= r[i].length ? x : r[i]; else r.push(x);
+  }
+  return r.slice(-12);
+}
+
 /** Deux questions sont semblables si elles partagent l'essentiel de leurs mots significatifs. */
 export function semblables(a: string, b: string): boolean {
   const mots = (t: string) => new Set(t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((m) => m.length > 3));
@@ -155,9 +165,13 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     const pm = tour.profil_maj;
     const champs: Record<string, unknown> = {};
     const garder = (l: string[]) => l.map((x) => x.trim()).filter(utile);
+    // Les listes s'enrichissent : ce qui était acquis (offre et prix établis par un audit…) n'est
+    // pas perdu quand le directeur ajoute un élément. Les questions ouvertes, elles, sont remplacées.
+    const actuel = (c.p ?? {}) as Record<string, unknown>;
     for (const [k, col] of [["offre", "offre"], ["segments", "segments"], ["zones", "marches"], ["contraintes", "contraintes"], ["questions_ouvertes", "questions_ouvertes"]] as const) {
       const l = garder(pm[k]);
-      if (l.length) champs[col] = l;
+      if (!l.length) continue;
+      champs[col] = col === "questions_ouvertes" ? l : fusionnerListes(liste(actuel[col]), l);
     }
     for (const k of ["modele_economique", "cycle_vente", "valeur_client", "capacite_commerciale", "objectifs", "budget"] as const) {
       if (utile(pm[k])) champs[k] = { texte: pm[k].trim() };
