@@ -28,7 +28,7 @@ export interface DefinitionAgent {
 
 export const CATALOGUE: DefinitionAgent[] = [
   {
-    slug: "business-analyst", version: "1.0.0", nom: "Business Analyst", categorie: "Audit",
+    slug: "business-analyst", version: "1.1.0", nom: "Business Analyst", categorie: "Audit",
     specialite: "Offre, prix, modèle économique, canaux et preuves de l'entreprise",
     competences: ["lecture de site", "registre des entreprises", "modèle économique", "repérage des contradictions"],
     outils: ["lire_site", "lire_page", "entreprise_registre", "recherche_web"],
@@ -41,7 +41,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "market-researcher", version: "1.0.0", nom: "Market Researcher", categorie: "Audit",
+    slug: "market-researcher", version: "1.1.0", nom: "Market Researcher", categorie: "Audit",
     specialite: "Taille et structure du marché, segments, tendances, facteurs d'achat",
     competences: ["dimensionnement SIRENE", "veille sectorielle sourcée", "segmentation"],
     outils: ["compter_entreprises", "recherche_web", "lire_page"],
@@ -53,7 +53,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "competitor-analyst", version: "1.0.0", nom: "Competitor Analyst", categorie: "Audit",
+    slug: "competitor-analyst", version: "1.1.0", nom: "Competitor Analyst", categorie: "Audit",
     specialite: "Concurrents, alternatives, offres, prix publics, positionnements, écarts",
     competences: ["recherche de concurrents", "lecture d'offres", "comparaison de positionnement"],
     outils: ["recherche_web", "lire_page", "lire_site"],
