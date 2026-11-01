@@ -5,6 +5,8 @@ import { clientRedaction, connexionRedaction, type EtatMedia } from "./redaction
  * Moyens à la disposition d'une direction marketing : ce que l'équipe sait réellement faire, avec
  * l'état de chaque moyen (réel, simulé, non connecté). Construit par le code, jamais par le modèle.
  *
+ * Les régies publicitaires (LinkedIn Ads, Google Ads, publicité ChatGPT) sont des moyens au même
+ * titre que les autres : simulées tant que leur connecteur réel n'est pas branché.
  * Le stratège choisit, pour chaque canal retenu, les moyens qu'il utilise ; le recrutement de
  * l'équipe suit ces choix. Un moyen non connecté peut être recommandé (pour décision du
  * propriétaire) mais pas utilisé.
@@ -20,7 +22,7 @@ export interface Moyen {
 
 export const SPECIALISTE_DU_MOYEN: Record<IdMoyen, string | null> = {
   prospection_directe: "lead-generation-expert", messages: "copywriter", redaction: "editorial-manager",
-  linkedin_ads: "linkedin-ads-expert", google_ads: null, chatgpt_ads: null, linkedin_organique: null,
+  linkedin_ads: "linkedin-ads-expert", google_ads: "google-ads-expert", chatgpt_ads: "chatgpt-ads-expert", linkedin_organique: null,
 };
 
 export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> {
@@ -47,10 +49,12 @@ export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> 
     { id: "linkedin_ads", nom: "LinkedIn Ads", specialiste: "linkedin-ads-expert", etat: "simulation",
       permet: "campagnes sponsorisées ciblées par fonction, séniorité, secteur, taille, zone ; règles d'arrêt automatiques ; dépense approuvée campagne par campagne",
       detail: "simulateur : valide le fonctionnement, pas le marché ; le connecteur réel attend l'accès à l'API LinkedIn" },
-    { id: "google_ads", nom: "Google Ads", specialiste: null, etat: "non_connecte", permet: "recherche payante sur intention", detail: "non connecté : recommandable, pas utilisable" },
-    { id: "chatgpt_ads", nom: "Publicité dans ChatGPT (OpenAI Ads)", specialiste: null, etat: "non_connecte",
-      permet: "annonces contextuelles sous les réponses de ChatGPT, selon le sujet de la conversation (pas de ciblage par fonction ni par entreprise) ; visibles seulement des utilisateurs des offres gratuite et Go",
-      detail: "non connecté : ouvert en libre-service en France depuis fin août 2026 (vérification d'entreprise), API de campagnes disponible ; à tester d'abord en simulation" },
+    { id: "google_ads", nom: "Google Ads (recherche)", specialiste: "google-ads-expert", etat: "simulation",
+      permet: "annonces sur les requêtes Google des acheteurs qui cherchent une solution (intention exprimée) ; mots-clés, négatifs, annonces responsives ; règles d'arrêt automatiques ; dépense approuvée campagne par campagne",
+      detail: "simulateur : valide le fonctionnement, pas le marché ; le connecteur réel attend un compte Google Ads et l'accès à son API" },
+    { id: "chatgpt_ads", nom: "Publicité dans ChatGPT (OpenAI Ads)", specialiste: "chatgpt-ads-expert", etat: "simulation",
+      permet: "annonces contextuelles sous les réponses de ChatGPT, selon le sujet de la conversation (pas de ciblage par fonction ni par entreprise ; offres gratuite et Go seulement) ; régie récente et chère à l'affichage : canal de test ; dépense approuvée campagne par campagne",
+      detail: "simulateur ; le connecteur réel attend un compte Ads Manager OpenAI (libre-service ouvert en France depuis fin août 2026, vérification d'entreprise) et sa clé d'API" },
     { id: "linkedin_organique", nom: "Publication LinkedIn organique (page entreprise)", specialiste: null, etat: "non_connecte",
       permet: "publication directe des posts de la Rédaction sur la page", detail: "non connecté : les posts sont produits par la Rédaction, publiés à la main" },
   ];

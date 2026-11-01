@@ -188,6 +188,7 @@ describe("moyens : le stratège choisit, le recrutement suit", () => {
     expect(p).toMatch(/« Y » : dis quels moyens/);
     // Pas de Copywriter d'office : seulement si un canal demande des messages.
     expect(specialistesDesMoyens(["redaction"])).toEqual(["editorial-manager"]);
-    expect(specialistesDesMoyens(["prospection_directe", "messages", "google_ads"])).toEqual(["lead-generation-expert", "copywriter"]);
+    expect(specialistesDesMoyens(["prospection_directe", "messages", "linkedin_organique"])).toEqual(["lead-generation-expert", "copywriter"]);
+    expect(specialistesDesMoyens(["google_ads", "chatgpt_ads"])).toEqual(["google-ads-expert", "chatgpt-ads-expert"]);
   });
 });

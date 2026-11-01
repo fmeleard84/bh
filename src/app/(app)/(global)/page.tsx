@@ -54,7 +54,7 @@ export default async function Direction() {
     s.strategie_a_valider && { societe: s, n: 1, icone: <Target />, quoi: "stratégie d'acquisition à valider", lien: `/s/${s.code}/strategie` },
     s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <UserCheck />, quoi: "profil de l'entreprise à valider (le directeur a ce qu'il lui faut)", lien: `/s/${s.code}/direction` },
     s.sujets_a_approuver && { societe: s, n: s.sujets_a_approuver, icone: <FileText />, quoi: s.sujets_a_approuver > 1 ? "sujets du calendrier éditorial à approuver" : "sujet du calendrier éditorial à approuver", lien: `/s/${s.code}/contenus` },
-    s.campagnes_a_approuver && { societe: s, n: s.campagnes_a_approuver, icone: <Target />, quoi: s.campagnes_a_approuver > 1 ? "campagnes LinkedIn : dépense à approuver" : "campagne LinkedIn : dépense à approuver", lien: `/s/${s.code}/campagnes` },
+    s.campagnes_a_approuver && { societe: s, n: s.campagnes_a_approuver, icone: <Target />, quoi: s.campagnes_a_approuver > 1 ? "campagnes publicitaires : dépense à approuver" : "campagne publicitaire : dépense à approuver", lien: `/s/${s.code}/campagnes` },
     s.contenus_a_valider && { societe: s, n: s.contenus_a_valider, icone: <PenLine />, quoi: s.contenus_a_valider > 1 ? "contenus rédigés par le Copywriter à valider" : "contenu rédigé par le Copywriter à valider", lien: `/s/${s.code}/contenus` },
     s.cibles_a_creer && { societe: s, n: s.cibles_a_creer, icone: <Target />, quoi: "cible de prospection proposée, à créer", lien: `/s/${s.code}/equipe` },
     s.directeur_attend && !s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <CircleHelp />, quoi: "message du directeur marketing en attente de votre réponse", lien: `/s/${s.code}/direction` },

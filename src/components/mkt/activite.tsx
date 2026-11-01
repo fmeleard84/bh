@@ -67,7 +67,7 @@ export function ActiviteEnDirect({ a, soc, compact }: { a: Activite; soc: string
       {a.attend === "depense" && (
         <div className="flex flex-wrap items-center gap-3 border-b border-border bg-warning-soft/40 px-5 py-4">
           <Megaphone size={18} className="shrink-0 text-warning" />
-          <div className="min-w-0 flex-1 text-sm"><div className="font-medium">Le LinkedIn Ads Expert propose une campagne</div><div className="text-text-2">Ciblage, créations, budget et règles d'arrêt : rien n'est dépensé sans votre approbation.</div></div>
+          <div className="min-w-0 flex-1 text-sm"><div className="font-medium">Une campagne publicitaire est proposée</div><div className="text-text-2">Ciblage, créations, budget et règles d'arrêt : rien n'est dépensé sans votre approbation.</div></div>
           <Button asChild size="sm"><Link href={`/s/${soc}/campagnes`}><Megaphone /> Voir la campagne</Link></Button>
         </div>
       )}

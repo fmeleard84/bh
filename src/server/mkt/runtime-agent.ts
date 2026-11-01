@@ -11,7 +11,8 @@ import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte,
 import { signaler } from "./evenements";
 import { controlerStrategie, montantMensuel, proposerStrategie, type DonneesStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
-import { controlerPlan, plafondLinkedin, proposerCampagnes } from "./campagnes";
+import { controlerPlan, plafondCanal, proposerCampagnes } from "./campagnes";
+import { PLATEFORME_DU_SPECIALISTE } from "./plateformes";
 import { controlerCalendrier, proposerCalendrier, type EtatMedia } from "./redaction";
 import { controlerMoyens, type Moyen } from "./moyens";
 
@@ -41,7 +42,7 @@ const S = { type: "string", maxLength: 800 };
 
 export interface Brief { objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; contexte_entreprise: string; annexes?: string }
 
-const DECIDE_PAR_LE_PROPRIETAIRE = new Set(["marketing-strategist", "copywriter", "linkedin-ads-expert", "lead-generation-expert", "editorial-manager"]);
+const DECIDE_PAR_LE_PROPRIETAIRE = new Set(["marketing-strategist", "copywriter", "linkedin-ads-expert", "google-ads-expert", "chatgpt-ads-expert", "lead-generation-expert", "editorial-manager"]);
 
 function texteBrief(b: Brief): string {
   return [
@@ -214,11 +215,12 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     corpus = [brief.contexte_entreprise, brief.annexes ?? "", ...textes].join("\n");
   };
   await majCorpus();
-  const plafond = v.slug === "linkedin-ads-expert" ? await plafondLinkedin(sql, m.departement_id) : null;
+  const regie = PLATEFORME_DU_SPECIALISTE[v.slug];
+  const plafond = regie ? await plafondCanal(sql, m.departement_id, regie) : null;
   const controlerTout = (l: Livrable, ls: string[]): ResultatControle => {
     const c = controler(l, ls);
-    if (v.slug === "linkedin-ads-expert") {
-      const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null)];
+    if (regie) {
+      const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null, regie)];
       return { ...c, ok: problemes.length === 0, problemes };
     }
     if (v.slug === "editorial-manager") {
@@ -344,7 +346,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   // Livrables de l'équipe : contenus à valider, cible de prospection à créer.
   if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, livrable);
   // Plan LinkedIn accepté : campagnes proposées, chacune avec sa demande de dépense au propriétaire.
-  if (accepte && v.slug === "linkedin-ads-expert") await proposerCampagnes(sql, m, livrable);
+  if (accepte && regie) await proposerCampagnes(sql, m, livrable, regie);
   if (accepte && v.slug === "editorial-manager") await proposerCalendrier(sql, m, livrable);
   const c = cible as Awaited<ReturnType<typeof controlerCible>> | null;
   if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);

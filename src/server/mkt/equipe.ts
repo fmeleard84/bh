@@ -10,7 +10,7 @@ import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
 import { creerMission } from "./orchestrateur";
 import type { DonneesStrategie } from "./strategie";
-import { FACETTES } from "./simulateur-linkedin";
+import { PLATEFORME_DU_SPECIALISTE, plateforme } from "./plateformes";
 import { clientRedaction, connexionRedaction, texteEtat } from "./redaction";
 import { specialistesDesMoyens } from "./moyens";
 
@@ -27,6 +27,8 @@ export function specialistesPourCanal(canal: string): string[] {
   const c = canal.toLowerCase();
   const r = new Set<string>();
   if (/linkedin/.test(c) && /(ads|publicit|sponsor|annonce|payant|campagne)/.test(c)) r.add("linkedin-ads-expert");
+  if (/(google|adwords|\bsea\b|recherche payante)/.test(c)) r.add("google-ads-expert");
+  if (/(chatgpt|openai)/.test(c) && /(ads|publicit|annonce|sponsor|payant)/.test(c)) r.add("chatgpt-ads-expert");
   if (/(prospection|outbound|e-?mail|direct|abm|account|appel|phoning|t[ée]l[ée]phon|social selling|linkedin)/.test(c) && !r.has("linkedin-ads-expert")) r.add("lead-generation-expert");
   if (/(contenu|blog|seo|inbound|article|[ée]dito|barom[eè]tre|newsletter|vid[ée]o|short|organique|guide|livre blanc|content)/.test(c)) r.add("editorial-manager");
   r.add("copywriter");
@@ -37,6 +39,8 @@ const TITRES: Record<string, string> = {
   "copywriter": "Messages et contenus de la stratégie",
   "lead-generation-expert": "Cible de prospection directe",
   "linkedin-ads-expert": "Plan de campagne LinkedIn Ads",
+  "google-ads-expert": "Plan de campagne Google Ads",
+  "chatgpt-ads-expert": "Plan de campagne publicitaire ChatGPT",
   "editorial-manager": "Calendrier éditorial commandé à la Rédaction",
 };
 
@@ -79,7 +83,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
       objectif: slug === "copywriter" ? `Rédiger les messages et contenus pour les canaux : ${canaux.join(", ")}.`
         : slug === "lead-generation-expert" ? "Proposer la cible de prospection directe, sourçable dans SIRENE, conforme à la stratégie."
         : slug === "editorial-manager" ? `Bâtir le calendrier éditorial des 4 prochaines semaines, commandé à la Rédaction, pour les canaux : ${canaux.join(", ")}.`
-        : "Préparer le plan de campagne LinkedIn Ads conforme à la stratégie et à son plafond budgétaire.",
+        : `Préparer le plan de campagne ${PLATEFORME_DU_SPECIALISTE[slug] ? plateforme(PLATEFORME_DU_SPECIALISTE[slug]).nom : ""} conforme à la stratégie et à son plafond budgétaire.`,
       perimetre: `Stratégie v${s.version} validée ; canaux concernés : ${canaux.join(", ")}.`,
       questions_cles: slug === "copywriter" ? ["Quel premier message pour chaque canal, et quelle variante à tester ?"]
         : slug === "editorial-manager" ? ["Quels sujets font avancer les segments prioritaires vers une demande de diagnostic ou un rendez-vous ?", "Quels formats pour quel canal ?"] : [],
@@ -89,8 +93,8 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
         : ["budget dans le plafond du canal", "règles d'arrêt chiffrées"],
       contexte_entreprise: profilTexte,
       annexes: slug === "editorial-manager" ? `${annexeStrategie}\n\n<source url="redaction:${redaction!.media}">\n${redaction!.texte}\n</source>`
-        : slug === "linkedin-ads-expert"
-        ? `${annexeStrategie}\n\nPlafond mensuel du canal LinkedIn : ${(d.canaux_retenus ?? []).filter((c) => /linkedin/i.test(c.canal)).map((c) => `${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nFacettes disponibles sur la plateforme (orthographe exacte) :\n${Object.entries(FACETTES).map(([k, v]) => `- ${k} : ${v.join(" | ")}`).join("\n")}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`
+        : PLATEFORME_DU_SPECIALISTE[slug]
+        ? `${annexeStrategie}\n\nPlafond mensuel du canal : ${(d.canaux_retenus ?? []).filter((c) => c.moyens?.includes(PLATEFORME_DU_SPECIALISTE[slug]) || canaux.includes(c.canal)).map((c) => `${c.canal} : ${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nRègles de la régie ${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).nom} (SIMULÉE pour l'instant) :\n${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).regles()}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`
         : annexeStrategie,
     };
     const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)

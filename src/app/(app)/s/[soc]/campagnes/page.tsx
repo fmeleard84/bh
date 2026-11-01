@@ -19,6 +19,14 @@ const STATUT: Record<string, { l: string; v: "alerte" | "succes" | "danger" | "i
 };
 type Jour = { jour: number; impressions: number; clics: number; depense: number; leads: number };
 type Action = { capacite: string; statut: string };
+const REGIE: Record<string, string> = { linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "Publicité ChatGPT" };
+const LIBELLE: Record<string, string> = { mots_cles: "mots-clés", mots_cles_negatifs: "mots-clés négatifs", sujets: "sujets de conversation", seniorites: "séniorités", cible_qualification: "lead qualifié si" };
+/** Valeur de ciblage lisible, quelle que soit la régie. */
+function lisible(v: unknown): string {
+  if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" && "texte" in x ? `${(x as { texte: string }).texte} [${(x as { correspondance?: string }).correspondance ?? ""}]` : String(x))).join(", ") || "—";
+  if (v && typeof v === "object") return Object.entries(v).filter(([, x]) => Array.isArray(x) && x.length).map(([k, x]) => `${k} : ${(x as string[]).join(", ")}`).join(" · ") || "—";
+  return String(v ?? "—");
+}
 const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
 
 /** Campagnes : propositions à approuver (dépense à périmètre), puis suivi jour par jour. */
@@ -48,21 +56,21 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
       <Rafraichir actif={actif} intervalle={5000} />
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Campagnes</h1>
-        <p className="mt-1 text-text-2">Proposées par le LinkedIn Ads Expert. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
+        <p className="mt-1 text-text-2">Proposées par les experts des régies (LinkedIn Ads, Google Ads, publicité ChatGPT), selon les moyens retenus par la stratégie. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
       </header>
-      {campagnes.length === 0 && <EtatVide icone={<Megaphone />} titre="Pas encore de campagne" texte="Si la stratégie validée retient LinkedIn Ads, le directeur recrute le LinkedIn Ads Expert, qui propose ses campagnes ici." />}
+      {campagnes.length === 0 && <EtatVide icone={<Megaphone />} titre="Pas encore de campagne" texte="Si la stratégie validée retient une régie publicitaire, le directeur recrute son expert, qui propose ses campagnes ici." />}
       {campagnes.map((c) => {
         const st = STATUT[c.statut] ?? { l: c.statut, v: "neutre" as const };
         const jours = c.jours as Jour[];
         const t = jours.reduce((a, j) => ({ imp: a.imp + j.impressions, cl: a.cl + j.clics, dep: a.dep + j.depense, le: a.le + j.leads }), { imp: 0, cl: 0, dep: 0, le: 0 });
         const total = Number(c.budget_quotidien_cents) * c.duree_jours;
-        const cib = c.ciblage as Record<string, string[]>;
+        const cib = c.ciblage as Record<string, unknown>;
         const regles = c.regles_arret as { cout_par_lead_max_eur: number; depense_max_eur: number; ctr_min_pct: number };
         return (
           <Card key={c.id} className={c.statut === "proposee" ? "border-warning/50 shadow-[0_0_30px_var(--c-warning-soft)]" : ""}>
             <CardHeader>
               <div className="flex flex-wrap items-center gap-2">
-                <CardTitle>{c.nom}</CardTitle><Badge variant={st.v}>{st.l}</Badge>
+                <CardTitle>{c.nom}</CardTitle><Badge variant="info">{REGIE[c.plateforme] ?? c.plateforme}</Badge><Badge variant={st.v}>{st.l}</Badge>
                 {c.simulation && <Badge variant="simulation">Simulation</Badge>}
               </div>
               <CardDescription>
@@ -73,12 +81,13 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
             <CardContent className="space-y-4 text-sm">
               {gerer && ["proposee", "active"].includes(c.statut) && <DecisionCampagne campagneId={c.id} statut={c.statut} total={eur(total)} />}
               <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-                {Object.entries(cib).map(([k, v]) => <div key={k}><span className="text-xs text-muted-foreground">{k} : </span>{v.join(", ") || "—"}</div>)}
+                {Object.entries(cib).map(([k, v]) => <div key={k}><span className="text-xs text-muted-foreground">{LIBELLE[k] ?? k} : </span>{lisible(v)}</div>)}
                 <div className="sm:col-span-2"><span className="text-xs text-muted-foreground">Règles d'arrêt : </span>coût par lead ≤ {regles.cout_par_lead_max_eur} €, dépense ≤ {regles.depense_max_eur} €, taux de clic ≥ {regles.ctr_min_pct} %</div>
               </div>
               <details><summary className="cursor-pointer text-muted-foreground">Créations ({(c.creations as unknown[]).length})</summary>
-                <div className="mt-2 grid gap-2 md:grid-cols-2">{(c.creations as { titre: string; texte: string; appel_action: string }[]).map((x, i) => (
-                  <div key={i} className="rounded-md border border-border p-3"><div className="font-medium">{x.titre}</div><p className="text-text-2">{x.texte}</p><div className="mt-1 text-xs text-primary">{x.appel_action}</div></div>
+                <div className="mt-2 grid gap-2 md:grid-cols-2">{(c.creations as { titre?: string; texte?: string; appel_action?: string; titres?: string[]; descriptions?: string[]; url_finale?: string }[]).map((x, i) => (
+                  <div key={i} className="rounded-md border border-border p-3"><div className="font-medium">{x.titre ?? x.titres?.join(" | ")}</div><p className="text-text-2">{x.texte ?? x.descriptions?.join(" / ")}</p>
+                    <div className="mt-1 text-xs text-primary">{x.appel_action}{x.url_finale ? ` → ${x.url_finale}` : ""}</div></div>
                 ))}</div>
               </details>
               {jours.length > 0 && <>

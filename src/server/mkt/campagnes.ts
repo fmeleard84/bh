@@ -8,10 +8,12 @@ import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
 import { creerMission, enregistrerExecuteur, ErreurBloquante, type Contexte, type Issue } from "./orchestrateur";
 import { reserverBudget } from "./strategie";
-import { estimerAudience, graineDe, journee, leadSimule, validerCampagne, type PlanCampagne } from "./simulateur-linkedin";
+import { graineDe } from "./simulateur-linkedin";
+import { estQualifie, leadSimule, plateforme, type IdPlateforme, type PlanGenerique, type ReglesArret } from "./plateformes";
 
 /**
- * Campagnes (lots L9 à L11). Le LinkedIn Ads Expert propose un plan ; le code le valide contre les
+ * Campagnes (lots L9 à L11), communes à toutes les régies (LinkedIn Ads, Google Ads, publicité
+ * ChatGPT : voir plateformes.ts). L'expert de la régie propose un plan ; le code le valide contre les
  * règles de la plateforme et le plafond du canal ; chaque campagne devient une demande de dépense
  * à périmètre ; après approbation, une mission durable réserve le budget, crée, relit et active la
  * campagne sur la régie (simulateur en mode simulation), chaque action étant idempotente. Le
@@ -29,13 +31,14 @@ const MINUTES_PAR_JOUR = () => Number(process.env.MKT_SIM_MINUTES_PAR_JOUR ?? 10
 
 // ─── Contrôles du plan ─────────────────────────────────────────────────────
 
-export function controlerPlan(l: Livrable, plafondMensuelEur: number | null): string[] {
-  const plans = (l.donnees?.campagnes as PlanCampagne[] | undefined) ?? [];
+export function controlerPlan(l: Livrable, plafondMensuelEur: number | null, idPlateforme: IdPlateforme = "linkedin_ads"): string[] {
+  const P = plateforme(idPlateforme);
+  const plans = (l.donnees?.campagnes as PlanGenerique[] | undefined) ?? [];
   const problemes: string[] = [];
   if (!plans.length) problemes.push("Aucune campagne proposée.");
   let mensuel = 0;
   for (const c of plans) {
-    for (const e of validerCampagne(c)) problemes.push(`Campagne « ${c.nom || "?"} » refusée par la plateforme : ${e}.`);
+    for (const e of P.valider(c)) problemes.push(`Campagne « ${c.nom || "?"} » refusée par ${P.nom} : ${e}.`);
     mensuel += c.budget_quotidien_eur * Math.min(c.duree_jours, 30);
   }
   if (plafondMensuelEur !== null && mensuel > plafondMensuelEur * 1.001) {
@@ -44,42 +47,53 @@ export function controlerPlan(l: Livrable, plafondMensuelEur: number | null): st
   return problemes;
 }
 
-/** Plafond mensuel (€) des canaux LinkedIn de la stratégie validée. */
-export async function plafondLinkedin(sql: Sql | Tx, dep: string): Promise<{ canal: string; plafond: number } | null> {
-  const [r] = await sql`select canal, montant_cents::int as c from mkt.budget_mouvements
-                        where departement_id = ${dep} and type = 'allocation' and canal ilike '%linkedin%' order by montant_cents desc limit 1`;
-  return r ? { canal: r.canal, plafond: r.c / 100 } : null;
+/**
+ * Plafond mensuel (€) du canal de la stratégie validée qui utilise cette régie : le canal dont les
+ * moyens la déclarent, sinon celui dont le nom la désigne.
+ */
+export async function plafondCanal(sql: Sql | Tx, dep: string, idPlateforme: IdPlateforme): Promise<{ canal: string; plafond: number } | null> {
+  const P = plateforme(idPlateforme);
+  const [s] = await sql`select contenu->'canaux_retenus' as canaux from mkt.strategies where departement_id = ${dep} and statut = 'validee' order by version desc limit 1`;
+  const canaux = ((s?.canaux ?? []) as { canal: string; moyens?: string[] }[]);
+  const choisi = canaux.find((c) => c.moyens?.includes(idPlateforme)) ?? canaux.find((c) => P.motCanal.test(c.canal));
+  const allocations = await sql`select canal, montant_cents::int as c from mkt.budget_mouvements where departement_id = ${dep} and type = 'allocation' order by montant_cents desc`;
+  const a = allocations.find((x) => x.canal === choisi?.canal) ?? allocations.find((x) => P.motCanal.test(x.canal));
+  return a ? { canal: a.canal, plafond: a.c / 100 } : null;
 }
+export const plafondLinkedin = (sql: Sql | Tx, dep: string) => plafondCanal(sql, dep, "linkedin_ads");
 
 // ─── Plan accepté → campagnes proposées, chacune avec sa demande de dépense ─
 
-export async function proposerCampagnes(sql: Sql, m: { id: string; departement_id: string }, l: Livrable): Promise<number> {
+export async function proposerCampagnes(sql: Sql, m: { id: string; departement_id: string }, l: Livrable, idPlateforme: IdPlateforme = "linkedin_ads"): Promise<number> {
   const dep = m.departement_id;
+  const P = plateforme(idPlateforme);
   const [deja] = await sql`select 1 from mkt.campagnes where mission_id = ${m.id} limit 1`;
   if (deja) return 0;
-  const p = await plafondLinkedin(sql, dep);
-  const plans = (l.donnees?.campagnes as PlanCampagne[] | undefined) ?? [];
+  const p = await plafondCanal(sql, dep, idPlateforme);
+  const plans = (l.donnees?.campagnes as PlanGenerique[] | undefined) ?? [];
   await sql.begin(async (tx) => {
     const [cx] = await tx`insert into mkt.connexions (departement_id, fournisseur, mode, compte_externe, libelle)
-                          values (${dep}, 'linkedin_ads', 'simulation', ${`SIM-${dep.slice(0, 8)}`}, 'Compte publicitaire LinkedIn (simulateur)')
+                          values (${dep}, ${idPlateforme}, 'simulation', ${`SIM-${dep.slice(0, 8)}`}, ${`Compte ${P.nom} (simulateur)`})
                           on conflict (departement_id, fournisseur, compte_externe) do update set statut = 'active' returning id`;
     for (const c of plans) {
       const total = c.budget_quotidien_eur * c.duree_jours;
       const [a] = await tx`insert into mkt.approbations (departement_id, type, objet_type, titre, perimetre, montant_cents, valide_du, valide_au, demandee_par_type, justification)
-        values (${dep}, 'depense', 'campagne', ${`Campagne LinkedIn « ${c.nom} »`},
-                ${tx.json({ plateforme: "linkedin_ads", mode: "simulation", compte: `SIM-${dep.slice(0, 8)}`, campagne: c.nom, canal: p?.canal ?? "LinkedIn",
+        values (${dep}, 'depense', 'campagne', ${`Campagne ${P.nom} « ${c.nom} »`},
+                ${tx.json({ plateforme: idPlateforme, mode: "simulation", compte: `SIM-${dep.slice(0, 8)}`, campagne: c.nom, canal: p?.canal ?? P.nom,
                             budget_quotidien_eur: c.budget_quotidien_eur, duree_jours: c.duree_jours, budget_total_eur: total,
                             actions: ["creer", "activer", "mettre_en_pause"], regles_arret: c.regles_arret } as never)},
                 ${Math.round(total * 100)}, now(), now() + make_interval(days => ${c.duree_jours + 14}), 'directeur', ${`Objectif : ${c.objectif}`})
         returning id`;
-      await tx`insert into mkt.campagnes (departement_id, connexion_id, mission_id, approbation_id, nom, objectif, ciblage, creations, regles_arret,
+      // La cible de qualification (Google, ChatGPT) voyage avec le ciblage : c'est elle qui juge les leads.
+      const ciblage = c.cible_qualification ? { ...c.ciblage, cible_qualification: c.cible_qualification } : c.ciblage;
+      await tx`insert into mkt.campagnes (departement_id, connexion_id, mission_id, approbation_id, plateforme, nom, objectif, ciblage, creations, regles_arret,
                                           budget_quotidien_cents, duree_jours, audience_estimee)
-               values (${dep}, ${cx.id}, ${m.id}, ${a.id}, ${c.nom}, ${c.objectif}, ${tx.json(c.ciblage as never)}, ${tx.json(c.creations as never)},
-                       ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${estimerAudience(c.ciblage)})`;
+               values (${dep}, ${cx.id}, ${m.id}, ${a.id}, ${idPlateforme}, ${c.nom}, ${c.objectif}, ${tx.json(ciblage as never)}, ${tx.json(c.creations as never)},
+                       ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${P.audience(c)})`;
     }
-    await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length } });
+    await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length, plateforme: idPlateforme } });
   });
-  await signaler(dep, "campagne_proposee", { nombre: plans.length }, sql);
+  await signaler(dep, "campagne_proposee", { nombre: plans.length, plateforme: idPlateforme }, sql);
   return plans.length;
 }
 
@@ -87,17 +101,19 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
 
 export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneId: string, sql: Sql = sysSql()): Promise<string> {
   let dep = "";
+  let nomRegie = "";
   await sql.begin(async (tx) => {
     const [c] = await tx`select * from mkt.campagnes where id = ${campagneId} for update`;
     if (!c) throw new ErreurMetier("campagne introuvable");
     if (!(await peutGerer(user.id, c.departement_id, tx))) throw new ErreurDroit("droit insuffisant");
     if (c.statut !== "proposee") throw new ErreurMetier(`campagne déjà ${c.statut}`);
     dep = c.departement_id;
+    nomRegie = plateforme(c.plateforme).nom;
     await tx`update mkt.approbations set statut = 'approuvee', decidee_par = ${user.id}, decidee_le = now() where id = ${c.approbation_id} and statut = 'demandee'`;
     await tx`update mkt.campagnes set statut = 'approuvee', maj_le = now() where id = ${campagneId}`;
     await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "depense.approuvee", cibleType: "campagne", cibleId: campagneId, autorisationRef: c.approbation_id });
   });
-  return creerMission({ departementId: dep, type: "execution_campagne", titre: "Lancement de la campagne LinkedIn", cle: `execution-${campagneId}`,
+  return creerMission({ departementId: dep, type: "execution_campagne", titre: `Lancement de la campagne ${nomRegie}`, cle: `execution-${campagneId}`,
     contexte: { campagne_id: campagneId }, priorite: 70, enFile: true, acteur: { type: "utilisateur", id: user.id } }, sql);
 }
 
@@ -151,26 +167,25 @@ async function executerCampagne(ctx: Contexte): Promise<Issue> {
   const [c] = await sql`select * from mkt.campagnes where id = ${id}`;
   if (!c) throw new ErreurBloquante("campagne introuvable", "campagne");
   const dep = c.departement_id as string;
-  const plafond = await plafondLinkedin(sql, dep);
+  const P = plateforme(c.plateforme);
+  const plafond = await plafondCanal(sql, dep, P.id);
   const montant = Number(c.budget_quotidien_cents) * Math.min(c.duree_jours, 30);
 
   await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
     try {
-      await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal: plafond?.canal ?? "LinkedIn", montantCents: montant, approbationId: c.approbation_id, reference: `campagne:${id}`, simulation: true }));
+      await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal: plafond?.canal ?? P.nom, montantCents: montant, approbationId: c.approbation_id, reference: `campagne:${id}`, simulation: true }));
     } catch (e) {
       throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
     }
     return { sortie: { reserve_cents: montant } };
   });
 
-  const brouillon = await ctx.etape("creer", { type: "outil", nom: "linkedin_ads.creer_brouillon (simulateur)" }, async () => {
+  const brouillon = await ctx.etape("creer", { type: "outil", nom: `${P.id}.creer_brouillon (simulateur)` }, async () => {
     const r = await actionExterne(sql, { dep, campagneId: id, approbationId: c.approbation_id, capacite: "creer_brouillon", cle: `${id}:creer`, requete: { nom: c.nom, ciblage: c.ciblage } }, async (tx) => {
       await couverte(tx, c.approbation_id, "creer");
-      const plan: PlanCampagne = { nom: c.nom, objectif: c.objectif, ciblage: c.ciblage, creations: c.creations, regles_arret: c.regles_arret,
-        budget_quotidien_eur: Number(c.budget_quotidien_cents) / 100, duree_jours: c.duree_jours };
-      const erreurs = validerCampagne(plan);
-      if (erreurs.length) throw new ErreurBloquante(`refusée par la plateforme : ${erreurs.join(" ; ")}`, "plateforme");
-      const idExterne = `sim-urn:li:sponsoredCampaign:${graineDe(id) % 900000000 + 100000000}`;
+      const erreurs = P.valider(planDe(c));
+      if (erreurs.length) throw new ErreurBloquante(`refusée par ${P.nom} : ${erreurs.join(" ; ")}`, "plateforme");
+      const idExterne = `${P.prefixeExterne}${graineDe(id) % 900000000 + 100000000}`;
       await tx`update mkt.campagnes set id_externe = ${idExterne}, statut = 'brouillon', maj_le = now() where id = ${id}`;
       return { id_externe: idExterne, statut: "DRAFT" };
     });
@@ -184,7 +199,7 @@ async function executerCampagne(ctx: Contexte): Promise<Issue> {
     return { sortie: x };
   });
 
-  await ctx.etape("activer", { type: "outil", nom: "linkedin_ads.activer (simulateur)" }, async () => {
+  await ctx.etape("activer", { type: "outil", nom: `${P.id}.activer (simulateur)` }, async () => {
     const r = await actionExterne(sql, { dep, campagneId: id, approbationId: c.approbation_id, capacite: "activer", cle: `${id}:activer`, requete: { id_externe: c.id_externe } }, async (tx) => {
       await couverte(tx, c.approbation_id, "activer");
       const [arret] = await tx`select mkt.arret_effectif(${dep}) as a`;
@@ -199,6 +214,14 @@ async function executerCampagne(ctx: Contexte): Promise<Issue> {
   return { statut: "succeeded", resultat: { campagne: id, statut: "active" } };
 }
 enregistrerExecuteur("execution_campagne", executerCampagne);
+
+/** Plan relu depuis la campagne enregistrée (la cible de qualification est rangée dans le ciblage). */
+function planDe(c: postgres.Row): PlanGenerique {
+  const { cible_qualification, ...ciblage } = c.ciblage as Record<string, unknown>;
+  return { nom: c.nom, objectif: c.objectif, ciblage, creations: c.creations, regles_arret: c.regles_arret,
+    budget_quotidien_eur: Number(c.budget_quotidien_cents) / 100, duree_jours: c.duree_jours,
+    ...(cible_qualification ? { cible_qualification: cible_qualification as PlanGenerique["cible_qualification"] } : {}) };
+}
 
 async function mettreEnPause(sql: Sql, id: string, motif: string, acteur: { type: "systeme" | "utilisateur"; id?: string }) {
   const [c] = await sql`select departement_id, approbation_id, jour_simule from mkt.campagnes where id = ${id}`;
@@ -228,11 +251,12 @@ export async function avancerSimulations(sql: Sql = sysSql()): Promise<number> {
   const dues = await sql`select * from mkt.campagnes where statut = 'active' and simulation and prochain_jour_le <= now() order by prochain_jour_le limit 20`;
   for (const c of dues) {
     const j = c.jour_simule + 1;
-    const plan: PlanCampagne = { nom: c.nom, objectif: c.objectif, ciblage: c.ciblage, creations: c.creations, regles_arret: c.regles_arret,
-      budget_quotidien_eur: Number(c.budget_quotidien_cents) / 100, duree_jours: c.duree_jours };
+    const P = plateforme(c.plateforme);
+    const plan = planDe(c);
+    const cible = P.qualification(plan);
     const graine = graineDe(c.id);
-    const r = journee(plan, j, graine);
-    const regles = c.regles_arret as PlanCampagne["regles_arret"];
+    const r = P.journee(plan, j, graine);
+    const regles = c.regles_arret as ReglesArret;
     await sql.begin(async (tx) => {
       const [ins] = await tx`insert into mkt.metriques (departement_id, campagne_id, jour, impressions, clics, depense_cents, leads, simulation)
                              values (${c.departement_id}, ${c.id}, ${j}, ${r.impressions}, ${r.clics}, ${r.depense_cents}, ${r.leads}, true)
@@ -246,11 +270,11 @@ export async function avancerSimulations(sql: Sql = sysSql()): Promise<number> {
                select ${c.departement_id}, ${c.approbation_id}, canal, 'liberation', ${r.depense_cents}, to_char(now(), 'YYYY-MM'), true, ${`campagne:${c.id}:j${j}`}, 'réservation consommée'
                from mkt.budget_mouvements where reference = ${`campagne:${c.id}`} and type = 'reservation' limit 1`;
       for (let i = 0; i < r.leads; i++) {
-        const l = leadSimule(plan, graine + j * 31, i);
-        const qualifie = plan.ciblage.secteurs.includes(l.secteur) && (plan.ciblage.tailles.length === 0 || plan.ciblage.tailles.includes(l.taille))
-          && (plan.ciblage.fonctions.length === 0 || plan.ciblage.fonctions.includes(l.fonction));
+        // Ciblage par profil (LinkedIn) : moins de leads hors cible que sur une intention (Google, ChatGPT).
+        const l = leadSimule(cible, graine + j * 31, i, P.id === "linkedin_ads" ? 0.3 : 0.45);
+        const qualifie = estQualifie(l, cible);
         await tx`insert into mkt.leads (departement_id, campagne_id, source, entreprise, secteur, taille, fonction, seniorite, qualification, motif, simulation)
-                 values (${c.departement_id}, ${c.id}, 'linkedin_lead_gen_form (simulation)', ${l.entreprise}, ${l.secteur}, ${l.taille}, ${l.fonction}, ${l.seniorite},
+                 values (${c.departement_id}, ${c.id}, ${P.sourceLead}, ${l.entreprise}, ${l.secteur}, ${l.taille}, ${l.fonction}, ${l.seniorite},
                          ${qualifie ? "qualifie" : "non_qualifie"}, ${qualifie ? "secteur, taille et fonction dans la cible" : "hors cible (secteur, taille ou fonction)"}, true)`;
       }
       await tx`update mkt.campagnes set jour_simule = ${j}, prochain_jour_le = now() + make_interval(secs => ${MINUTES_PAR_JOUR() * 60}), maj_le = now() where id = ${c.id}`;

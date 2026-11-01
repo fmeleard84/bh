@@ -1,9 +1,12 @@
--- AI Marketing Department : pôle éditorial. La Rédaction (salle de rédaction multi-médias) produit,
+-- AI Marketing Department : pôle éditorial, et régies publicitaires multiples. La Rédaction (salle de rédaction multi-médias) produit,
 -- vérifie, décline et publie ; la direction marketing commande les sujets reliés à la stratégie,
 -- après approbation du propriétaire, puis suit production, publication et audience.
 
 alter table mkt.connexions drop constraint connexions_fournisseur_check;
-alter table mkt.connexions add constraint connexions_fournisseur_check check (fournisseur in ('linkedin_ads', 'redaction'));
+alter table mkt.connexions add constraint connexions_fournisseur_check check (fournisseur in ('linkedin_ads', 'google_ads', 'chatgpt_ads', 'redaction'));
+
+-- Une campagne appartient à une régie ; le moteur (approbation, budget, règles d'arrêt) est commun.
+alter table mkt.campagnes add column plateforme text not null default 'linkedin_ads' check (plateforme in ('linkedin_ads', 'google_ads', 'chatgpt_ads'));
 
 create table mkt.commandes_editoriales (
   id uuid primary key default gen_random_uuid(),
