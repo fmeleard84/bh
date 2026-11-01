@@ -3,6 +3,19 @@
 Version 2 — 2026-11-01. Statut : **plan acté**, lots à exécuter dans l'ordre. Complexité relative :
 S (≤ 2 j), M (3–5 j), L (> 5 j).
 
+## Avancement (branche `ai-marketing-department`)
+
+| Lot | État | Preuve |
+|---|---|---|
+| L0 Design system et coque | **Fait** (2026-11-01) | Identité Velosiq, coque par décisions, anciens écrans recalés ; vérifié au navigateur (bureau et mobile) |
+| L1 Socle département | **Fait** (2026-11-01) | `0014_mkt_socle.sql`, `src/server/mkt/departements.ts`, 10 tests d'isolation (`tests/mkt-isolation.test.ts`) |
+| L2 Moteur de missions | **Fait** (2026-11-01) | `0015_mkt_missions.sql`, `src/server/mkt/orchestrateur.ts`, 13 tests (`tests/mkt-missions.test.ts`), essai de bout en bout BullMQ |
+| L3 → | À faire | — |
+
+Tests de base de données : `npm run test:db` (base jetable créée puis supprimée ; aucun rôle de
+production modifié). **Déploiement en attente** : appliquer 0014 et 0015 à la base, ajouter
+`AGENT_DB_PASSWORD` à `.env`, reconstruire web et worker.
+
 **Définition de Done commune** : intégré au produit, droits vérifiés côté serveur, erreurs et reprise
 gérées, tests verts (dont négatifs d'isolation quand des données sont touchées), événements
 importants journalisés, secrets protégés, documentation à jour, l'interface montre le vrai statut
