@@ -62,7 +62,7 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
       <div className="grid gap-4 md:grid-cols-2">
         <Card><CardHeader><CardTitle>Réel</CardTitle><CardDescription>Plateformes connectées en mode réel</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.reel.dep)} /><Chiffre libelle="Leads" valeur={r.reel.leads} /><Chiffre libelle="Qualifiés" valeur={q(false)} /></CardContent></Card>
-        <Card className="border-dashed border-violet/50"><CardHeader><CardTitle className="flex items-center gap-2">Simulé <Badge variant="simulation">Simulation</Badge></CardTitle><CardDescription>Simulateur LinkedIn : valide le fonctionnement, pas le marché</CardDescription></CardHeader>
+        <Card className="border-dashed border-violet/50"><CardHeader><CardTitle className="flex items-center gap-2">Simulé <Badge variant="simulation">Simulation</Badge></CardTitle><CardDescription>Régies simulées (LinkedIn, Google, ChatGPT) : valident le fonctionnement, pas le marché</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.simule.dep)} /><Chiffre libelle="Leads" valeur={r.simule.leads} /><Chiffre libelle="Qualifiés" valeur={q(true)} /></CardContent></Card>
       </div>
       <Card>
