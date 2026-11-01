@@ -22,7 +22,8 @@ S (≤ 2 j), M (3–5 j), L (> 5 j).
 | L12 Moyens et régies | **Fait** | `moyens.ts` (inventaire réel, choix du stratège par canal), `plateformes.ts` : LinkedIn Ads, Google Ads, publicité ChatGPT simulés, moteur commun |
 | L13 Pôle éditorial | **Fait** | `redaction.ts`, Responsable éditorial ; API v1 de la Rédaction (`/opt/blog`, `api-externe.ts`) : état, commandes idempotentes, suivi |
 | L14 Mesure d'audience | **Fait** | `umami.ts` : lecture par liens de partage ; tontongg.com, directcomptoir.com, blogs de la Rédaction équipés |
-| L15 → | À faire | Analyste de performance (mensuel, réallocation proposée) ; suivi leads → rendez-vous → démos ; connecteurs réels (LinkedIn, Google Ads, OpenAI Ads) ; visuels de campagne commandés à la Rédaction ; apprentissages réinjectés dans les briefs |
+| L15 Pilotage | **Fait** | `analyse.ts` (Analyste de performance, réallocations), `leads.ts` (étapes jusqu'au client, prospection importée), `parcours.ts`, visuels de campagne (Rédaction), vues par article (Umami) |
+| L16 → | À faire | Connecteurs réels LinkedIn Ads, Google Ads, OpenAI Ads ; publication LinkedIn organique |
 
 Tests de base de données : `npm run test:db` (base jetable créée puis supprimée ; aucun rôle de
 production modifié). **Mise en ligne en mode à chaud** : `sh scripts/migrer.sh` (sauvegarde puis
