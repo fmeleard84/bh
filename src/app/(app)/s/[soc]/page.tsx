@@ -1,157 +1,152 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowRight, Bot, FileText, History, Pause, Play, ShieldAlert, Target, Users } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
-import { cartesLignes } from "@/server/cartes";
 import { societe } from "@/server/societe";
-import { suivi } from "@/server/suivi";
-import { ecarter, regenerer, reponseTraitee, tacheFaite, valider } from "../../actions";
-import { CarteLigne } from "../../carte-ligne";
-import { Suivi } from "./suivi";
+import { departementParSociete, peutGerer } from "@/server/mkt/departements";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EtatVide } from "@/components/ui/etat-vide";
+import { EtatDirecteur, StatutDepartement } from "@/components/mkt/statuts";
+import { FormulaireDepartement } from "@/components/mkt/formulaire-departement";
+import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
 export const dynamic = "force-dynamic";
 
-const ETAPE: Record<number, string> = { 0: "J0", 2: "J2", 3: "J3", 7: "J7", 14: "J14" };
-const TACHE: Record<string, string> = {
-  linkedin_invitation: "Invitation LinkedIn", linkedin_message: "Message LinkedIn", appel: "Appel", courrier: "Courrier", repondre: "Répondre",
+const ACTIONS: Record<string, string> = {
+  "departement.cree": "Direction marketing créée, directeur recruté",
+  "departement.suspendu": "Direction suspendue",
+  "departement.repris": "Direction reprise",
 };
 
 /**
- * Tableau de bord d'une société. En tête, une carte par cible (ce qui attend un humain,
- * ce que BH fait seul, l'évolution) ; puis les décisions préparées, dans l'ordre où elles
- * rapportent : réponses, tâches du jour, séquences à valider ; enfin le suivi de toutes
- * les prises de contact. Une section vide n'est pas affichée.
+ * Vue d'ensemble de la direction marketing d'une entreprise : état du directeur, profil de
+ * l'entreprise tel qu'il le connaît, ce qui reste à établir, journal. Sans direction : on la crée.
  */
-export default async function TableauDeBord({ params, searchParams }: {
-  params: Promise<{ soc: string }>; searchParams: Promise<Record<string, string | undefined>>;
-}) {
-  const [{ soc }, sp] = await Promise.all([params, searchParams]);
+export default async function DirectionMarketing({ params }: { params: Promise<{ soc: string }> }) {
+  const { soc } = await params;
   const user = await requireUser();
   const s = await societe(user.id, soc);
   if (!s) notFound();
-  const codes = s.cibles.map((c) => c.code);
-  const f = { cible: sp.cible || undefined, etat: sp.etat || undefined, q: sp.q?.trim() || undefined };
-  const { cartes, reponses, taches, brouillons, contacts } = await asUser(user.id, async (sql) => ({
-    cartes: await cartesLignes(sql, soc),
-    reponses: await sql`select * from hub.v_a_traiter where ligne_code = any(${codes}) limit 50`,
-    taches: await sql`
-      select t.*, e.nom as entreprise, ct.prenom, ct.nom, ct.linkedin_url,
-             coalesce(ct.telephone_mobile, ct.telephone_fixe, e.telephone) as telephone
-      from hub.taches t join hub.entreprises e on e.siren = t.siren left join hub.contacts ct on ct.id = t.contact_id
-      where t.fait_le is null and t.echeance < now() + interval '1 day' and t.ligne_code = any(${codes})
-      order by t.echeance limit 50`,
-    brouillons: await sql`select * from hub.v_brouillons where ligne_code = any(${codes}) limit 50`,
-    contacts: await suivi(sql, codes, f),
-  }));
+  const d = await departementParSociete(user.id, soc);
+
+  if (!d) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6 py-6">
+        <div className="space-y-2 text-center">
+          <div className="mx-auto grid size-12 place-items-center rounded-xl bg-primary-soft text-primary glow-primary"><Bot size={22} /></div>
+          <h1 className="text-2xl font-semibold">{s.nom} n'a pas encore de direction marketing</h1>
+          <p className="text-text-2">Un directeur marketing IA prend l'entreprise en charge : il vous interroge, audite le marché et la concurrence, propose une stratégie à valider, puis constitue et pilote son équipe dans les limites que vous fixez.</p>
+        </div>
+        <Card><CardContent className="pt-5"><FormulaireDepartement societes={[]} societeFixe={s.code} peutCreerSociete={false} /></CardContent></Card>
+        <p className="text-center text-sm text-muted-foreground">La prospection de {s.nom} reste accessible : <Link className="text-primary hover:underline" href={`/s/${s.code}/prospection`}>tableau de bord</Link>.</p>
+      </div>
+    );
+  }
+
+  const [gerer, { profil, journal }] = await Promise.all([
+    peutGerer(user.id, d.id),
+    asUser(user.id, async (sql) => ({
+      profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif from mkt.profils p join mkt.departements d on d.id = p.departement_id
+                         where p.departement_id = ${d.id} order by p.version desc limit 1`)[0],
+      journal: await sql`select a.action, a.acteur_type, a.cree_le, a.metadonnees, u.nom as qui
+                         from mkt.audit a left join hub.utilisateurs u on a.acteur_type = 'utilisateur' and u.id::text = a.acteur_id
+                         where a.departement_id = ${d.id} order by a.id desc limit 12`,
+    })),
+  ]);
+  const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
 
   return (
     <div className="space-y-8">
-      <header>
-        <div className="muted text-sm">{s.nom}</div>
-        <h1 className="text-2xl font-bold">Tableau de bord</h1>
-        <p className="muted text-sm">BH travaille seul ; ici, ce qui attend une décision, puis l'avancement de chaque prise de contact.</p>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="size-3 rounded-full" style={{ background: "var(--marque)", boxShadow: "0 0 12px var(--marque)" }} />
+            <h1 className="text-3xl font-semibold tracking-tight">{s.nom}</h1>
+            <StatutDepartement statut={d.statut} suspendu={d.suspendu} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <EtatDirecteur etat={d.directeur_etat} />
+            {s.site && <a className="hover:text-foreground" href={`https://${s.site.replace(/^https?:\/\//, "")}`} target="_blank" rel="noreferrer">{s.site}</a>}
+            {d.secteur && <span>{d.secteur}</span>}
+          </div>
+        </div>
+        {gerer && (
+          d.suspendu ? (
+            <form action={reprendreAction}><input type="hidden" name="departement" value={d.id} /><Button variant="secondary"><Play /> Reprendre</Button></form>
+          ) : (
+            <form action={suspendreAction}><input type="hidden" name="departement" value={d.id} /><Button variant="outline"><Pause /> Suspendre</Button></form>
+          )
+        )}
       </header>
 
-      {cartes.length === 0 ? (
-        <p className="card p-5 text-sm">Aucune cible pour l'instant. <Link className="underline" href={`/s/${soc}/recherches`}>Expliquez votre besoin au conseiller</Link> : il propose les cibles, vous validez.</p>
-      ) : cartes.length === 1 ? <CarteLigne c={cartes[0]} large /> : (
-        <section className="grid gap-4 xl:grid-cols-2 items-start">{cartes.map((c) => <CarteLigne key={c.code} c={c} />)}</section>
+      {d.suspendu && (
+        <div className="flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-soft px-4 py-3 text-sm">
+          <ShieldAlert size={18} className="mt-0.5 text-danger" />
+          <div><div className="font-medium text-danger">Direction suspendue</div><div className="text-text-2">Le directeur et ses agents n'engagent aucune action tant qu'elle n'est pas reprise. Motif : {profil?.suspendu_motif ?? "—"}</div></div>
+        </div>
       )}
 
-      {/* ─── Réponses ─────────────────────────────────────────────── */}
-      {reponses.length > 0 && <section id="reponses" className="space-y-3 scroll-mt-4">
-        <h2 className="font-semibold">Réponses</h2>
-        {reponses.map((r) => (
-          <article key={r.id} className="card p-5 text-sm space-y-2">
-            <div className="flex flex-wrap gap-2 items-center">
-              <span className="pill">{r.classe_reponse}</span>
-              <Link href={`/s/${soc}/comptes/${r.siren}`} className="font-semibold hover:underline">{r.entreprise}</Link>
-              <span className="muted">{r.prenom} {r.nom}</span>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2"><FileText size={16} className="text-primary" /> Profil de l'entreprise</CardTitle>
+              {profil && <Badge variant={profil.valide_le ? "succes" : "alerte"}>v{profil.version} · {profil.valide_le ? "validé" : "à compléter et valider"}</Badge>}
             </div>
-            <p className="text-2">{r.resume}</p>
-            {r.brouillon_reponse && (
-              <details>
-                <summary className="cursor-pointer muted">Réponse préparée</summary>
-                <pre className="whitespace-pre-wrap mt-2 p-3 rounded-lg" style={{ background: "var(--surface-2)" }}>{r.brouillon_reponse}</pre>
-              </details>
-            )}
-            <form action={reponseTraitee} className="flex gap-2">
-              <input type="hidden" name="echange" value={r.id} />
-              <button name="issue" value="opportunite" className="btn">Opportunité</button>
-              <button name="issue" value="traite" className="pill">Traitée</button>
-            </form>
-          </article>
-        ))}
-      </section>}
-
-      {/* ─── Tâches ───────────────────────────────────────────────── */}
-      {taches.length > 0 && <section id="taches" className="space-y-3 scroll-mt-4">
-        <h2 className="font-semibold">Tâches du jour</h2>
-        {taches.map((t) => (
-          <article key={t.id} className="card p-5 text-sm space-y-2">
-            <div className="flex flex-wrap gap-2 items-center">
-              <span className="pill">{TACHE[t.type] ?? t.type}</span>
-              <Link href={`/s/${soc}/comptes/${t.siren}`} className="font-semibold hover:underline">{t.entreprise}</Link>
-              <span className="muted">{t.prenom} {t.nom}</span>
-              {t.type.startsWith("linkedin") && t.linkedin_url && <a className="underline" href={t.linkedin_url} target="_blank" rel="noreferrer">profil</a>}
-              {t.type === "appel" && t.telephone && <a className="underline" href={`tel:${t.telephone.replace(/\s/g, "")}`}>{t.telephone}</a>}
+            <CardDescription>Ce que le directeur sait de l'entreprise. Il le complète pendant l'entretien de découverte, en séparant les faits sourcés des hypothèses.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 text-sm">
+            <div><div className="text-xs font-medium text-muted-foreground">Description</div><p className="mt-1 whitespace-pre-wrap text-text-2">{profil?.description || s.presentation || "Non renseignée."}</p></div>
+            <div><div className="text-xs font-medium text-muted-foreground">Objectifs exprimés</div><p className="mt-1 whitespace-pre-wrap text-text-2">{profil?.objectifs_initiaux || "Non renseignés."}</p></div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[["Offre", (profil?.offre as unknown[])?.length], ["Segments", (profil?.segments as unknown[])?.length], ["Questions ouvertes", (profil?.questions_ouvertes as unknown[])?.length]].map(([k, n]) => (
+                <div key={k as string} className="rounded-md border border-border px-3 py-2">
+                  <div className="text-xs text-muted-foreground">{k}</div>
+                  <div className="font-medium">{n ? `${n} élément${(n as number) > 1 ? "s" : ""}` : "à établir"}</div>
+                </div>
+              ))}
             </div>
-            <pre className="whitespace-pre-wrap p-3 rounded-lg" style={{ background: "var(--surface-2)" }}>{t.contenu}</pre>
-            <form action={tacheFaite} className="flex flex-wrap gap-2">
-              <input type="hidden" name="tache" value={t.id} />
-              <button name="resultat" value="fait" className="btn">Fait</button>
-              <button name="resultat" value="sans suite" className="pill">Sans suite</button>
-            </form>
-          </article>
-        ))}
-      </section>}
+          </CardContent>
+        </Card>
 
-      {/* ─── Séquences à valider : une ligne chacune, dépliée pour relire ─── */}
-      {brouillons.length > 0 && <section id="brouillons" className="space-y-3 scroll-mt-4">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><History size={16} className="text-primary" /> Journal</CardTitle>
+            <CardDescription>Toutes les décisions et actions, horodatées. Rien ne s'efface.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ol className="relative space-y-4 border-l border-border pl-4">
+              {journal.map((j, i) => (
+                <li key={i} className="relative">
+                  <span className="absolute -left-[21px] top-1.5 size-2 rounded-full bg-primary" />
+                  <div className="text-sm">{ACTIONS[j.action] ?? j.action}</div>
+                  <div className="text-xs text-muted-foreground">{j.qui ?? j.acteur_type} · {quand(j.cree_le)}</div>
+                </li>
+              ))}
+            </ol>
+          </CardContent>
+        </Card>
+      </div>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Prochaines étapes du directeur</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          <EtatVide icone={<Bot />} titre="Entretien de découverte" texte="Le directeur vous interroge sur l'offre, les clients, les marges, la capacité commerciale et les objectifs, sans reposer ce qu'il sait déjà." />
+          <EtatVide icone={<Users />} titre="Audit par ses spécialistes" texte="Analyse du site, du marché et des concurrents, livrables sourcés, hypothèses séparées des faits." />
+          <EtatVide icone={<Target />} titre="Stratégie à valider" texte="Canaux retenus et écartés, budget, objectifs mesurables, plan de tests. Rien n'est engagé sans votre validation." />
+        </div>
+      </section>
+
+      <Link href={`/s/${s.code}/prospection`} className="group flex items-center justify-between rounded-lg border border-border bg-card px-5 py-4 transition-colors hover:border-primary/40">
         <div>
-          <h2 className="font-semibold">Séquences à valider ({brouillons.length})</h2>
-          <p className="muted text-sm">Dépliez, relisez, retouchez si besoin, validez : BH planifie l'envoi dans la fenêtre 8 h - 18 h et crée les tâches LinkedIn et appel.</p>
+          <div className="font-medium">Équipe prospection</div>
+          <div className="text-sm text-muted-foreground">{s.cibles.length} cible{s.cibles.length > 1 ? "s" : ""} · sourcing, qualification, séquences validées, réponses</div>
         </div>
-        <div className="card divide-y" style={{ borderColor: "var(--border)" }}>
-          {brouillons.map((b) => {
-            const msgs = b.messages as { id: string; etape: number; objet: string | null; corps: string; controle: { ok?: boolean; defauts?: string[] } }[];
-            const defauts = msgs.filter((m) => m.controle?.ok === false).length;
-            return (
-              <details key={b.sequence_id} className="text-sm" style={{ borderColor: "var(--border)" }}>
-                <summary className="flex flex-wrap gap-2 items-center px-4 py-3 cursor-pointer hover:bg-[var(--surface-2)]">
-                  <span className="font-semibold">{b.entreprise}</span>
-                  <span className="muted">{b.prenom} {b.nom}{b.email ? ` · ${b.email}` : ""}</span>
-                  <span className="pill">{b.gabarit}</span>
-                  {b.score_total != null && <span className="pill pill-ok">{b.score_total}</span>}
-                  {defauts > 0 && <span className="pill pill-off">{defauts} message{defauts > 1 ? "s" : ""} hors gabarit</span>}
-                  <span className="muted ml-auto text-xs">{msgs[0]?.objet ?? ""}</span>
-                </summary>
-                <form action={valider} className="space-y-3 px-4 pb-4 pt-1">
-                  <input type="hidden" name="sequence" value={b.sequence_id} />
-                  <Link href={`/s/${soc}/comptes/${b.siren}`} className="underline muted text-xs">Fiche du compte et constats</Link>
-                  {msgs.map((m) => (
-                    <div key={m.id} className="space-y-1">
-                      <div className="flex gap-2 items-center">
-                        <strong>{ETAPE[m.etape] ?? `J${m.etape}`}</strong>
-                        {m.controle?.ok === false && <span className="pill pill-off">{m.controle.defauts?.join(" · ")}</span>}
-                      </div>
-                      {m.objet !== null && <input className="input" name={`objet:${m.id}`} defaultValue={m.objet} />}
-                      <textarea className="input" name={`corps:${m.id}`} defaultValue={m.corps} rows={Math.min(10, Math.ceil(m.corps.length / 90) + 1)} />
-                    </div>
-                  ))}
-                  <div className="flex flex-wrap gap-2">
-                    <button className="btn" type="submit">Valider la séquence</button>
-                    <button formAction={regenerer} className="pill" type="submit">Régénérer</button>
-                    <button formAction={ecarter} className="pill" type="submit">Écarter ce compte</button>
-                  </div>
-                </form>
-              </details>
-            );
-          })}
-        </div>
-      </section>}
-
-      <Suivi soc={soc} lignes={contacts} cibles={s.cibles} f={f} />
+        <ArrowRight size={18} className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+      </Link>
     </div>
   );
 }

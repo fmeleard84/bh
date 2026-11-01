@@ -1,15 +1,13 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Building2, CalendarCheck, Crosshair, MessagesSquare } from "lucide-react";
+import { Building2, CalendarCheck, Compass, Crosshair, MessagesSquare } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { societes } from "@/server/societe";
-import { Coque } from "../../coque";
+import { Coque, NavSection } from "../../coque";
 import { NavLien } from "../../nav-lien";
-import { ChoixSociete } from "../../choix-societe";
 
 /**
- * Dans une société, tout ne concerne qu'elle : tableau de bord, recherches avec le
- * conseiller, cibles (définition et modèle de séquence), comptes.
+ * Dans une entreprise, tout ne concerne qu'elle : sa direction marketing, puis l'équipe
+ * prospection (tableau de bord, recherches avec le conseiller, cibles, comptes).
  */
 export default async function SocieteLayout({ children, params }: { children: React.ReactNode; params: Promise<{ soc: string }> }) {
   const { soc } = await params;
@@ -19,19 +17,21 @@ export default async function SocieteLayout({ children, params }: { children: Re
   if (!s) notFound();
   const base = `/s/${s.code}`;
   return (
-    <Coque user={user} haut={<div className="space-y-2">
-      <Link href="/" className="muted text-xs flex items-center gap-1 hover:underline"><ArrowLeft size={12} /> Toutes les sociétés</Link>
-      <ChoixSociete courante={s.code} societes={toutes.map(({ code, nom }) => ({ code, nom }))} />
-    </div>} nav={<>
-      <NavLien href={base}><CalendarCheck size={16} /> Tableau de bord</NavLien>
-      <NavLien href={`${base}/recherches`} prefixe><MessagesSquare size={16} /> Mes recherches</NavLien>
-      <NavLien href={`${base}/cibles`}><Crosshair size={16} /> Mes cibles</NavLien>
-      {s.cibles.map((c) => (
-        <NavLien key={c.code} href={`${base}/cibles/${c.code}`} retrait>
-          <span className="truncate max-w-40" title={c.nom}>{c.nom}</span>
-        </NavLien>
-      ))}
-      <NavLien href={`${base}/comptes`} prefixe><Building2 size={16} /> Comptes</NavLien>
+    <Coque user={user} societes={toutes} courante={s.code} accent={s.accent} nav={<>
+      <NavSection titre="Direction marketing">
+        <NavLien href={base}><Compass /> Vue d'ensemble</NavLien>
+      </NavSection>
+      <NavSection titre="Prospection">
+        <NavLien href={`${base}/prospection`}><CalendarCheck /> Tableau de bord</NavLien>
+        <NavLien href={`${base}/recherches`} prefixe><MessagesSquare /> Recherches</NavLien>
+        <NavLien href={`${base}/cibles`}><Crosshair /> Cibles</NavLien>
+        {s.cibles.map((c) => (
+          <NavLien key={c.code} href={`${base}/cibles/${c.code}`} retrait>
+            <span className="truncate" title={c.nom}>{c.nom}</span>
+          </NavLien>
+        ))}
+        <NavLien href={`${base}/comptes`} prefixe><Building2 /> Comptes</NavLien>
+      </NavSection>
     </>}>
       {children}
     </Coque>

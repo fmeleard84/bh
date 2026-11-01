@@ -1,97 +1,128 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, CheckCircle2, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus } from "lucide-react";
 import { requireUser } from "@/server/auth";
-import { asUser, sysSql } from "@/server/db";
-import { versCode } from "@/server/societe";
+import { asUser } from "@/server/db";
+import { departementsVisibles } from "@/server/mkt/departements";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { EtatVide } from "@/components/ui/etat-vide";
+import { EtatDirecteur, StatutDepartement } from "@/components/mkt/statuts";
+import { FormulaireDepartement } from "@/components/mkt/formulaire-departement";
 
 export const dynamic = "force-dynamic";
 
-/** Nouvelle société : on entre ensuite directement dans une recherche avec le conseiller. */
-async function creerSociete(form: FormData) {
-  "use server";
+/**
+ * Vue Direction : d'abord ce qui attend une décision, toutes entreprises confondues ;
+ * ensuite une carte par entreprise et sa direction marketing. Rien n'est inventé : un
+ * département sans données le dit.
+ */
+export default async function Direction() {
   const user = await requireUser();
-  if (!user.superAdmin) throw new Error("Réservé à l'administrateur.");
-  const nom = String(form.get("nom") ?? "").trim();
-  if (!nom) throw new Error("Le nom est obligatoire.");
-  const sql = sysSql();
-  const base = versCode(nom);
-  const pris = new Set((await sql`select code from hub.societes where code like ${base + "%"}`).map((r) => r.code as string));
-  let code = base;
-  for (let i = 2; pris.has(code); i++) code = `${base}_${i}`;
-  const texte = (k: string) => String(form.get(k) ?? "").trim() || null;
-  const [r] = await sql.begin(async (tx) => {
-    await tx`insert into hub.societes (code, nom, raison_sociale, site, presentation, cree_par)
-             values (${code}, ${nom}, ${texte("raison_sociale")}, ${texte("site")}, ${texte("presentation")}, ${user.id})`;
-    return tx`insert into hub.recherches (societe_code, cree_par) values (${code}, ${user.id}) returning id`;
-  });
-  redirect(`/s/${code}/recherches/${r.id}`);
-}
+  const [liste, departements] = await Promise.all([
+    asUser(user.id, (sql) => sql`
+      select s.code, s.nom, s.site, d.accent,
+        (select count(*)::int from hub.lignes x where x.societe_code = s.code) as cibles,
+        (select count(*)::int from hub.v_a_traiter v join hub.lignes x on x.code = v.ligne_code where x.societe_code = s.code) as reponses,
+        (select count(*)::int from hub.v_brouillons v join hub.lignes x on x.code = v.ligne_code where x.societe_code = s.code) as brouillons,
+        (select count(*)::int from hub.taches t join hub.lignes x on x.code = t.ligne_code
+           where x.societe_code = s.code and t.fait_le is null and t.echeance < now() + interval '1 day') as taches,
+        (select count(*)::int from hub.sequences q join hub.lignes x on x.code = q.ligne_code where x.societe_code = s.code and q.statut = 'en_cours') as en_cours,
+        (select count(*)::int from hub.echanges e join hub.lignes x on x.code = e.ligne_code
+           where x.societe_code = s.code and e.statut_envoi = 'envoye' and e.envoye_le > now() - interval '30 days') as envoyes,
+        (select count(*)::int from hub.ciblages c join hub.lignes x on x.code = c.ligne_code where x.societe_code = s.code and c.statut = 'qualifie') as qualifies
+      from hub.societes s left join mkt.departements d on d.societe_code = s.code
+      order by s.nom`),
+    departementsVisibles(user.id),
+  ]);
+  const parSociete = new Map(departements.map((d) => [d.societe_code, d]));
+  const sansDepartement = liste.filter((s) => !parSociete.has(s.code)).map((s) => ({ code: s.code as string, nom: s.nom as string }));
 
-/** Accueil : les sociétés, ce qui attend dans chacune, et l'entrée pour en créer une. */
-export default async function Societes() {
-  const user = await requireUser();
-  const liste = await asUser(user.id, (sql) => sql`
-    select s.code, s.nom, s.site, s.presentation,
-      count(l.code)::int as cibles,
-      (select count(*)::int from hub.v_a_traiter v join hub.lignes x on x.code = v.ligne_code where x.societe_code = s.code) as reponses,
-      (select count(*)::int from hub.v_brouillons v join hub.lignes x on x.code = v.ligne_code where x.societe_code = s.code) as brouillons,
-      (select count(*)::int from hub.taches t join hub.lignes x on x.code = t.ligne_code
-         where x.societe_code = s.code and t.fait_le is null and t.echeance < now() + interval '1 day') as taches,
-      (select count(*)::int from hub.sequences q join hub.lignes x on x.code = q.ligne_code where x.societe_code = s.code and q.statut = 'en_cours') as en_cours,
-      (select count(*)::int from hub.echanges e join hub.lignes x on x.code = e.ligne_code
-         where x.societe_code = s.code and e.statut_envoi = 'envoye' and e.envoye_le > now() - interval '30 days') as envoyes,
-      (select count(*)::int from hub.ciblages c join hub.lignes x on x.code = c.ligne_code where x.societe_code = s.code and c.statut = 'qualifie') as qualifies
-    from hub.societes s left join hub.lignes l on l.societe_code = s.code
-    group by s.code order by s.nom`);
+  const decisions = liste.flatMap((s) => [
+    s.reponses && { societe: s, n: s.reponses, icone: <MessageSquareReply />, quoi: s.reponses > 1 ? "réponses de prospects à traiter" : "réponse de prospect à traiter" },
+    s.brouillons && { societe: s, n: s.brouillons, icone: <PenLine />, quoi: s.brouillons > 1 ? "séquences rédigées à valider" : "séquence rédigée à valider" },
+    s.taches && { societe: s, n: s.taches, icone: <PhoneCall />, quoi: s.taches > 1 ? "tâches du jour (appels, LinkedIn)" : "tâche du jour (appel, LinkedIn)" },
+  ].filter(Boolean)) as { societe: (typeof liste)[number]; n: number; icone: React.ReactNode; quoi: string }[];
+  const total = decisions.reduce((a, d) => a + d.n, 0);
+  const prenom = user.nom.split(/\s+/)[0];
+  const date = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date());
+  const peutCreer = user.superAdmin || sansDepartement.length > 0;
 
   return (
-    <div className="space-y-8">
-      <header>
-        <h1 className="text-2xl font-bold">Sociétés</h1>
-        <p className="muted text-sm">Entrez dans une société pour voir sa journée, ses recherches, ses cibles et ses prises de contact.</p>
+    <div className="space-y-10">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm capitalize text-muted-foreground">{date}</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Bonjour {prenom}</h1>
+          <p className="mt-1 text-text-2">
+            {total ? <><span className="font-semibold text-primary">{total}</span> {total > 1 ? "décisions vous attendent" : "décision vous attend"}.</> : "Rien n'attend de décision de votre part."}
+          </p>
+        </div>
+        {peutCreer && (
+          <Dialog>
+            <DialogTrigger asChild><Button><Plus /> Nouvelle direction marketing</Button></DialogTrigger>
+            <DialogContent>
+              <DialogTitle>Recruter un directeur marketing</DialogTitle>
+              <DialogDescription>Il prendra en charge l'entreprise : entretien de découverte, audit, stratégie, puis pilotage de son équipe.</DialogDescription>
+              <div className="mt-5"><FormulaireDepartement societes={sansDepartement} peutCreerSociete={user.superAdmin} /></div>
+            </DialogContent>
+          </Dialog>
+        )}
       </header>
 
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-stretch">
-        {liste.map((s) => {
-          const aFaire = s.reponses + s.brouillons + s.taches;
-          return (
-            <Link key={s.code} href={`/s/${s.code}`} className="card p-5 flex flex-col gap-4 hover:border-[var(--accent)] group">
-              <div className="flex justify-between items-start gap-3">
-                <div>
-                  <div className="font-semibold text-lg">{s.nom}</div>
-                  <div className="muted text-xs">{s.site ?? "site à renseigner"} · {s.cibles} {s.cibles > 1 ? "cibles" : "cible"}</div>
-                </div>
-                <span className={`pill whitespace-nowrap ${aFaire ? "" : "pill-ok"}`} style={aFaire ? { background: "var(--accent-soft)", color: "var(--accent)", borderColor: "transparent" } : undefined}>
-                  {aFaire ? `${aFaire} à faire` : "rien à faire"}
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground"><Inbox size={15} /> À décider</h2>
+        {decisions.length ? (
+          <Card className="divide-y divide-border">
+            {decisions.map((d, i) => (
+              <Link key={i} href={`/s/${d.societe.code}/prospection`} className="group flex items-center gap-4 px-5 py-3.5 transition-colors hover:bg-muted/50">
+                <span className="grid size-9 place-items-center rounded-md bg-primary-soft text-primary [&_svg]:size-4">{d.icone}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm"><span className="font-semibold tabular-nums">{d.n}</span> {d.quoi}</span>
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="size-1.5 rounded-full" style={{ background: d.societe.accent ?? "var(--c-primary)" }} />{d.societe.nom} · prospection
+                  </span>
                 </span>
-              </div>
-              {s.presentation && <p className="text-sm text-2 line-clamp-2">{s.presentation}</p>}
-              <dl className="grid grid-cols-3 gap-2 text-center mt-auto">
-                {[["qualifiés", s.qualifies], ["séquences en cours", s.en_cours], ["mails, 30 j", s.envoyes]].map(([k, v]) => (
-                  <div key={k} className="rounded-lg p-2" style={{ background: "var(--surface-2)" }}>
-                    <dd className="text-lg font-bold tabular-nums">{v}</dd>
-                    <dt className="muted text-xs">{k}</dt>
-                  </div>
-                ))}
-              </dl>
-              <span className="text-sm flex items-center gap-1 muted group-hover:text-[var(--accent)]">Entrer <ArrowRight size={14} /></span>
-            </Link>
-          );
-        })}
-
-        {user.superAdmin && (
-          <details className="card p-5 self-start">
-            <summary className="cursor-pointer font-semibold flex items-center gap-2"><Plus size={16} /> Créer une société</summary>
-            <form action={creerSociete} className="space-y-3 mt-4 text-sm">
-              <label className="block space-y-1"><span className="muted text-xs">Nom de la marque</span><input className="input" name="nom" required /></label>
-              <label className="block space-y-1"><span className="muted text-xs">Raison sociale qui envoie les messages</span><input className="input" name="raison_sociale" /></label>
-              <label className="block space-y-1"><span className="muted text-xs">Site</span><input className="input" name="site" placeholder="exemple.fr" /></label>
-              <label className="block space-y-1"><span className="muted text-xs">Ce que vous vendez, en deux phrases</span><textarea className="input" name="presentation" rows={3} /></label>
-              <button className="btn" type="submit">Créer et définir les cibles avec le conseiller</button>
-            </form>
-          </details>
+                <ArrowRight size={16} className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+              </Link>
+            ))}
+          </Card>
+        ) : (
+          <EtatVide icone={<CheckCircle2 />} titre="Tout est à jour" texte="Les validations de stratégie, de budget et de campagne des directeurs apparaîtront ici, avec les réponses et brouillons de la prospection." />
         )}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Entreprises</h2>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {liste.map((s) => {
+            const d = parSociete.get(s.code);
+            const couleur = (s.accent as string | null) ?? "var(--c-primary)";
+            return (
+              <Link key={s.code} href={`/s/${s.code}`} className="group relative flex flex-col overflow-hidden rounded-lg border border-border bg-card transition-all hover:-translate-y-0.5 hover:border-[color:var(--c-border)] hover:shadow-xl">
+                <span className="absolute inset-x-0 top-0 h-0.5" style={{ background: couleur, boxShadow: `0 0 16px ${couleur}` }} />
+                <div className="flex items-start justify-between gap-3 p-5 pb-4">
+                  <div className="min-w-0">
+                    <div className="truncate text-lg font-semibold">{s.nom}</div>
+                    <div className="truncate text-xs text-muted-foreground">{s.site ?? "site à renseigner"}</div>
+                  </div>
+                  {d ? <StatutDepartement statut={d.statut} suspendu={d.suspendu} /> : <span className="text-xs text-muted-foreground">Sans direction</span>}
+                </div>
+                <div className="px-5 pb-4">
+                  {d ? <EtatDirecteur etat={d.directeur_etat} /> : <span className="text-xs text-text-2">Recruter un directeur marketing pour cette entreprise</span>}
+                </div>
+                <dl className="mt-auto grid grid-cols-3 border-t border-border text-center">
+                  {[["qualifiés", s.qualifies], ["séquences", s.en_cours], ["mails 30 j", s.envoyes]].map(([k, v]) => (
+                    <div key={k as string} className="px-2 py-3">
+                      <dd className="text-base font-semibold tabular-nums">{v}</dd>
+                      <dt className="text-[11px] text-muted-foreground">{k}</dt>
+                    </div>
+                  ))}
+                </dl>
+              </Link>
+            );
+          })}
+        </div>
       </section>
     </div>
   );
