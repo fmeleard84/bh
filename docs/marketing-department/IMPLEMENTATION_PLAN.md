@@ -10,14 +10,20 @@ S (≤ 2 j), M (3–5 j), L (> 5 j).
 | L0 Design system et coque | **Fait** (2026-11-01) | Identité Velosiq, coque par décisions, anciens écrans recalés ; vérifié au navigateur (bureau et mobile) |
 | L1 Socle département | **Fait** (2026-11-01) | `0014_mkt_socle.sql`, `src/server/mkt/departements.ts`, 10 tests d'isolation (`tests/mkt-isolation.test.ts`) |
 | L2 Moteur de missions | **Fait** (2026-11-01) | `0015_mkt_missions.sql`, `src/server/mkt/orchestrateur.ts`, 13 tests (`tests/mkt-missions.test.ts`), essai de bout en bout BullMQ |
-| L3 Registre, runtime, protocole de brief | **Fait** (2026-11-01) | `0016`, `catalogue.ts`, `runtime-agent.ts`, `outils.ts`, `controles.ts` ; spécialistes 1.2.0 |
-| L4 Connaissance | **Partiel** | Sources lues et contrôles de citation faits ; mémoire vectorielle et détection de contradictions à faire |
-| L5 Directeur v1 | **Fait** (2026-11-01) | `directeur.ts`, `conversation.ts`, page Conversation ; essai réel Isoligne (3 audits, synthèse) |
-| L6 → | À faire | Stratégie, approbations, budget ; relance d'une mission sur livrable insuffisant |
+| L3 Registre, runtime, protocole de brief | **Fait** | `catalogue.ts`, `runtime-agent.ts`, `outils.ts`, `controles.ts` |
+| L4 Connaissance | **Partiel** | Sources lues, contrôles de citation, sources internes (livrables) ; mémoire vectorielle à faire |
+| L5 Directeur v1 | **Fait** | Conversation, découverte bornée (essentiel connu ou 9 questions), validation du profil |
+| L6 Stratégie, approbations, budget | **Fait** | `0017`, `strategie.ts` : stratège, entonnoir recalculé par le code, versions, plafonds par canal |
+| L7 Équipe | **Fait** | `0018`, `equipe.ts` : Copywriter (chiffres sourcés), Lead Generation Expert (NAF, SIRENE, cible BH) |
+| L8 Autonomie et rapports | **Fait** | Agenda chaque minute, rapport hebdomadaire chiffré par le code |
+| L9 Simulateur et LinkedIn Ads Expert | **Fait** | `0019`, `simulateur-linkedin.ts`, `campagnes.ts` : dépense approuvée, exécution idempotente |
+| L10 Leads | **Fait** | Leads des campagnes, qualification expliquée, marqués simulation |
+| L11 Analytics et apprentissage | **Fait** | Page Résultats (réel et simulé séparés), bilans en apprentissages |
+| L12 → | À faire | Suite d'évaluation des modèles ; connecteurs réels (LinkedIn) ; connecteur Rédaction ; Direction générale |
 
 Tests de base de données : `npm run test:db` (base jetable créée puis supprimée ; aucun rôle de
-production modifié). **Déploiement** : `sh scripts/deployer-mkt.sh` (sauvegarde, mot de passe
-`bh_agent`, migrations 0014 à 0016, reconstruction, contrôle de santé).
+production modifié). **Mise en ligne en mode à chaud** : `sh scripts/migrer.sh` (sauvegarde puis
+migrations), puis le code arrive par git dans `/opt/bh` (site et worker rechargés seuls).
 
 **Définition de Done commune** : intégré au produit, droits vérifiés côté serveur, erreurs et reprise
 gérées, tests verts (dont négatifs d'isolation quand des données sont touchées), événements
