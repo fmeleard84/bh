@@ -21,14 +21,14 @@ export const obj = (props: Record<string, object>) => ({ type: "object", additio
 export interface DefinitionAgent {
   slug: string; version: string; nom: string; specialite: string; categorie: string;
   competences: string[]; outils: string[]; donnees: object;
-  plafonds: { pas: number; jetons: number; duree_s: number; tours_outils: number };
+  plafonds: { pas: number; jetons: number; duree_s: number; tours_outils: number; min_lectures?: number };
   /** Politique : un spécialiste d'audit ne bloque jamais sa mission sur une question au propriétaire. */
   politique: { escalade_proprietaire: boolean };
 }
 
 export const CATALOGUE: DefinitionAgent[] = [
   {
-    slug: "business-analyst", version: "1.1.0", nom: "Business Analyst", categorie: "Audit",
+    slug: "business-analyst", version: "1.2.0", nom: "Business Analyst", categorie: "Audit",
     specialite: "Offre, prix, modèle économique, canaux et preuves de l'entreprise",
     competences: ["lecture de site", "registre des entreprises", "modèle économique", "repérage des contradictions"],
     outils: ["lire_site", "lire_page", "entreprise_registre", "recherche_web"],
@@ -37,11 +37,11 @@ export const CATALOGUE: DefinitionAgent[] = [
       cibles: arr(obj({ segment: T(120), description: S })),
       modele_economique: T(800), canaux_existants: arr(S), preuves: arr(S),
     }),
-    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 8 },
+    plafonds: { pas: 50, jetons: 300_000, duree_s: 1800, tours_outils: 8, min_lectures: 2 },
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "market-researcher", version: "1.1.0", nom: "Market Researcher", categorie: "Audit",
+    slug: "market-researcher", version: "1.2.0", nom: "Market Researcher", categorie: "Audit",
     specialite: "Taille et structure du marché, segments, tendances, facteurs d'achat",
     competences: ["dimensionnement SIRENE", "veille sectorielle sourcée", "segmentation"],
     outils: ["compter_entreprises", "recherche_web", "lire_page"],
@@ -49,11 +49,11 @@ export const CATALOGUE: DefinitionAgent[] = [
       segments: arr(obj({ nom: T(120), description: S, taille: T(120), base_taille: S }), 6),
       tendances: arr(S), facteurs_achat: arr(S),
     }),
-    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 10 },
+    plafonds: { pas: 60, jetons: 350_000, duree_s: 2400, tours_outils: 10, min_lectures: 3 },
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "competitor-analyst", version: "1.1.0", nom: "Competitor Analyst", categorie: "Audit",
+    slug: "competitor-analyst", version: "1.2.0", nom: "Competitor Analyst", categorie: "Audit",
     specialite: "Concurrents, alternatives, offres, prix publics, positionnements, écarts",
     competences: ["recherche de concurrents", "lecture d'offres", "comparaison de positionnement"],
     outils: ["recherche_web", "lire_page", "lire_site"],
@@ -61,7 +61,7 @@ export const CATALOGUE: DefinitionAgent[] = [
       concurrents: arr(obj({ nom: T(120), site: T(200), offre: S, cible: S, prix_public: T(200), positionnement: S, sources: arr(T(300), 4) })),
       ecarts: arr(S),
     }),
-    plafonds: { pas: 50, jetons: 350_000, duree_s: 2400, tours_outils: 12 },
+    plafonds: { pas: 70, jetons: 400_000, duree_s: 2700, tours_outils: 12, min_lectures: 4 },
     politique: { escalade_proprietaire: false },
   },
 ];

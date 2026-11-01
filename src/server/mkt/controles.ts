@@ -21,7 +21,7 @@ export function normaliserUrl(u: string): string {
   }
 }
 
-export interface ResultatControle { ok: boolean; problemes: string[]; stats: { faits: number; hypotheses: number; inconnues: number; citations_valides: number } }
+export interface ResultatControle { ok: boolean; problemes: string[]; stats: { faits: number; hypotheses: number; inconnues: number; citations_valides: number }; rectifications?: string[] }
 
 export function controler(l: Livrable, lues: string[]): ResultatControle {
   const connues = new Set(lues.map(normaliserUrl));
@@ -39,12 +39,38 @@ export function controler(l: Livrable, lues: string[]): ResultatControle {
     stats.citations_valides += a.sources.length - nonLues.length;
     if (nonLues.length) problemes.push(`Fait cité sur une page non lue (${nonLues.join(", ")}) : « ${a.enonce.slice(0, 120)} ». Lis la page avec lire_page, ou classe l'affirmation en hypothèse.`);
   }
-  const concurrents = (l.donnees?.concurrents as { nom: string; sources: string[] }[] | undefined) ?? null;
+  const concurrents = (l.donnees?.concurrents as { nom: string; sources: string[]; positionnement?: string }[] | undefined) ?? null;
   if (concurrents) {
     if (!concurrents.length) problemes.push("Aucun concurrent identifié.");
     for (const c of concurrents) {
+      if (String(c.positionnement ?? "").startsWith(NON_VERIFIE)) continue;
       if (!c.sources?.length || !c.sources.some(citeeLue)) problemes.push(`Concurrent « ${c.nom} » sans page lue : lis son site ou retire-le.`);
     }
   }
   return { ok: problemes.length === 0, problemes, stats };
+}
+
+export const NON_VERIFIE = "[non vérifié : site non lu]";
+
+/** Déclasse ce qui n'est pas prouvé par une page lue, en le disant (voir rectifierSiBesoin). */
+export function rectifier(l: Livrable, lues: string[]): { livrable: Livrable; rectifications: string[] } {
+  const connues = new Set(lues.map(normaliserUrl));
+  const rectifications: string[] = [];
+  const affirmations = l.affirmations.map((a) => {
+    if (a.statut !== "fait") return a;
+    const valides = (a.sources ?? []).filter((u) => connues.has(normaliserUrl(u)));
+    if (valides.length) return { ...a, sources: valides };
+    rectifications.push(`Fait déclassé en hypothèse (source non lue) : « ${a.enonce.slice(0, 120)} »`);
+    return { ...a, statut: "hypothese" as const, enonce: `${a.enonce} (source non lue, déclassé en hypothèse)`, confiance: Math.min(a.confiance ?? 0.5, 0.4) };
+  });
+  const donnees = { ...l.donnees };
+  const concurrents = donnees.concurrents as { nom: string; sources: string[]; positionnement: string }[] | undefined;
+  if (concurrents) {
+    donnees.concurrents = concurrents.map((c) => {
+      if ((c.sources ?? []).some((u) => connues.has(normaliserUrl(u))) || String(c.positionnement).startsWith(NON_VERIFIE)) return c;
+      rectifications.push(`Concurrent marqué non vérifié (aucune page lue) : ${c.nom}`);
+      return { ...c, positionnement: `${NON_VERIFIE} ${c.positionnement ?? ""}`.trim() };
+    });
+  }
+  return { livrable: { ...l, affirmations, donnees }, rectifications };
 }

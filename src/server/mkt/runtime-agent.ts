@@ -4,7 +4,7 @@ import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
-import { controler, type Livrable, type ResultatControle } from "./controles";
+import { controler, normaliserUrl, rectifier, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
@@ -141,52 +141,83 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   ].filter(Boolean).join("\n\n");
   const messages: Message[] = [{ role: "user", content: consigneTravail }];
   const defs = definitions(accordes);
+  // Exécute un outil sous une clé d'étape ; les pages lues deviennent des sources (rôle bh_agent).
+  const executerOutil = (cle: string, nom: string, args: Record<string, unknown>, systeme = false) =>
+    ctx.etape(cle, { type: "outil", nom, entree: args }, async () => {
+      // Contrôle à chaque appel : l'outil doit être accordé par la version ET par la mission
+      // (sauf vérification faite par le runtime lui-même).
+      if ((!systeme && !accordes.includes(nom)) || !outil(nom)) return { sortie: `Erreur : outil « ${nom} » non autorisé pour cette mission.` };
+      try {
+        const r = await outil(nom)!.executer(args);
+        if (r.sources?.length) {
+          await accesAgent(m.departement_id, async (tx) => {
+            for (const s of r.sources!) {
+              await tx`insert into mkt.sources (departement_id, mission_id, url, titre, outil, texte, empreinte)
+                       values (${m.departement_id}, ${m.id}, ${s.url}, ${s.titre ?? null}, ${nom}, ${s.texte.slice(0, 20000)},
+                               ${createHash("sha256").update(s.texte).digest("hex")})`;
+            }
+          });
+        }
+        return { sortie: r.texte };
+      } catch (e) {
+        return { sortie: `Erreur de l'outil ${nom} : ${(e as Error).message}` };
+      }
+    });
+  const pagesLues = async () => Number((await sql`select count(distinct url)::int as n from mkt.sources
+                                                  where mission_id = ${m.id} and outil in ('lire_page', 'lire_site')`)[0].n);
+  const minLectures = plafonds.min_lectures ?? 0;
+  let relances = 0;
   for (let tour = 0; tour < plafonds.tours_outils; tour++) {
     const rep = await ctx.etape(`tour:${tour}`, { type: "modele", nom: `tour ${tour + 1}` }, async () => {
       const r = await llm().outils({ systeme, messages, outils: defs, maxTokens: 1500 });
       return { sortie: r.message, jetons: r.jetons, modele: r.modele };
     });
     messages.push(rep);
-    if (!rep.tool_calls?.length) break;
+    if (!rep.tool_calls?.length) {
+      // Protocole de recherche imposé : pas de conclusion sans avoir lu assez de pages.
+      const lu = await pagesLues();
+      if (lu < minLectures && relances < 2 && tour < plafonds.tours_outils - 1) {
+        relances++;
+        messages.push({ role: "user", content: `Tu n'as lu que ${lu} page(s). Un résultat de recherche n'est pas une source : lis maintenant au moins ${minLectures - lu} page(s) supplémentaires avec lire_page (les plus sérieuses parmi tes résultats : sites officiels, études, pages d'offre), puis conclus.` });
+        continue;
+      }
+      break;
+    }
     for (const [j, appel] of rep.tool_calls.entries()) {
-      const nom = appel.function.name;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(appel.function.arguments || "{}"); } catch { /* arguments illisibles : signalés à l'agent */ }
-      const texte = await ctx.etape(`outil:${tour}:${j}`, { type: "outil", nom, entree: args }, async () => {
-        // Contrôle à chaque appel : l'outil doit être accordé par la version ET par la mission.
-        if (!accordes.includes(nom) || !outil(nom)) return { sortie: `Erreur : outil « ${nom} » non autorisé pour cette mission.` };
-        try {
-          const r = await outil(nom)!.executer(args);
-          if (r.sources?.length) {
-            await accesAgent(m.departement_id, async (tx) => {
-              for (const s of r.sources!) {
-                await tx`insert into mkt.sources (departement_id, mission_id, url, titre, outil, texte, empreinte)
-                         values (${m.departement_id}, ${m.id}, ${s.url}, ${s.titre ?? null}, ${nom}, ${s.texte.slice(0, 20000)},
-                                 ${createHash("sha256").update(s.texte).digest("hex")})`;
-              }
-            });
-          }
-          return { sortie: r.texte };
-        } catch (e) {
-          return { sortie: `Erreur de l'outil ${nom} : ${(e as Error).message}` };
-        }
-      });
+      const texte = await executerOutil(`outil:${tour}:${j}`, appel.function.name, args);
       messages.push({ role: "tool", tool_call_id: appel.id, content: texte });
     }
   }
 
   // ── 4. Rédaction, contrôles, révision ──────────────────────────────────
-  const lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
-  const notes = compacter(messages);
-  // Préfixe commun aux trois morceaux (réutilisé par le cache de préfixe de vLLM).
-  const prefixe = [
+  let lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
+  const annexes: string[] = [];
+  // Préfixe commun aux trois morceaux (réutilisé par le cache de préfixe de vLLM), recalculé
+  // après une vérification de citations.
+  const prefixe = () => [
     texteBrief(brief),
-    `Notes de ton travail (ce que tes outils ont renvoyé) :\n${notes}`,
+    `Notes de ton travail (ce que tes outils ont renvoyé) :\n${compacter(messages)}`,
+    annexes.length ? `Pages que tu avais citées sans les lire, lues depuis pour vérification :\n${annexes.join("\n\n")}` : "",
     `Pages réellement lues, seules citables comme sources de faits :\n${lues.map((u) => `- ${u}`).join("\n") || "(aucune)"}`,
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
+  /** Lit les pages citées sans avoir été lues : leur texte est mis sous les yeux de l'agent pour la révision. */
+  const verifierCitations = async (n: number, l: Livrable) => {
+    const connues = new Set(lues.map(normaliserUrl));
+    const citees = [...l.affirmations.filter((a) => a.statut === "fait").flatMap((a) => a.sources ?? []),
+      ...((l.donnees?.concurrents as { sources?: string[] }[] | undefined) ?? []).flatMap((c) => c.sources ?? [])];
+    const aLire = [...new Set(citees.filter((u) => /^https?:\/\//i.test(u) && !connues.has(normaliserUrl(u))))].slice(0, 8);
+    for (const [i, url] of aLire.entries()) {
+      const texte = await executerOutil(`verification:${n}:${i}`, "lire_page", { url }, true);
+      annexes.push(texte.slice(0, 4000));
+    }
+    lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
+    return aLire.length;
+  };
   const morceau = <T,>(n: number, nom: string, schema: object, maxTokens: number, consigne: string) =>
     ctx.etape(`redaction:${n}:${nom}`, { type: "modele", nom: `${n === 1 ? "rédaction" : `révision ${n - 1}`} · ${nom}` }, async () => {
-      const r = await llm().json<T>({ systeme, schema, maxTokens, messages: [{ role: "user", content: `${prefixe}\n\n${consigne}` }] });
+      const r = await llm().json<T>({ systeme, schema, maxTokens, messages: [{ role: "user", content: `${prefixe()}\n\n${consigne}` }] });
       return { sortie: r.data, ...modele(r) };
     });
   const rediger = async (n: number, corrections: string[]): Promise<Livrable> => {
@@ -211,9 +242,11 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   let controle = controler(livrable, lues);
   await enregistrer(n, livrable, controle);
   if (!controle.ok) {
+    const verifiees = await verifierCitations(n, livrable);
     n++;
-    livrable = await rediger(n, controle.problemes);
-    controle = controler(livrable, lues);
+    livrable = await rediger(n, [...controle.problemes,
+      ...(verifiees ? ["Les pages que tu avais citées sans les lire ont été lues pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse."] : [])]);
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues));
     await enregistrer(n, livrable, controle);
   }
 
@@ -232,7 +265,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (revue.decision === "renvoyer") {
     n++;
     livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
-    controle = controler(livrable, lues);
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues));
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
     await poster(sql, m, "directeur", "revue", "revue:2", revue);
@@ -242,6 +275,19 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
                         where mission_id = ${m.id} and version = ${n} returning id`;
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);
   return { statut: "succeeded", resultat: { livrable_id: l.id, version: n, accepte, controles: controle.stats } };
+}
+
+/**
+ * Dernier recours, transparent : un fait cité sur une page non lue devient une hypothèse, un
+ * concurrent sans page lue est marqué non vérifié. Les rectifications sont jointes aux contrôles.
+ */
+function rectifierSiBesoin(l: Livrable, lues: string[]): { livrable: Livrable; controle: ResultatControle } {
+  let controle = controler(l, lues);
+  if (controle.ok) return { livrable: l, controle };
+  const r = rectifier(l, lues);
+  if (!r.rectifications.length) return { livrable: l, controle };
+  controle = { ...controler(r.livrable, lues), rectifications: r.rectifications };
+  return { livrable: r.livrable, controle };
 }
 
 /** Notes de travail compactes pour la rédaction : réponses des outils, tronquées si besoin. */

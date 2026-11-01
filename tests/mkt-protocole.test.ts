@@ -132,11 +132,17 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
 
     const fil = await b.sql`select type from mkt.mission_messages where mission_id = ${m.id} order by rang`;
     expect(fil.map((x) => x.type)).toEqual(["brief", "cadrage", "validation_cadrage", "livrable_soumis", "livrable_soumis", "revue"]);
-    expect(appelsOutils).toEqual(["lire_page https://exemple-test.fr/offre"]);
+    // Lecture de l'agent, puis vérification par le runtime de la page citée sans lecture.
+    expect(appelsOutils).toEqual(["lire_page https://exemple-test.fr/offre", "lire_page https://ailleurs.example/jamais-lue"]);
+    const etapes = await b.sql`select cle from mkt.run_etapes where mission_id = ${m.id} and statut = 'terminee' order by cree_le`;
+    expect(etapes.some((e) => e.cle === "verification:1:0")).toBe(true);
+    // Une seule page lue pour un minimum de 2 : l'agent a été relancé pour lire avant de conclure.
+    const relance = await b.sql`select entree from mkt.run_etapes where mission_id = ${m.id} and cle = 'tour:2'`;
+    expect(relance.length).toBe(1);
     const [refus] = await b.sql`select sortie from mkt.run_etapes where mission_id = ${m.id} and nom = 'compter_entreprises'`;
     expect(refus.sortie).toMatch(/non autorisé/);
     const sources = await b.commeAgent(dep, (tx) => tx`select url from mkt.sources where mission_id = ${m.id}`);
-    expect(sources.map((s) => s.url)).toEqual(["https://exemple-test.fr/offre"]);
+    expect(sources.map((s) => s.url).sort()).toEqual(["https://ailleurs.example/jamais-lue", "https://exemple-test.fr/offre"]);
 
     const livrables = await b.sql`select version, statut, controles from mkt.livrables where mission_id = ${m.id} order by version`;
     expect(livrables[0].controles.ok).toBe(false);
