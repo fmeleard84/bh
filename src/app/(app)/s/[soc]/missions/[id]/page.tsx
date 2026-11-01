@@ -19,7 +19,7 @@ const libelleCle = (k: string) => k.replace(/_/g, " ").replace(/^./, (c) => c.to
 function Donnees({ valeur }: { valeur: unknown }) {
   if (Array.isArray(valeur)) {
     if (!valeur.length) return <span className="italic text-muted-foreground">aucun</span>;
-    if (typeof valeur[0] !== "object") return <ul className="list-disc space-y-0.5 pl-4">{valeur.map((v, i) => <li key={i}>{String(v)}</li>)}</ul>;
+    if (typeof valeur[0] !== "object") return <ul className="list-disc space-y-0.5 pl-4">{valeur.map((v, i) => <li key={i}><Texte t={v} /></li>)}</ul>;
     return (
       <div className="grid gap-3 md:grid-cols-2">
         {valeur.map((o, i) => (
@@ -37,7 +37,12 @@ function Donnees({ valeur }: { valeur: unknown }) {
   if (valeur && typeof valeur === "object") {
     return <div className="space-y-4">{Object.entries(valeur as J).map(([k, v]) => <div key={k}><div className="mb-1 text-xs font-medium text-muted-foreground">{libelleCle(k)}</div><Donnees valeur={v} /></div>)}</div>;
   }
-  return <p className="whitespace-pre-wrap">{String(valeur || "—")}</p>;
+  return <p className="whitespace-pre-wrap"><Texte t={valeur || "—"} /></p>;
+}
+
+/** Texte des agents : le gras Markdown (**…**) est rendu, le reste reste du texte brut. */
+function Texte({ t }: { t: unknown }) {
+  return <>{String(t ?? "").split(/(\*\*[^*]+\*\*)/g).map((x, i) => x.startsWith("**") && x.endsWith("**") ? <strong key={i} className="font-semibold text-foreground">{x.slice(2, -2)}</strong> : x.replace(/\*\*/g, ""))}</>;
 }
 
 const STATUT_AFFIRMATION = { fait: "succes", hypothese: "alerte", inconnu: "neutre" } as const;
@@ -95,7 +100,7 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
                 </div>
               </CardHeader>
               <CardContent className="space-y-6 text-sm">
-                <p className="text-base leading-relaxed">{String(contenu.resume)}</p>
+                <p className="text-base leading-relaxed"><Texte t={contenu.resume} /></p>
                 {controles && !controles.ok && (
                   <ul className="space-y-1 rounded-md bg-danger-soft p-3 text-danger">{controles.problemes.map((p, i) => <li key={i}>{p}</li>)}</ul>
                 )}
@@ -113,10 +118,10 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
                     ))}
                   </ul>
                 </div>
-                {LO(contenu.sections).map((s, i) => <div key={i}><h3 className="mb-1 font-medium">{String(s.titre)}</h3><p className="whitespace-pre-wrap text-text-2">{String(s.contenu)}</p></div>)}
+                {LO(contenu.sections).map((s, i) => <div key={i}><h3 className="mb-1 font-medium">{String(s.titre)}</h3><p className="whitespace-pre-wrap text-text-2"><Texte t={s.contenu} /></p></div>)}
                 <div><h3 className="mb-2 font-medium">Données</h3><Donnees valeur={contenu.donnees} /></div>
                 {(["limites", "questions_ouvertes", "recommandations"] as const).map((k) => LS(contenu[k]).length > 0 && (
-                  <div key={k}><h3 className="mb-1 font-medium">{libelleCle(k)}</h3><ul className="list-disc space-y-0.5 pl-4 text-text-2">{LS(contenu[k]).map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+                  <div key={k}><h3 className="mb-1 font-medium">{libelleCle(k)}</h3><ul className="list-disc space-y-0.5 pl-4 text-text-2">{LS(contenu[k]).map((x, i) => <li key={i}><Texte t={x} /></li>)}</ul></div>
                 ))}
               </CardContent>
             </Card>
