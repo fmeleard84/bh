@@ -56,6 +56,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
   let dep = "";
   const tours: Tour[] = [];
   let strategieIncoherente = true;
+  let revueRenvoie = false;
   const vide = (o: Partial<Tour> = {}): Tour => ({
     message_proprietaire: "", questions_au_proprietaire: [], reponses_agents: [], missions: [],
     profil_maj: { offre: [], modele_economique: "", segments: [], zones: [], cycle_vente: "", valeur_client: "", capacite_commerciale: "", contraintes: [], objectifs: "", budget: "", questions_ouvertes: [] }, ...o,
@@ -69,7 +70,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
       if ("message_proprietaire" in p) data = tours.shift() ?? vide();
       else if ("comprehension" in p) data = { comprehension: "c", plan: ["p"], hypotheses: [], questions: [] };
       else if ("questions_pour_le_proprietaire" in p) data = { decision: "valider", consignes: "", reponses: [], questions_pour_le_proprietaire: [] };
-      else if ("points_forts" in p) data = { decision: "accepter", points_forts: [], a_corriger: [], synthese: "ok" };
+      else if ("points_forts" in p) data = revueRenvoie ? { decision: "renvoyer", points_forts: [], a_corriger: ["préciser l'usage des 100 € d'outils"], synthese: "réserves" } : { decision: "accepter", points_forts: [], a_corriger: [], synthese: "ok" };
       else if ("affirmations" in p) data = { resume: "Stratégie centrée prospection directe.", affirmations: [
         { enonce: "Offre à 590 €", statut: "fait", sources: ["livrable:audit-offre"], confiance: 0.9 },
         { enonce: "b", statut: "hypothese", sources: [], confiance: 0.5 }, { enonce: "c", statut: "inconnu", sources: [], confiance: 0 }] };
@@ -140,7 +141,12 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     await vider();
     const [s1] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and version = 1`;
     await demanderModifications({ id: admin }, s1.id, "Mettre l'accent sur Solimut et les mutuelles.", b.sql);
+    // Le directeur garde des réserves même après révision : les contrôles passent, la version est soumise avec ses réserves.
+    revueRenvoie = true;
     await vider();
+    revueRenvoie = false;
+    const [s2] = await b.sql`select contenu from mkt.strategies where departement_id = ${dep} and version = 2`;
+    expect(s2.contenu.reserves_directeur).toEqual(["préciser l'usage des 100 € d'outils"]);
     const [m] = await b.sql`select brief from mkt.missions where departement_id = ${dep} and cle = 'strategie-v2-1'`;
     expect(m.brief.annexes).toMatch(/Solimut/);
     const versions = await b.sql`select version, statut from mkt.strategies where departement_id = ${dep} order by version`;

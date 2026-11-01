@@ -77,7 +77,7 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   const saturation = e.taille_marche_cible > 0 ? contacts / e.taille_marche_cible : null;
   const raisons: string[] = [];
   if (!fin) raisons.push(`échéance illisible (« ${e.echeance} ») : format AAAA-MM-JJ attendu`);
-  else if (!semaines) raisons.push("échéance dépassée");
+  else if (!semaines) raisons.push(`échéance dépassée (${e.echeance}, nous sommes le ${maintenant.toISOString().slice(0, 10)})`);
   if (demos > capacite) raisons.push(`${Number.isFinite(demos) ? demos : "∞"} démos nécessaires pour ${clients} clients, capacité de ${capacite} démos d'ici l'échéance`);
   if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contacts} contacts, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
   if (saturation !== null && saturation > 0.5) raisons.push(`${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
@@ -112,7 +112,10 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
       problemes.push(`Canal « ${c.canal} » : indicateur de vanité (${c.indicateur}) ; donne un indicateur de résultat (rendez-vous, démos, clients).`);
     }
   }
-  if (!lireEcheance(e.echeance)) problemes.push(`Échéance illisible (« ${e.echeance} ») : donne-la au format AAAA-MM-JJ.`);
+  const fin = lireEcheance(e.echeance);
+  if (!fin) problemes.push(`Échéance illisible (« ${e.echeance} ») : donne-la au format AAAA-MM-JJ.`);
+  else if (fin.getTime() < Date.now()) problemes.push(`Échéance ${e.echeance} déjà passée : nous sommes le ${new Date().toISOString().slice(0, 10)}. Reprends l'échéance du profil avec la bonne année.`);
+  if (!(e.taille_marche_cible > 0 && e.taille_marche_cible <= 10_000_000)) problemes.push(`Entonnoir : taille_marche_cible = ${e.taille_marche_cible} n'est pas un nombre d'entreprises ou de décideurs plausible ; donne le nombre de comptes cibles.`);
   const calculs = calculerEntonnoir(d);
   if (d.faisabilite?.atteignable && !calculs.atteignable) {
     problemes.push(`Tu annonces l'objectif atteignable, mais le calcul de l'entonnoir dit le contraire : ${calculs.raisons.join(" ; ")}. Corrige l'entonnoir ou dis honnêtement ce qu'il faudrait.`);
@@ -179,7 +182,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
 }
 
 /** Livrable du stratège accepté : nouvelle version de stratégie et demande d'approbation au propriétaire. */
-export async function proposerStrategie(sql: Sql, m: { id: string; departement_id: string; contexte: Record<string, unknown> }, livrableId: string, l: Livrable, calculs: Entonnoir): Promise<void> {
+export async function proposerStrategie(sql: Sql, m: { id: string; departement_id: string; contexte: Record<string, unknown> }, livrableId: string, l: Livrable, calculs: Entonnoir, reserves: string[] = []): Promise<void> {
   const d = l.donnees as unknown as DonneesStrategie;
   await sql.begin(async (tx) => {
     const [deja] = await tx`select 1 from mkt.strategies where mission_id = ${m.id}`;
@@ -189,7 +192,7 @@ export async function proposerStrategie(sql: Sql, m: { id: string; departement_i
     await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${m.departement_id} and statut = 'proposee'`;
     await tx`update mkt.approbations set statut = 'expiree' where departement_id = ${m.departement_id} and type = 'strategie' and statut = 'demandee'`;
     const [s] = await tx`insert into mkt.strategies (departement_id, version, mission_id, livrable_id, contenu, calculs, budget_mensuel_cents)
-                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d } as never)},
+                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d, reserves_directeur: reserves } as never)},
                                  ${tx.json(calculs as never)}, ${Math.round(d.budget_mensuel_total_eur * 100)}) returning id`;
     await tx`insert into mkt.approbations (departement_id, type, objet_type, objet_id, objet_version, titre, perimetre, montant_cents, demandee_par_type, justification)
              values (${m.departement_id}, 'strategie', 'strategie', ${s.id}, ${v}, ${`Stratégie d'acquisition v${v}`},

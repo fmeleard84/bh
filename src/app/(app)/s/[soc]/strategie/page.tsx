@@ -61,7 +61,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       </div>
     );
   }
-  const c = s.contenu as DonneesStrategie & { resume: string };
+  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[] };
   const k = s.calculs as Entonnoir;
   const st = STATUT[s.statut] ?? { libelle: s.statut, variant: "neutre" as const };
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -169,6 +169,13 @@ export default async function StrategiePage({ params, searchParams }: { params: 
             <li key={i}><div className="font-medium">{x.periode}</div><ul className="list-disc pl-5 text-text-2">{x.actions.map((a, j) => <li key={j}>{a}</li>)}</ul></li>
           ))}</ol></CardContent>
         </Card>
+        {!!c.reserves_directeur?.length && (
+          <Card className="border-warning/50">
+            <CardHeader><CardTitle>Réserves du directeur</CardTitle></CardHeader>
+            <CardContent><p className="mb-2 text-sm text-muted-foreground">Le directeur vous soumet cette version avec ces réserves ; à vous de trancher ou de demander des modifications.</p>
+              <ul className="list-disc space-y-1 pl-5 text-sm text-text-2">{c.reserves_directeur.map((x, i) => <li key={i}>{x}</li>)}</ul></CardContent>
+          </Card>
+        )}
         <Card>
           <CardHeader><CardTitle>Risques</CardTitle></CardHeader>
           <CardContent><ul className="list-disc space-y-1 pl-5 text-sm text-text-2">{c.risques?.map((x, i) => <li key={i}>{x}</li>)}</ul></CardContent>

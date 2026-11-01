@@ -39,8 +39,11 @@ const S = { type: "string", maxLength: 800 };
 
 export interface Brief { objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; contexte_entreprise: string; annexes?: string }
 
+const DECIDE_PAR_LE_PROPRIETAIRE = new Set(["marketing-strategist", "copywriter", "linkedin-ads-expert", "lead-generation-expert"]);
+
 function texteBrief(b: Brief): string {
   return [
+    `Date du jour : ${new Date().toISOString().slice(0, 10)} (toute échéance est postérieure à cette date).`,
     `Objectif : ${b.objectif}`, `Périmètre : ${b.perimetre}`,
     b.questions_cles.length ? `Questions auxquelles répondre :\n${b.questions_cles.map((q) => `- ${q}`).join("\n")}` : "",
     b.criteres.length ? `Critères d'acceptation :\n${b.criteres.map((q) => `- ${q}`).join("\n")}` : "",
@@ -309,7 +312,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     const decision = controle.ok ? r.data.decision : "renvoyer";
     return { sortie: { ...r.data, decision }, ...modele(r) };
   });
-  let revue = await revoir(1);
+  let revue: Awaited<ReturnType<typeof revoir>> & { reserves?: string[] } = await revoir(1);
   await poster(sql, m, "directeur", "revue", "revue:1", revue);
   if (revue.decision === "renvoyer") {
     n++;
@@ -320,11 +323,16 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     revue = await revoir(2);
     await poster(sql, m, "directeur", "revue", "revue:2", revue);
   }
+  // Ce que le propriétaire valide lui-même (stratégie, contenus, campagnes, cible) lui est soumis
+  // dès que les contrôles automatiques passent, même si le directeur garde des réserves après la
+  // révision : elles sont jointes à la proposition. Sinon, l'échange tournerait en rond sans décision.
+  const avecReserves = revue.decision === "renvoyer" && controle.ok && DECIDE_PAR_LE_PROPRIETAIRE.has(v.slug);
+  if (avecReserves) revue = { ...revue, decision: "accepter", reserves: revue.a_corriger };
   const accepte = revue.decision === "accepter" && controle.ok;
   const [l] = await sql`update mkt.livrables set statut = ${accepte ? "accepte" : "renvoye"}, revue = ${sql.json(revue as never)}
                         where mission_id = ${m.id} and version = ${n} returning id`;
   // Une stratégie acceptée devient une proposition soumise au propriétaire (avant d'en informer le directeur).
-  if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, livrable, controle.calculs as Entonnoir);
+  if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, livrable, controle.calculs as Entonnoir, revue.reserves ?? []);
   // Livrables de l'équipe : contenus à valider, cible de prospection à créer.
   if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, livrable);
   // Plan LinkedIn accepté : campagnes proposées, chacune avec sa demande de dépense au propriétaire.
