@@ -13,6 +13,11 @@ import { relever } from "../src/server/flux/f7-reponses";
 import { rapportHebdo, seuils } from "../src/server/flux/f8-pilotage";
 import { queue } from "../src/server/queue";
 import { enqueue } from "../src/server/queue";
+import { identifiantWorker, reconcilier, traiter } from "../src/server/mkt/orchestrateur";
+import "../src/server/mkt/executeurs";
+
+// Directions marketing : l'état des missions est en base ; un travail BullMQ n'est qu'un réveil.
+const WORKER_MKT = identifiantWorker();
 
 /**
  * Worker BH. Chaque flux est branché ici au fil des lots.
@@ -74,6 +79,14 @@ const PROCESSORS: Partial<Record<QueueName, { fn: Processor; concurrency: number
     },
     concurrency: 1,
   },
+  // Missions des directions marketing (concurrence par département bornée en base).
+  mkt: {
+    fn: async (job) => {
+      if (job.name === "reconcilier") return reconcilier();
+      return { issue: await traiter(WORKER_MKT, undefined, job.data.missionId) };
+    },
+    concurrency: 2,
+  },
   // Un seul F1 à la fois, toutes lignes confondues : l'API refuse au-delà de ~7 req/s.
   sourcer: { fn: async (job) => sourcer(job.data.ligne), concurrency: 1 },
   resoudre: {
@@ -117,6 +130,7 @@ await queue("pilotage").upsertJobScheduler("envoi", { every: 120_000 }, { name: 
 await queue("pilotage").upsertJobScheduler("releve", { every: 300_000 }, { name: "releve" });
 await queue("pilotage").upsertJobScheduler("seuils", { every: 3_600_000 }, { name: "seuils" });
 await queue("pilotage").upsertJobScheduler("f8-hebdo", { pattern: "0 7 * * 1", tz: "Europe/Paris" }, { name: "f8-hebdo" });
+await queue("mkt").upsertJobScheduler("mkt-reconciliation", { every: 60_000 }, { name: "reconcilier" });
 await queue("pilotage").upsertJobScheduler("f6-quotidien", { pattern: "0 8 * * 1-5", tz: "Europe/Paris" }, { name: "f6-quotidien" });
 
 // Battement de cœur lu par /api/health : un worker muet se voit en moins de 2 minutes.

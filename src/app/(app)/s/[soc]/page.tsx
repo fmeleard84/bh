@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRight, Bot, FileText, History, Pause, Play, ShieldAlert, Target, Users } from "lucide-react";
+import { ArrowRight, Bot, FileText, History, ListChecks, Pause, Play, ShieldAlert, Target, Users } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { societe } from "@/server/societe";
@@ -11,15 +11,18 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { EtatVide } from "@/components/ui/etat-vide";
 import { EtatDirecteur, StatutDepartement } from "@/components/mkt/statuts";
 import { FormulaireDepartement } from "@/components/mkt/formulaire-departement";
+import { ListeMissions, type LigneMission } from "@/components/mkt/missions";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
 export const dynamic = "force-dynamic";
 
-const ACTIONS: Record<string, string> = {
-  "departement.cree": "Direction marketing créée, directeur recruté",
-  "departement.suspendu": "Direction suspendue",
-  "departement.repris": "Direction reprise",
+const ACTIONS: Record<string, (m: Record<string, unknown>) => string> = {
+  "departement.cree": () => "Direction marketing créée, directeur recruté",
+  "departement.suspendu": (m) => `Direction suspendue${m.motif ? ` : ${m.motif}` : ""}`,
+  "departement.repris": () => "Direction reprise",
+  "mission.creee": (m) => `Mission créée : ${m.titre ?? m.type ?? ""}`,
 };
+const ACTEURS: Record<string, string> = { systeme: "système", directeur: "directeur", agent: "agent" };
 
 /**
  * Vue d'ensemble de la direction marketing d'une entreprise : état du directeur, profil de
@@ -46,7 +49,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
     );
   }
 
-  const [gerer, { profil, journal }] = await Promise.all([
+  const [gerer, { profil, journal, missions }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif from mkt.profils p join mkt.departements d on d.id = p.departement_id
@@ -54,6 +57,8 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
       journal: await sql`select a.action, a.acteur_type, a.cree_le, a.metadonnees, u.nom as qui
                          from mkt.audit a left join hub.utilisateurs u on a.acteur_type = 'utilisateur' and u.id::text = a.acteur_id
                          where a.departement_id = ${d.id} order by a.id desc limit 12`,
+      missions: (await sql`select id, titre, type, statut, motif_statut, essais, maj_le from mkt.missions
+                           where departement_id = ${d.id} order by maj_le desc limit 15`) as unknown as LigneMission[],
     })),
   ]);
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -122,14 +127,24 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
               {journal.map((j, i) => (
                 <li key={i} className="relative">
                   <span className="absolute -left-[21px] top-1.5 size-2 rounded-full bg-primary" />
-                  <div className="text-sm">{ACTIONS[j.action] ?? j.action}</div>
-                  <div className="text-xs text-muted-foreground">{j.qui ?? j.acteur_type} · {quand(j.cree_le)}</div>
+                  <div className="text-sm">{ACTIONS[j.action]?.(j.metadonnees ?? {}) ?? j.action}</div>
+                  <div className="text-xs text-muted-foreground">{j.qui ?? ACTEURS[j.acteur_type] ?? j.acteur_type} · {quand(j.cree_le)}</div>
                 </li>
               ))}
             </ol>
           </CardContent>
         </Card>
       </div>
+
+      {missions.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><ListChecks size={16} className="text-primary" /> Missions</CardTitle>
+            <CardDescription>Ce que le directeur et ses spécialistes ont en cours, avec ce qui bloque ou ce qui est attendu.</CardDescription>
+          </CardHeader>
+          <ListeMissions missions={missions} />
+        </Card>
+      )}
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Prochaines étapes du directeur</h2>

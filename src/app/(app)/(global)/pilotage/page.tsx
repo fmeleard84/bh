@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { queue } from "@/server/queue";
+import { ListeMissions, type LigneMission } from "@/components/mkt/missions";
 
 async function genererRapports() {
   "use server";
@@ -18,7 +19,11 @@ const STATUTS = ["source", "enrichi", "qualifie", "ecarte", "en_sequence", "repo
 export default async function Pilotage() {
   const user = await requireUser();
   const code: string | null = null;
-  const { entonnoir, runs, rapports, connecteurs, depense } = await asUser(user.id, async (sql) => ({
+  const { entonnoir, runs, rapports, connecteurs, depense, fileMorte } = await asUser(user.id, async (sql) => ({
+    // Directions marketing : missions en échec ou bloquées, toutes entreprises visibles.
+    fileMorte: (await sql`select m.id, m.titre, m.type, m.statut, m.motif_statut, m.essais, m.maj_le, s.nom as societe
+                          from mkt.missions m join mkt.departements d on d.id = m.departement_id join hub.societes s on s.code = d.societe_code
+                          where m.statut in ('failed', 'blocked') order by m.maj_le desc limit 50`) as unknown as LigneMission[],
     connecteurs: await sql`select * from hub.connecteurs order by plateforme, usage, principal desc, priorite`,
     depense: Number((await sql`select coalesce(sum(cout_cents), 0) as c from hub.consommation
                                where service = 'apify' and jour >= date_trunc('month', current_date)`)[0].c),
@@ -45,6 +50,14 @@ export default async function Pilotage() {
         <h1 className="text-2xl font-bold">Pilotage</h1>
         <p className="muted text-sm">Rapport hebdomadaire par ligne (lundi 7 h), entonnoir et santé des flux.</p>
       </header>
+
+      <section className="card">
+        <div className="p-5 pb-3">
+          <h2 className="font-semibold">Directions marketing : missions en échec ou bloquées</h2>
+          <p className="muted text-sm">Chaque mission garde son motif ; une mission bloquée attend une action (accès, budget, prérequis).</p>
+        </div>
+        {fileMorte.length ? <ListeMissions missions={fileMorte} /> : <p className="muted text-sm px-5 pb-5">Aucune.</p>}
+      </section>
 
       <section className="space-y-3">
         <div className="flex items-center gap-3">
