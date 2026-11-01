@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
-import { creerDepartement } from "../src/server/mkt/departements";
+import { creerDepartement, reinitialiser } from "../src/server/mkt/departements";
 import { brancherReveil, creerMission, prendre, traiter } from "../src/server/mkt/orchestrateur";
 import { brancherLLM, type FournisseurLLM, type Message } from "../src/server/mkt/llm";
 import { remplacerOutil } from "../src/server/mkt/outils";
@@ -218,6 +218,16 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
     expect(JSON.stringify([p.budget, p.objectifs, p.segments])).not.toMatch(/établir|—/);
   });
 
+  it("le directeur ne repose pas une question restée sans réponse", async () => {
+    await viderFile();
+    tours.push(tourVide({ message_proprietaire: "Point d'étape.", questions_au_proprietaire: ["Quel budget marketing mensuel pouvez-vous allouer ?"] }));
+    tours.push(tourVide({ message_proprietaire: "Nouveau point.", questions_au_proprietaire: ["Quel est votre budget marketing mensuel ?", "Avez-vous déjà des clients références ?"] }));
+    await signaler(dep, "mission_terminee", {}, b.sql); await traiter("w", b.sql);
+    await signaler(dep, "mission_terminee", {}, b.sql); await traiter("w", b.sql);
+    const [m] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
+    expect(m.contenu).toBe("Nouveau point.\n\n1. Avez-vous déjà des clients références ?");
+  });
+
   it("un message renvoyé (même jeton) n'est enregistré et traité qu'une fois", async () => {
     await viderFile();
     expect(await envoyerMessage({ id: admin }, dep, "Bonjour", b.sql, "jeton-1")).toBe(true);
@@ -238,6 +248,28 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
     expect(await prendre("w3", b.sql)).toBeNull(); // le tour 2 attend la fin du tour 1
     await b.sql`update mkt.missions set statut = 'cancelled' where statut in ('running', 'queued')`;
     await b.sql`update mkt.reglages set valeur = '2' where cle = 'concurrence_departement'`;
+  });
+
+  it("recommencer : tout est effacé sauf le profil saisi et le journal d'audit ; refusé pendant une exécution", async () => {
+    await viderFile();
+    const autre = await creerDepartement({ id: admin }, { societe: { code: "ttgg" }, description: "Domaines viticoles" }, b.sql);
+    tours.push(tourVide({ message_proprietaire: "Bonjour.", missions: [{ cle: "audit-offre", agent: "business-analyst", titre: "Offre", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "" }] }));
+    await signaler(autre, "departement_cree", {}, b.sql);
+    await traiter("w", b.sql);
+    const [m] = await b.sql`select id from mkt.missions where departement_id = ${autre} and cle = 'audit-offre'`;
+    const pris = await prendre("w", b.sql, m.id);
+    await expect(reinitialiser({ id: admin }, autre, b.sql)).rejects.toThrow(/en cours/);
+    await b.sql`update mkt.missions set statut = 'cancelled', lease_par = null where id = ${pris!.id}`;
+    const auditAvant = (await b.sql`select count(*)::int as n from mkt.audit where departement_id = ${autre}`)[0].n;
+    await reinitialiser({ id: admin }, autre, b.sql);
+    const reste = await b.sql`select
+      (select count(*) from mkt.missions where departement_id = ${autre})::int as missions,
+      (select count(*) from mkt.messages where departement_id = ${autre})::int as messages,
+      (select count(*) from mkt.decisions where departement_id = ${autre})::int as decisions,
+      (select max(version) from mkt.profils where departement_id = ${autre})::int as profil,
+      (select statut from mkt.departements where id = ${autre}) as statut,
+      (select count(*) from mkt.audit where departement_id = ${autre})::int as audit`;
+    expect(reste[0]).toEqual({ missions: 0, messages: 0, decisions: 0, profil: 1, statut: "discovery", audit: auditAvant + 1 });
   });
 
   it("isolation : un autre département ne voit ni sources, ni livrables, ni conversation", async () => {

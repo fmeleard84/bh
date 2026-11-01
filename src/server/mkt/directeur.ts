@@ -47,6 +47,15 @@ export const utile = (v: string) => !VIDE.test(v.trim());
 const texte = (x: unknown) => (typeof x === "object" && x && "texte" in x ? String((x as { texte: string }).texte) : "");
 const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(String) : []);
 
+/** Deux questions sont semblables si elles partagent l'essentiel de leurs mots significatifs. */
+export function semblables(a: string, b: string): boolean {
+  const mots = (t: string) => new Set(t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((m) => m.length > 3));
+  const x = mots(a), y = mots(b);
+  if (!x.size || !y.size) return false;
+  const communs = [...x].filter((m) => y.has(m)).length;
+  return communs / Math.min(x.size, y.size) >= 0.5;
+}
+
 /** Profil lisible, tel que le directeur le connaît. */
 export function profilTexte(p: Record<string, unknown> | undefined, d: Record<string, unknown>): string {
   if (!p) return "Aucun profil.";
@@ -86,7 +95,12 @@ async function contexteTour(sql: Sql, departementId: string) {
     from mkt.missions m join mkt.mission_messages mm on mm.mission_id = m.id and mm.type = 'escalade'
     where m.departement_id = ${departementId} and m.statut = 'waiting'
       and not exists (select 1 from mkt.mission_messages r where r.mission_id = m.id and r.type = 'reponse')`;
-  return { d, p, conversation, missions, evenements, catalogue, enAttente };
+  // Questions déjà posées au propriétaire depuis son dernier message : elles attendent sa réponse.
+  const sansReponse = (await sql`
+    select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null
+      and cree_le > coalesce((select max(cree_le) from mkt.messages where departement_id = ${departementId} and auteur = 'proprietaire'), '-infinity')`)
+    .flatMap((x) => String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s*/, "")));
+  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse };
 }
 
 function resumeLivrable(l: Record<string, unknown> | null): string {
@@ -113,8 +127,9 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `MISSIONS\n${c.missions.map((m) => `- clé « ${m.cle} » (id ${m.id}) · ${m.agent} · ${m.titre} · statut ${m.statut}${m.motif_statut ? ` (${m.motif_statut})` : ""}${m.livrable ? `\n  Livrable ${m.livrable_statut} :\n  <source url="livrable:${m.cle}">\n${resumeLivrable(m.livrable as Record<string, unknown>)}\n  </source>` : ""}`).join("\n") || "Aucune."}`,
       `CONVERSATION (la plus récente en dernier)\n${c.conversation.map((x) => `${x.auteur === "proprietaire" ? "Propriétaire" : x.auteur === "directeur" ? "Vous" : "Système"}${x.mission_id ? ` [question pour la mission ${x.mission_id}]` : ""} : ${x.contenu}`).join("\n") || "Aucun échange pour l'instant."}`,
       `QUESTIONS DES SPÉCIALISTES EN ATTENTE DE RÉPONSE\n${c.enAttente.map((q) => `- mission_id ${q.id} · ${q.agent} · « ${q.titre} » :\n${(q.questions as string[]).map((x) => `    · ${x}`).join("\n")}`).join("\n") || "Aucune."}\nPour chacune : si le profil ou la conversation contiennent la réponse (même partielle), transmets-la dans reponses_agents avec le mission_id exact ; sinon, pose la question au propriétaire (questions_au_proprietaire). Une mission en attente reste bloquée tant que tu ne lui réponds pas.`,
+      c.sansReponse.length ? `QUESTIONS DÉJÀ POSÉES AU PROPRIÉTAIRE, SANS RÉPONSE POUR L'INSTANT\n${c.sansReponse.map((q) => `- ${q}`).join("\n")}\nNe les repose pas : il les a sous les yeux. Ne pose une question que si elle est nouvelle et utile.` : "",
       `ÉVÉNEMENTS NOUVEAUX\n${c.evenements.map((e) => `- ${e.type} ${JSON.stringify(e.charge)}`).join("\n") || "Aucun."}`,
-      "Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",
+      "Si le propriétaire n'a rien écrit depuis ton dernier message, ton message est un court point d'étape (ce qui a changé), sans répéter ce que tu as déjà dit. Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",
     ].join("\n\n");
     const r = await llm().json<Tour>({ systeme: `${DIRECTEUR()}\n\n${REGLE_SOURCES}`, schema: SCHEMA_TOUR, maxTokens: 4000, prioritaire: true, messages: [{ role: "user", content: prompt }] });
     return { sortie: r.data, jetons: r.jetons, modele: r.modele };
@@ -164,7 +179,11 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     }
 
     // ── Message au propriétaire : le texte, puis les questions numérotées (posées dans le message, pas seulement notées) ──
-    const questions = tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile).slice(0, 4);
+    const questions = tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile)
+      .filter((q) => !c.sansReponse.some((x) => semblables(x, q))).slice(0, 4);
+    if (questions.length < tour.questions_au_proprietaire.length && c.sansReponse.length) {
+      await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length - questions.length }, "refusee_politique", "questions déjà posées, sans réponse du propriétaire");
+    }
     const corps = [tour.message_proprietaire.trim(), questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : ""].filter(Boolean).join("\n\n");
     if (corps) {
       await tx`insert into mkt.messages (departement_id, auteur, auteur_id, contenu) values (${dep}, 'directeur', ${tourId}, ${corps})`;

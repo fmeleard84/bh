@@ -21,6 +21,16 @@ export function normaliserUrl(u: string): string {
   }
 }
 
+/** Domaine d'une adresse (sans www), pour reconnaître le site propre d'un concurrent. */
+export function domaine(u: string): string {
+  try { return new URL(/^https?:\/\//i.test(u.trim()) ? u.trim() : `https://${u.trim()}`).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; }
+}
+/** Une page lue est sur le site du concurrent si son domaine est celui du site déclaré (sous-domaines compris). */
+export function surSonSite(site: string, lue: string): boolean {
+  const d = domaine(site), l = domaine(lue);
+  return !!d && !!l && (l === d || l.endsWith(`.${d}`) || d.endsWith(`.${l}`));
+}
+
 export interface ResultatControle { ok: boolean; problemes: string[]; stats: { faits: number; hypotheses: number; inconnues: number; citations_valides: number }; rectifications?: string[] }
 
 export function controler(l: Livrable, lues: string[]): ResultatControle {
@@ -44,7 +54,9 @@ export function controler(l: Livrable, lues: string[]): ResultatControle {
     if (!concurrents.length) problemes.push("Aucun concurrent identifié.");
     for (const c of concurrents) {
       if (String(c.positionnement ?? "").startsWith(NON_VERIFIE)) continue;
-      if (!c.sources?.length || !c.sources.some(citeeLue)) problemes.push(`Concurrent « ${c.nom} » sans page lue : lis son site ou retire-le.`);
+      // La fiche d'un concurrent repose sur SON site (offre, prix), pas sur un comparatif tiers.
+      const site = (c as { site?: string }).site ?? "";
+      if (!lues.some((u) => surSonSite(site, u))) problemes.push(`Concurrent « ${c.nom} » : son propre site (${site || "non renseigné"}) n'a pas été lu. Lis-le, ou retire ce concurrent.`);
     }
   }
   return { ok: problemes.length === 0, problemes, stats };
@@ -67,7 +79,7 @@ export function rectifier(l: Livrable, lues: string[]): { livrable: Livrable; re
   const concurrents = donnees.concurrents as { nom: string; sources: string[]; positionnement: string }[] | undefined;
   if (concurrents) {
     donnees.concurrents = concurrents.map((c) => {
-      if ((c.sources ?? []).some((u) => connues.has(normaliserUrl(u))) || String(c.positionnement).startsWith(NON_VERIFIE)) return c;
+      if (lues.some((u) => surSonSite((c as { site?: string }).site ?? "", u)) || String(c.positionnement).startsWith(NON_VERIFIE)) return c;
       rectifications.push(`Concurrent marqué non vérifié (aucune page lue) : ${c.nom}`);
       return { ...c, positionnement: `${NON_VERIFIE} ${c.positionnement ?? ""}`.trim() };
     });

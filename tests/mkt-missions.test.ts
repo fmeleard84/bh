@@ -171,6 +171,25 @@ describe.skipIf(!ADMIN_URL)("mkt : moteur de missions durable", () => {
     expect(await traiter("w", b.sql, id)).toBe("succeeded");
   });
 
+  it("concurrence respectée même quand plusieurs workers prennent en même temps", async () => {
+    await b.sql`update mkt.reglages set valeur = '1' where cle = 'concurrence_departement'`;
+    // La course est courte : on la rejoue souvent, avec des connexions séparées.
+    const postgres = (await import("postgres")).default;
+    const url = (b.sql as unknown as { options: { host: string[]; port: number[]; user: string; pass: string; database: string } }).options;
+    const conns = [1, 2, 3, 4, 5, 6].map(() => postgres({ host: url.host[0], port: url.port[0], user: url.user, pass: url.pass, database: url.database, max: 1, onnotice: () => {} }));
+    try {
+      for (let tour = 0; tour < 25; tour++) {
+        await b.sql`update mkt.missions set statut = 'cancelled' where statut in ('queued', 'running')`;
+        for (let i = 0; i < 6; i++) await nouvelle();
+        const pris = (await Promise.all(conns.map((c, i) => prendre(`w${i}`, c)))).filter(Boolean);
+        expect(pris.length, `tour ${tour}`).toBe(1);
+      }
+    } finally {
+      await Promise.all(conns.map((c) => c.end()));
+      await b.sql`update mkt.reglages set valeur = '2' where cle = 'concurrence_departement'`;
+    }
+  });
+
   it("concurrence par département bornée", async () => {
     await b.sql`update mkt.reglages set valeur = '1' where cle = 'concurrence_departement'`;
     await nouvelle(); await nouvelle();

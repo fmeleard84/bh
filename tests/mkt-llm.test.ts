@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { degenere, repetitif } from "../src/server/mkt/llm";
-import { controler, normaliserUrl, rectifier, NON_VERIFIE } from "../src/server/mkt/controles";
+import { controler, normaliserUrl, rectifier, surSonSite, NON_VERIFIE } from "../src/server/mkt/controles";
+import { semblables } from "../src/server/mkt/directeur";
 
 describe("garde-fous de génération", () => {
   it("détecte une sortie qui part en espaces ou qui boucle", () => {
@@ -26,10 +27,13 @@ describe("contrôles des livrables", () => {
     expect(r.problemes[0]).toMatch(/autre\.fr/);
     expect(r.stats).toMatchObject({ faits: 2, hypotheses: 1, citations_valides: 1 });
   });
-  it("un concurrent sans page lue est refusé", () => {
+  it("un concurrent n'est validé que si SON site a été lu (un comparatif tiers ne suffit pas)", () => {
     const l = { ...base, affirmations: Array(3).fill({ enonce: "x", statut: "inconnu", sources: [], confiance: 0 }),
-      donnees: { concurrents: [{ nom: "Acme", sources: ["https://acme.fr"] }] } };
-    expect(controler(l, []).problemes[0]).toMatch(/Acme/);
+      donnees: { concurrents: [{ nom: "Acme", site: "acme.fr", sources: ["https://comparatif.fr/acme-vs-x"] }] } };
+    expect(controler(l, ["https://comparatif.fr/acme-vs-x"]).problemes[0]).toMatch(/Acme.*propre site/);
+    expect(controler(l, ["https://www.acme.fr/tarifs"]).ok).toBe(true);
+    expect(surSonSite("https://app.acme.fr", "https://acme.fr/prix")).toBe(true);
+    expect(surSonSite("acme.fr", "https://acme-concurrent.fr")).toBe(false);
   });
 });
 
@@ -41,7 +45,7 @@ describe("rectification transparente", () => {
         { enonce: "non prouvé", statut: "fait" as const, sources: ["https://c.fr/z"], confiance: 0.9 },
         { enonce: "h", statut: "hypothese" as const, sources: [], confiance: 0.5 },
       ],
-      donnees: { concurrents: [{ nom: "Lu", sources: ["https://a.fr/x"], positionnement: "p" }, { nom: "Pas lu", sources: ["https://d.fr"], positionnement: "p" }] } };
+      donnees: { concurrents: [{ nom: "Lu", site: "https://www.a.fr", sources: ["https://a.fr/x"], positionnement: "p" }, { nom: "Pas lu", site: "d.fr", sources: ["https://a.fr/x"], positionnement: "p" }] } };
     const r = rectifier(l, ["https://a.fr/x"]);
     expect(r.rectifications).toHaveLength(2);
     expect(r.livrable.affirmations[0]).toMatchObject({ statut: "fait", sources: ["https://a.fr/x"] });
@@ -49,5 +53,13 @@ describe("rectification transparente", () => {
     expect(r.livrable.affirmations[1].enonce).toMatch(/déclassé en hypothèse/);
     expect((r.livrable.donnees.concurrents as { positionnement: string }[])[1].positionnement.startsWith(NON_VERIFIE)).toBe(true);
     expect(controler(r.livrable, ["https://a.fr/x"]).ok).toBe(true);
+  });
+});
+
+describe("questions du directeur", () => {
+  it("reconnaît une question déjà posée, même reformulée", () => {
+    expect(semblables("Quel budget marketing global pouvez-vous allouer pour atteindre cet objectif ?",
+      "Quel est votre budget marketing global pour atteindre l'objectif de 5 clients ?")).toBe(true);
+    expect(semblables("Quel budget marketing pouvez-vous allouer ?", "Ciblez-vous des PME ou des grands comptes ?")).toBe(false);
   });
 });

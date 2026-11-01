@@ -53,7 +53,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "competitor-analyst", version: "1.2.0", nom: "Competitor Analyst", categorie: "Audit",
+    slug: "competitor-analyst", version: "1.3.0", nom: "Competitor Analyst", categorie: "Audit",
     specialite: "Concurrents, alternatives, offres, prix publics, positionnements, écarts",
     competences: ["recherche de concurrents", "lecture d'offres", "comparaison de positionnement"],
     outils: ["recherche_web", "lire_page", "lire_site"],

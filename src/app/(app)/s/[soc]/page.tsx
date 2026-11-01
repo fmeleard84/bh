@@ -13,6 +13,9 @@ import { EtatDirecteur, StatutDepartement } from "@/components/mkt/statuts";
 import { FormulaireDepartement } from "@/components/mkt/formulaire-departement";
 import { ListeMissions, type LigneMission } from "@/components/mkt/missions";
 import { Rafraichir } from "@/components/mkt/rafraichir";
+import { ActiviteEnDirect } from "@/components/mkt/activite";
+import { Reinitialiser } from "@/components/mkt/reinitialiser";
+import { activite } from "@/server/mkt/activite";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +27,7 @@ const ACTIONS: Record<string, (m: Record<string, unknown>) => string> = {
   "mission.creee": (m) => m.type === "tour_directeur" ? "Tour du directeur" : `Mission confiée : ${m.titre ?? m.type ?? ""}`,
   "profil.valide": (m) => `Profil v${m.version} validé`,
   "departement.audit_lance": () => "Audit lancé par le directeur",
+  "departement.reinitialise": (m) => `Direction réinitialisée (${m.missions ?? 0} missions, ${m.messages ?? 0} messages effacés)`,
 };
 const ACTEURS: Record<string, string> = { systeme: "système", directeur: "directeur", agent: "agent" };
 
@@ -52,7 +56,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
     );
   }
 
-  const [gerer, { profil, journal, missions, travaille }] = await Promise.all([
+  const [gerer, { profil, journal, missions, travaille, act }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif from mkt.profils p join mkt.departements d on d.id = p.departement_id
@@ -64,13 +68,14 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
       missions: (await sql`select id, titre, type, statut, motif_statut, essais, maj_le, contexte->>'agent_nom' as agent from mkt.missions
                            where departement_id = ${d.id} and type = 'agent' order by cree_le limit 30`) as unknown as LigneMission[],
       travaille: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and statut in ('queued', 'running')`)[0].n > 0,
+      act: await activite(sql, d.id),
     })),
   ]);
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
 
   return (
     <div className="space-y-8">
-      <Rafraichir actif={travaille} intervalle={5000} />
+      <Rafraichir actif={travaille} intervalle={3000} />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -86,6 +91,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
         </div>
         <div className="flex flex-wrap gap-2">
         <Button asChild><Link href={`/s/${s.code}/direction`}><MessageCircle /> Parler au directeur</Link></Button>
+        {gerer && <Reinitialiser departementId={d.id} societe={s.code} />}
         {gerer && (
           d.suspendu ? (
             <form action={reprendreAction}><input type="hidden" name="departement" value={d.id} /><Button variant="secondary"><Play /> Reprendre</Button></form>
@@ -102,6 +108,8 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
           <div><div className="font-medium text-danger">Direction suspendue</div><div className="text-text-2">Le directeur et ses agents n'engagent aucune action tant qu'elle n'est pas reprise. Motif : {profil?.suspendu_motif ?? "—"}</div></div>
         </div>
       )}
+
+      <ActiviteEnDirect a={act} soc={s.code} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

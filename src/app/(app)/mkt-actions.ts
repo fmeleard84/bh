@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { sysSql } from "@/server/db";
-import { creerDepartement, ErreurDroit, ErreurMetier, reprendre, suspendre } from "@/server/mkt/departements";
+import { creerDepartement, ErreurDroit, ErreurMetier, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
 
@@ -31,7 +31,8 @@ export async function creerDepartementAction(_: EtatFormulaire, f: FormData): Pr
     throw e;
   }
   revalidatePath("/", "layout");
-  redirect(`/s/${code}`);
+  // On entre directement dans la conversation : c'est là que le directeur se présente et pose ses questions.
+  redirect(`/s/${code}/direction`);
 }
 
 export async function suspendreAction(f: FormData) {
@@ -62,4 +63,18 @@ export async function validerProfilAction(f: FormData) {
   const user = await requireUser();
   await validerProfil(user, texte(f, "departement"));
   revalidatePath("/", "layout");
+}
+
+export async function reinitialiserAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const dep = texte(f, "departement");
+  try {
+    await reinitialiser(user, dep);
+    await signaler(dep, "departement_cree", { reinitialise: true });
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  redirect(`/s/${texte(f, "societe")}/direction`);
 }

@@ -156,3 +156,29 @@ export async function arretEffectif(departementId: string, sql: Sql | Tx = sysSq
   const [r] = await sql`select mkt.arret_effectif(${departementId}) as arret`;
   return r.arret as boolean;
 }
+
+/**
+ * Recommencer une direction depuis le début : missions, livrables, sources, conversation,
+ * événements et décisions sont effacés ; le profil revient à la version saisie à la création ;
+ * le journal d'audit est conservé (append-only) et trace la réinitialisation. Refusé tant
+ * qu'une mission est en cours d'exécution (la suspendre ou attendre sa fin).
+ */
+export async function reinitialiser(user: Pick<SessionUser, "id">, departementId: string, sql: Sql = sysSql()): Promise<void> {
+  await sql.begin(async (tx) => {
+    if (!(await peutGerer(user.id, departementId, tx))) throw new ErreurDroit("droit insuffisant");
+    const [enCours] = await tx`select count(*)::int as n from mkt.missions where departement_id = ${departementId} and statut = 'running'`;
+    if (enCours.n) throw new ErreurMetier(`${enCours.n} mission(s) en cours d'exécution : attendez leur fin ou suspendez la direction`);
+    const [n] = await tx`select (select count(*) from mkt.missions where departement_id = ${departementId})::int as missions,
+                                (select count(*) from mkt.messages where departement_id = ${departementId})::int as messages`;
+    await tx`delete from mkt.sources where departement_id = ${departementId}`;
+    await tx`delete from mkt.decisions where departement_id = ${departementId}`;
+    await tx`delete from mkt.evenements_directeur where departement_id = ${departementId}`;
+    await tx`delete from mkt.messages where departement_id = ${departementId}`;
+    await tx`delete from mkt.missions where departement_id = ${departementId}`;
+    await tx`delete from mkt.affectations where departement_id = ${departementId}`;
+    await tx`update mkt.directeurs set profil_reference_id = null, strategie_reference_id = null, etat = 'actif' where departement_id = ${departementId}`;
+    await tx`delete from mkt.profils where departement_id = ${departementId} and version > 1`;
+    await tx`update mkt.departements set statut = 'discovery', suspendu = false, suspendu_motif = null, suspendu_le = null, maj_le = now() where id = ${departementId}`;
+    await journaliser(tx, { departementId, acteurType: "utilisateur", acteurId: user.id, action: "departement.reinitialise", metadonnees: n });
+  });
+}

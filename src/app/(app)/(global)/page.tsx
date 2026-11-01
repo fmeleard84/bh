@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleHelp, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { departementsVisibles } from "@/server/mkt/departements";
@@ -30,7 +30,11 @@ export default async function Direction() {
         (select count(*)::int from hub.sequences q join hub.lignes x on x.code = q.ligne_code where x.societe_code = s.code and q.statut = 'en_cours') as en_cours,
         (select count(*)::int from hub.echanges e join hub.lignes x on x.code = e.ligne_code
            where x.societe_code = s.code and e.statut_envoi = 'envoye' and e.envoye_le > now() - interval '30 days') as envoyes,
-        (select count(*)::int from hub.ciblages c join hub.lignes x on x.code = c.ligne_code where x.societe_code = s.code and c.statut = 'qualifie') as qualifies
+        (select count(*)::int from hub.ciblages c join hub.lignes x on x.code = c.ligne_code where x.societe_code = s.code and c.statut = 'qualifie') as qualifies,
+        -- Le directeur attend-il le propriétaire ? (dernier message de lui, aucun tour en cours)
+        coalesce((select m.auteur = 'directeur' from mkt.messages m where m.departement_id = d.id order by m.cree_le desc limit 1), false)
+          and not exists (select 1 from mkt.missions t where t.departement_id = d.id and t.type = 'tour_directeur' and t.statut in ('queued', 'running')) as directeur_attend,
+        (select count(*)::int from mkt.missions t where t.departement_id = d.id and t.type = 'agent' and t.statut in ('queued', 'running', 'waiting')) as missions_en_cours
       from hub.societes s left join mkt.departements d on d.societe_code = s.code
       order by s.nom`),
     departementsVisibles(user.id),
@@ -39,10 +43,11 @@ export default async function Direction() {
   const sansDepartement = liste.filter((s) => !parSociete.has(s.code)).map((s) => ({ code: s.code as string, nom: s.nom as string }));
 
   const decisions = liste.flatMap((s) => [
+    s.directeur_attend && { societe: s, n: 1, icone: <CircleHelp />, quoi: "message du directeur marketing en attente de votre réponse", lien: `/s/${s.code}/direction` },
     s.reponses && { societe: s, n: s.reponses, icone: <MessageSquareReply />, quoi: s.reponses > 1 ? "réponses de prospects à traiter" : "réponse de prospect à traiter" },
     s.brouillons && { societe: s, n: s.brouillons, icone: <PenLine />, quoi: s.brouillons > 1 ? "séquences rédigées à valider" : "séquence rédigée à valider" },
     s.taches && { societe: s, n: s.taches, icone: <PhoneCall />, quoi: s.taches > 1 ? "tâches du jour (appels, LinkedIn)" : "tâche du jour (appel, LinkedIn)" },
-  ].filter(Boolean)) as { societe: (typeof liste)[number]; n: number; icone: React.ReactNode; quoi: string }[];
+  ].filter(Boolean)) as { societe: (typeof liste)[number]; n: number; icone: React.ReactNode; quoi: string; lien?: string }[];
   const total = decisions.reduce((a, d) => a + d.n, 0);
   const prenom = user.nom.split(/\s+/)[0];
   const date = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date());
@@ -75,12 +80,12 @@ export default async function Direction() {
         {decisions.length ? (
           <Card className="divide-y divide-border">
             {decisions.map((d, i) => (
-              <Link key={i} href={`/s/${d.societe.code}/prospection`} className="group flex items-center gap-4 px-5 py-3.5 transition-colors hover:bg-muted/50">
+              <Link key={i} href={d.lien ?? `/s/${d.societe.code}/prospection`} className="group flex items-center gap-4 px-5 py-3.5 transition-colors hover:bg-muted/50">
                 <span className="grid size-9 place-items-center rounded-md bg-primary-soft text-primary [&_svg]:size-4">{d.icone}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm"><span className="font-semibold tabular-nums">{d.n}</span> {d.quoi}</span>
                   <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className="size-1.5 rounded-full" style={{ background: d.societe.accent ?? "var(--c-primary)" }} />{d.societe.nom} · prospection
+                    <span className="size-1.5 rounded-full" style={{ background: d.societe.accent ?? "var(--c-primary)" }} />{d.societe.nom} · {d.lien ? "direction marketing" : "prospection"}
                   </span>
                 </span>
                 <ArrowRight size={16} className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
@@ -109,7 +114,9 @@ export default async function Direction() {
                   {d ? <StatutDepartement statut={d.statut} suspendu={d.suspendu} /> : <span className="text-xs text-muted-foreground">Sans direction</span>}
                 </div>
                 <div className="px-5 pb-4">
-                  {d ? <EtatDirecteur etat={d.directeur_etat} /> : <span className="text-xs text-text-2">Recruter un directeur marketing pour cette entreprise</span>}
+                  {d ? (s.missions_en_cours > 0
+                    ? <span className="inline-flex items-center gap-1.5 text-xs text-primary"><span className="size-1.5 animate-pulse rounded-full bg-primary" />{s.missions_en_cours} spécialiste{s.missions_en_cours > 1 ? "s" : ""} au travail</span>
+                    : <EtatDirecteur etat={d.directeur_etat} />) : <span className="text-xs text-text-2">Recruter un directeur marketing pour cette entreprise</span>}
                 </div>
                 <dl className="mt-auto grid grid-cols-3 border-t border-border text-center">
                   {[["qualifiés", s.qualifies], ["séquences", s.en_cours], ["mails 30 j", s.envoyes]].map(([k, v]) => (

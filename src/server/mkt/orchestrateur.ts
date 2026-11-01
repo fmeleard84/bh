@@ -124,6 +124,9 @@ export function identifiantWorker(): string {
  */
 export async function prendre(worker: string, sql: Sql = sysSql(), missionId?: string): Promise<Mission | null> {
   return sql.begin(async (tx) => {
+    // Prises sérialisées : sans ce verrou, des prises simultanées comptent chacune les missions
+    // en cours avant que les autres ne soient enregistrées, et dépassent la concurrence (vu en production).
+    await tx`select pg_advisory_xact_lock(hashtext('mkt:prise'))`;
     const [c] = await tx`
       select m.id from mkt.missions m
       where m.statut = 'queued'

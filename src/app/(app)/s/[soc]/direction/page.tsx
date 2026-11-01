@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Composeur } from "@/components/mkt/composeur";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 import { validerProfilAction } from "../../../mkt-actions";
+import { ActiviteEnDirect } from "@/components/mkt/activite";
+import { activite } from "@/server/mkt/activite";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +32,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
 
-  const [gerer, { messages, profil, travaille, enAttente }] = await Promise.all([
+  const [gerer, { messages, profil, travaille, enAttente, act }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       messages: await sql`select m.id, m.auteur, m.contenu, m.mission_id, m.cree_le, x.statut as mission_statut, x.titre as mission_titre
@@ -39,6 +41,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
       profil: (await sql`select * from mkt.profils where departement_id = ${d.id} order by version desc limit 1`)[0],
       travaille: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and type = 'tour_directeur' and statut in ('queued', 'running')`)[0].n > 0,
       enAttente: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and type = 'agent' and statut in ('queued', 'running')`)[0].n,
+      act: await activite(sql, d.id),
     })),
   ]);
   const heure = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -67,9 +70,15 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
 
         <div className="flex-1 space-y-4">
           {messages.length === 0 && (
-            <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-              {travaille ? "Le directeur prend connaissance de l'entreprise et prépare ses premières questions." : "Présentez votre activité comme à un directeur marketing que vous recrutez."}
-            </p>
+            travaille ? (
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-primary/40 bg-card p-8 text-center shadow-[0_0_30px_var(--c-primary-soft)]">
+                <Loader2 size={26} className="animate-spin text-primary" />
+                <div className="font-medium">Votre directeur prend connaissance de l'entreprise</div>
+                <p className="max-w-md text-sm text-muted-foreground">Il lit ce que vous avez saisi, prépare ses premières questions et lance l'audit par ses spécialistes. Son premier message arrive dans quelques secondes.</p>
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Présentez votre activité comme à un directeur marketing que vous recrutez.</p>
+            )
           )}
           {messages.map((m) => {
             const moi = m.auteur === "proprietaire";
@@ -99,6 +108,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
       </section>
 
       <aside className="space-y-4">
+        {act.missions.length > 0 && <ActiviteEnDirect a={{ ...act, attend_proprietaire: false, directeur_travaille: false }} soc={soc} compact />}
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between gap-2">

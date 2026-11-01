@@ -4,7 +4,7 @@ import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
-import { controler, normaliserUrl, rectifier, type Livrable, type ResultatControle } from "./controles";
+import { controler, normaliserUrl, rectifier, surSonSite, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
@@ -212,8 +212,15 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       const texte = await executerOutil(`verification:${n}:${i}`, "lire_page", { url }, true);
       annexes.push(texte.slice(0, 4000));
     }
+    // Concurrents dont le site n'a pas été lu : le runtime lit leur site (accueil, tarifs, offre).
+    const sites = ((l.donnees?.concurrents as { nom: string; site?: string }[] | undefined) ?? [])
+      .filter((c) => c.site && !lues.some((u) => surSonSite(c.site!, u))).slice(0, 5);
+    for (const [i, c] of sites.entries()) {
+      const texte = await executerOutil(`verification:${n}:site:${i}`, "lire_site", { url: c.site }, true);
+      annexes.push(`Site de ${c.nom} :\n${texte.slice(0, 5000)}`);
+    }
     lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
-    return aLire.length;
+    return aLire.length + sites.length;
   };
   const morceau = <T,>(n: number, nom: string, schema: object, maxTokens: number, consigne: string) =>
     ctx.etape(`redaction:${n}:${nom}`, { type: "modele", nom: `${n === 1 ? "rédaction" : `révision ${n - 1}`} · ${nom}` }, async () => {
@@ -245,7 +252,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     const verifiees = await verifierCitations(n, livrable);
     n++;
     livrable = await rediger(n, [...controle.problemes,
-      ...(verifiees ? ["Les pages que tu avais citées sans les lire ont été lues pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse."] : [])]);
+      ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
     ({ livrable, controle } = rectifierSiBesoin(livrable, lues));
     await enregistrer(n, livrable, controle);
   }
@@ -253,7 +260,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   // ── 5. Revue du directeur, une révision au plus ────────────────────────
   const revoir = async (k: number) => ctx.etape(`revue:${k}`, { type: "modele", nom: "revue du directeur" }, async () => {
     const r = await llm().json<{ decision: "accepter" | "renvoyer"; points_forts: string[]; a_corriger: string[]; synthese: string }>({
-      systeme: `${DIRECTEUR()}\n\nTu relis le livrable d'un spécialiste contre son brief et ses critères d'acceptation. Les contrôles automatiques sont fiables : un livrable qui ne les passe pas doit être renvoyé. Renvoie aussi s'il ne répond pas aux questions du brief. Sois précis dans a_corriger.`,
+      systeme: `${DIRECTEUR()}\n\nTu relis le livrable d'un spécialiste contre SON brief et SES critères d'acceptation, et rien d'autre : n'exige pas ce que le brief ne demandait pas. Les contrôles automatiques sont fiables : un livrable qui ne les passe pas doit être renvoyé. Renvoie aussi s'il ne répond pas aux questions du brief ou manque un critère d'acceptation. Une limite honnêtement signalée (prix non publié, donnée introuvable) n'est pas une faute. Sois précis dans a_corriger.`,
       schema: SCHEMA_REVUE, maxTokens: 1500,
       messages: [{ role: "user", content: `Brief :\n${texteBrief(brief)}\n\nContrôles automatiques : ${controle.ok ? "passés" : `ÉCHEC\n${controle.problemes.join("\n")}`}\n\nLivrable :\n${JSON.stringify(livrable).slice(0, 24000)}` }],
     });
