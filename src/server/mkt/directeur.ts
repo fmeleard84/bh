@@ -9,6 +9,7 @@ import { creerMission, enregistrerExecuteur, reveillerMission, transition, type 
 import { poster, type Brief } from "./runtime-agent";
 import { assurerMissionStrategie } from "./strategie";
 import { assurerEquipe } from "./equipe";
+import { texteRapport, totaux } from "./campagnes";
 
 /**
  * Tour du directeur (PROJECT_ARCHITECTURE.md §5). Déclenché par les événements ; le modèle
@@ -130,7 +131,10 @@ async function contexteTour(sql: Sql, departementId: string) {
     .reduce((n, x) => n + String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).length, 0);
   const [strategie] = await sql`select version, statut, contenu, calculs, commentaire_proprietaire from mkt.strategies where departement_id = ${departementId} order by version desc limit 1`;
   const [profilValide] = await sql`select version from mkt.profils where departement_id = ${departementId} and valide_le is not null order by version desc limit 1`;
-  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, strategie, profilValide };
+  const campagnes = await sql`select id, nom, statut, motif_statut, jour_simule, duree_jours, simulation, regles_arret from mkt.campagnes where departement_id = ${departementId} order by cree_le`;
+  type LigneCampagne = { id: string; nom: string; statut: string; motif_statut: string | null; jour_simule: number; duree_jours: number; simulation: boolean };
+  const totauxCampagnes = await Promise.all((campagnes as unknown as LigneCampagne[]).map(async (x) => ({ ...x, t: await totaux(sql, x.id) })));
+  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, strategie, profilValide, campagnes: totauxCampagnes };
 }
 
 function resumeLivrable(l: Record<string, unknown> | null): string {
@@ -175,12 +179,33 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `CONVERSATION (la plus récente en dernier)\n${c.conversation.map((x) => `${x.auteur === "proprietaire" ? "Propriétaire" : x.auteur === "directeur" ? "Vous" : "Système"}${x.mission_id ? ` [question pour la mission ${x.mission_id}]` : ""} : ${x.contenu}`).join("\n") || "Aucun échange pour l'instant."}`,
       `QUESTIONS DES SPÉCIALISTES EN ATTENTE DE RÉPONSE\n${c.enAttente.map((q) => `- mission_id ${q.id} · ${q.agent} · « ${q.titre} » :\n${(q.questions as string[]).map((x) => `    · ${x}`).join("\n")}`).join("\n") || "Aucune."}\nPour chacune : si le profil ou la conversation contiennent la réponse (même partielle), transmets-la dans reponses_agents avec le mission_id exact ; sinon, pose la question au propriétaire (questions_au_proprietaire). Une mission en attente reste bloquée tant que tu ne lui réponds pas.`,
       c.sansReponse.length ? `QUESTIONS DÉJÀ POSÉES AU PROPRIÉTAIRE, SANS RÉPONSE POUR L'INSTANT\n${c.sansReponse.map((q) => `- ${q}`).join("\n")}\nNe les repose pas : il les a sous les yeux. Ne pose une question que si elle est nouvelle et utile.` : "",
+      c.campagnes.length ? `CAMPAGNES (${c.campagnes.some((x) => x.simulation) ? "SIMULATION : ces chiffres viennent du simulateur, pas de la plateforme réelle ; dis-le" : "réelles"})\n${c.campagnes.map((x) => `- « ${x.nom} » : ${x.statut}${x.motif_statut ? ` (${x.motif_statut})` : ""}, jour ${x.jour_simule}/${x.duree_jours}, dépense ${x.t.depense_eur} €, ${x.t.leads} leads dont ${x.t.leads_qualifies} qualifiés, coût par lead ${x.t.cout_par_lead_eur ?? "—"} €, taux de clic ${x.t.ctr_pct ?? "—"} %`).join("\n")}\nLes campagnes proposées attendent l'approbation de dépense du propriétaire (onglet Campagnes). Les règles d'arrêt s'appliquent seules.` : "",
       `ÉVÉNEMENTS NOUVEAUX\n${c.evenements.map((e) => `- ${e.type} ${JSON.stringify(e.charge)}`).join("\n") || "Aucun."}`,
       "Si le propriétaire n'a rien écrit depuis ton dernier message, ton message est un court point d'étape (ce qui a changé), sans répéter ce que tu as déjà dit. Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",
     ].join("\n\n");
     const r = await llm().json<Tour>({ systeme: `${DIRECTEUR()}\n\n${REGLE_SOURCES}`, schema: SCHEMA_TOUR, maxTokens: 4000, prioritaire: true, messages: [{ role: "user", content: prompt }] });
     return { sortie: r.data, jetons: r.jetons, modele: r.modele };
   });
+
+  // Bilan des campagnes terminées : hypothèses du plan confrontées aux résultats (marqués simulation le cas échéant).
+  for (const e of c.evenements.filter((x) => x.type === "campagne_terminee")) {
+    const cid = (e.charge as { campagne_id: string }).campagne_id;
+    const [deja] = await sql`select 1 from mkt.apprentissages where campagne_id = ${cid}`;
+    if (deja) continue;
+    const [camp] = await sql`select c.*, (select l.contenu->'donnees'->'hypotheses' from mkt.livrables l where l.mission_id = c.mission_id order by l.version desc limit 1) as hypotheses
+                             from mkt.campagnes c where c.id = ${cid}`;
+    const t = await totaux(sql, cid);
+    const bilan = await ctx.etape(`bilan:${cid}`, { type: "modele", nom: "bilan de campagne" }, async () => {
+      const r = await llm().json<{ ce_qui_a_fonctionne: string[]; ce_qui_na_pas_fonctionne: string[]; incertain: string[]; recommandations: string[] }>({
+        systeme: `${DIRECTEUR()}\n\nTu fais le bilan d'une campagne terminée : compare les hypothèses du plan aux résultats chiffrés, sans inventer de chiffre. ${camp.simulation ? "Les résultats viennent du SIMULATEUR : dis-le, ce n'est pas une preuve de marché." : ""}`,
+        schema: obj({ ce_qui_a_fonctionne: arr(S, 5), ce_qui_na_pas_fonctionne: arr(S, 5), incertain: arr(S, 5), recommandations: arr(S, 5) }), maxTokens: 1500, prioritaire: true,
+        messages: [{ role: "user", content: `Campagne « ${camp.nom} » (${camp.objectif}), ${camp.duree_jours} jours, ${Number(camp.budget_quotidien_cents) / 100} €/jour.\nCiblage : ${JSON.stringify(camp.ciblage)}\nHypothèses du plan : ${JSON.stringify(camp.hypotheses ?? [])}\nRésultats : ${JSON.stringify(t)}` }],
+      });
+      return { sortie: r.data, jetons: r.jetons, modele: r.modele };
+    });
+    await sql`insert into mkt.apprentissages (departement_id, campagne_id, bilan, issu_de_simulation) values (${dep}, ${cid}, ${sql.json({ ...bilan, totaux: t } as never)}, ${camp.simulation})`;
+    await journaliser(sql, { departementId: dep, acteurType: "directeur", acteurId: ctx.mission.id, action: "campagne.bilan", cibleType: "campagne", cibleId: cid });
+  }
 
   await appliquer(sql, ctx.mission.id, dep, tour, c, evenementsIds);
   return { statut: "succeeded", resultat: { missions: tour.missions.length, message: !!tour.message_proprietaire.trim() } };
@@ -251,7 +276,14 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
         : `Je n'ai pas encore ${k.manquants.join(", ")} : je poserai des hypothèses explicites. Relisez le profil et cliquez sur « Valider ce profil » pour que je lance la stratégie.`;
       await decision(tx, "demander_validation_profil", { manquants: k.manquants }, "appliquee");
     }
-    const corps = [tour.message_proprietaire.trim(), questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", validation].filter(Boolean).join("\n\n");
+    // Rapport hebdomadaire : les chiffres sont écrits par le code, jamais par le modèle.
+    const evRapport = c.evenements.find((e) => e.type === "rapport_hebdo");
+    let rapport = "";
+    if (evRapport) {
+      const [r] = await tx`select chiffres from mkt.rapports where id = ${(evRapport.charge as { rapport_id: string }).rapport_id}`;
+      if (r) rapport = texteRapport(r.chiffres as Record<string, unknown>);
+    }
+    const corps = [tour.message_proprietaire.trim(), rapport, questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", validation].filter(Boolean).join("\n\n");
     if (corps) {
       await tx`insert into mkt.messages (departement_id, auteur, auteur_id, contenu) values (${dep}, 'directeur', ${tourId}, ${corps})`;
     }

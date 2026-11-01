@@ -20,6 +20,10 @@ import { estimerAudience, graineDe, journee, leadSimule, validerCampagne, type P
 type Sql = postgres.Sql;
 type Tx = postgres.TransactionSql;
 
+let connexion: () => Sql = sysSql;
+/** Tests : connexion de la base jetable pour l'exécuteur de campagne. */
+export function brancherConnexionCampagnes(f: () => Sql) { connexion = f; }
+
 const MINUTES_PAR_JOUR = () => Number(process.env.MKT_SIM_MINUTES_PAR_JOUR ?? 10);
 
 // ─── Contrôles du plan ─────────────────────────────────────────────────────
@@ -141,7 +145,7 @@ async function couverte(tx: Tx, approbationId: string, action: string): Promise<
 }
 
 async function executerCampagne(ctx: Contexte): Promise<Issue> {
-  const sql = sysSql();
+  const sql = connexion();
   const id = ctx.mission.contexte.campagne_id as string;
   const [c] = await sql`select * from mkt.campagnes where id = ${id}`;
   if (!c) throw new ErreurBloquante("campagne introuvable", "campagne");

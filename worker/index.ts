@@ -14,7 +14,7 @@ import { rapportHebdo, seuils } from "../src/server/flux/f8-pilotage";
 import { queue } from "../src/server/queue";
 import { enqueue } from "../src/server/queue";
 import { identifiantWorker, reconcilier, traiter } from "../src/server/mkt/orchestrateur";
-import { synchroniserCatalogue } from "../src/server/mkt/executeurs";
+import { agenda, synchroniserCatalogue } from "../src/server/mkt/executeurs";
 
 // Directions marketing : l'état des missions est en base ; un travail BullMQ n'est qu'un réveil.
 const WORKER_MKT = identifiantWorker();
@@ -83,6 +83,7 @@ const PROCESSORS: Partial<Record<QueueName, { fn: Processor; concurrency: number
   mkt: {
     fn: async (job) => {
       if (job.name === "reconcilier") return reconcilier();
+      if (job.name === "agenda") return agenda();
       return { issue: await traiter(WORKER_MKT, undefined, job.data.missionId) };
     },
     concurrency: 3,
@@ -133,6 +134,8 @@ await queue("pilotage").upsertJobScheduler("releve", { every: 300_000 }, { name:
 await queue("pilotage").upsertJobScheduler("seuils", { every: 3_600_000 }, { name: "seuils" });
 await queue("pilotage").upsertJobScheduler("f8-hebdo", { pattern: "0 7 * * 1", tz: "Europe/Paris" }, { name: "f8-hebdo" });
 await queue("mkt").upsertJobScheduler("mkt-reconciliation", { every: 60_000 }, { name: "reconcilier" });
+// Agenda des directions : journées de simulation des campagnes, rapports hebdomadaires.
+await queue("mkt").upsertJobScheduler("mkt-agenda", { every: 60_000 }, { name: "agenda" });
 await queue("pilotage").upsertJobScheduler("f6-quotidien", { pattern: "0 8 * * 1-5", tz: "Europe/Paris" }, { name: "f6-quotidien" });
 
 // Battement de cœur lu par /api/health : un worker muet se voit en moins de 2 minutes.

@@ -8,7 +8,7 @@ import { brancherConnexionDirecteur, type Tour } from "../src/server/mkt/directe
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { envoyerMessage, validerProfil } from "../src/server/mkt/conversation";
 import { signaler } from "../src/server/mkt/evenements";
-import { calculerEntonnoir, demanderModifications, montantMensuel, reserverBudget, validerStrategie, type DonneesStrategie } from "../src/server/mkt/strategie";
+import { calculerEntonnoir, lireEcheance, demanderModifications, montantMensuel, reserverBudget, validerStrategie, type DonneesStrategie } from "../src/server/mkt/strategie";
 import "../src/server/mkt/executeurs";
 
 const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategie["entonnoir"]> = {}): DonneesStrategie => ({
@@ -32,6 +32,15 @@ describe("entonnoir calculé par le code", () => {
     expect(k.atteignable).toBe(false);
     expect(k.raisons.join(" ")).toMatch(/capacité/);
     expect(k.raisons.join(" ")).toMatch(/moitié du marché/);
+  });
+  it("lit une échéance écrite en ISO, en JJ/MM/AAAA ou en français", () => {
+    const ref = new Date("2026-11-01T00:00:00Z");
+    expect(lireEcheance("2026-12-31", ref)?.toISOString().slice(0, 10)).toBe("2026-12-31");
+    expect(lireEcheance("31/12/2026", ref)?.toISOString().slice(0, 10)).toBe("2026-12-31");
+    expect(lireEcheance("fin décembre", ref)?.toISOString().slice(0, 10)).toBe("2026-12-31");
+    expect(lireEcheance("Fin Décbre", ref)?.toISOString().slice(0, 10)).toBe("2026-12-31");
+    expect(lireEcheance("mars 2027", ref)?.toISOString().slice(0, 10)).toBe("2027-03-31");
+    expect(lireEcheance("bientôt", ref)).toBeNull();
   });
   it("lit un budget écrit en clair", () => {
     expect(montantMensuel("500 € / mois")).toBe(500);

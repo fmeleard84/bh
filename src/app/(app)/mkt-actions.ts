@@ -9,6 +9,7 @@ import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
+import { approuverCampagne, arreterCampagne, refuserCampagne } from "@/server/mkt/campagnes";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
 export interface EtatFormulaire { erreur?: string; envoye?: number }
@@ -113,4 +114,21 @@ export async function creerCibleAction(f: FormData) {
   const code = await creerCibleProposee(user, texte(f, "proposition"));
   revalidatePath("/", "layout");
   redirect(`/s/${texte(f, "societe")}/cibles/${code}`);
+}
+
+/** Décision du propriétaire sur une campagne : approuver la dépense, refuser, ou arrêter une campagne active. */
+export async function deciderCampagneAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const id = texte(f, "campagne");
+  try {
+    const d = texte(f, "decision");
+    if (d === "approuver") await approuverCampagne(user, id);
+    else if (d === "refuser") await refuserCampagne(user, id, texte(f, "motif"));
+    else if (d === "arreter") await arreterCampagne(user, id);
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
 }

@@ -66,7 +66,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.0.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.1.0", nom: "Marketing Strategist", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
     outils: ["recherche_web", "lire_page"],
@@ -77,7 +77,7 @@ export const CATALOGUE: DefinitionAgent[] = [
       canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
       canaux_ecartes: arr(obj({ canal: T(80), pourquoi: S }), 6),
       entonnoir: obj({
-        objectif_clients: N, echeance: T(10), taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,
+        objectif_clients: N, echeance: { type: "string", pattern: "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$" }, taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,
         demos_par_semaine_max: N, taille_marche_cible: N, bases: arr(S, 6),
       }),
       budget_mensuel_total_eur: N,
@@ -114,6 +114,24 @@ export const CATALOGUE: DefinitionAgent[] = [
       volume_estime: N,
     }),
     plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 8, min_lectures: 0 },
+    politique: { escalade_proprietaire: false },
+  },
+  {
+    slug: "linkedin-ads-expert", version: "1.0.0", nom: "LinkedIn Ads Expert", categorie: "Publicité",
+    specialite: "Campagnes LinkedIn Ads : ciblage par facettes, créations, budget dans le plafond du canal, règles d'arrêt",
+    competences: ["ciblage B2B", "génération de leads", "règles d'arrêt", "tests de créations"],
+    outils: ["lire_page"],
+    donnees: obj({
+      campagnes: arr(obj({
+        nom: T(80), objectif: T(60),
+        ciblage: obj({ fonctions: arr(T(40), 6), seniorites: arr(T(30), 5), secteurs: arr(T(60), 6), tailles: arr(T(12), 6), zones: arr(T(40), 4) }),
+        budget_quotidien_eur: N, duree_jours: N,
+        creations: arr(obj({ titre: T(120), texte: T(500), appel_action: T(60) }), 3),
+        regles_arret: obj({ cout_par_lead_max_eur: N, depense_max_eur: N, ctr_min_pct: N }),
+      }), 2),
+      hypotheses: arr(S, 5),
+    }),
+    plafonds: { pas: 30, jetons: 250_000, duree_s: 1500, tours_outils: 2, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
 ];

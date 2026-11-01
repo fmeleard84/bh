@@ -1,0 +1,104 @@
+import { redirect } from "next/navigation";
+import { Megaphone } from "lucide-react";
+import { requireUser } from "@/server/auth";
+import { asUser } from "@/server/db";
+import { departementParSociete, peutGerer } from "@/server/mkt/departements";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Chiffre } from "@/components/ui/chiffre";
+import { EtatVide } from "@/components/ui/etat-vide";
+import { DecisionCampagne } from "@/components/mkt/decision-campagne";
+import { Rafraichir } from "@/components/mkt/rafraichir";
+
+export const dynamic = "force-dynamic";
+
+const STATUT: Record<string, { l: string; v: "alerte" | "succes" | "danger" | "info" | "neutre" | "primaire" }> = {
+  proposee: { l: "dépense à approuver", v: "alerte" }, approuvee: { l: "approuvée, lancement en cours", v: "info" }, refusee: { l: "refusée", v: "danger" },
+  brouillon: { l: "brouillon sur la régie", v: "info" }, active: { l: "active", v: "primaire" }, en_pause: { l: "en pause", v: "neutre" },
+  terminee: { l: "terminée", v: "succes" }, erreur: { l: "erreur", v: "danger" },
+};
+type Jour = { jour: number; impressions: number; clics: number; depense: number; leads: number };
+type Action = { capacite: string; statut: string };
+const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
+
+/** Campagnes : propositions à approuver (dépense à périmètre), puis suivi jour par jour. */
+export default async function Campagnes({ params }: { params: Promise<{ soc: string }> }) {
+  const { soc } = await params;
+  const user = await requireUser();
+  const d = await departementParSociete(user.id, soc);
+  if (!d) redirect(`/s/${soc}`);
+  const [gerer, campagnes] = await Promise.all([
+    peutGerer(user.id, d.id),
+    asUser(user.id, async (sql) => {
+      const cs = await sql`select c.*, a.perimetre, a.statut as approbation, cx.libelle as compte from mkt.campagnes c
+                           left join mkt.approbations a on a.id = c.approbation_id left join mkt.connexions cx on cx.id = c.connexion_id
+                           where c.departement_id = ${d.id} order by c.cree_le desc`;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return Promise.all(cs.map(async (c: any) => ({
+        ...c,
+        jours: (await sql`select jour, impressions, clics, depense_cents::int as depense, leads from mkt.metriques where campagne_id = ${c.id} order by jour`) as unknown as { jour: number; impressions: number; clics: number; depense: number; leads: number }[],
+        actions: (await sql`select capacite, statut, cree_le from mkt.actions_externes where campagne_id = ${c.id} order by cree_le`) as unknown as { capacite: string; statut: string }[],
+        qualifies: (await sql`select count(*)::int as n from mkt.leads where campagne_id = ${c.id} and qualification = 'qualifie'`)[0].n,
+      })));
+    }),
+  ]);
+  const actif = campagnes.some((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
+  return (
+    <div className="space-y-6">
+      <Rafraichir actif={actif} intervalle={5000} />
+      <header>
+        <h1 className="text-3xl font-semibold tracking-tight">Campagnes</h1>
+        <p className="mt-1 text-text-2">Proposées par le LinkedIn Ads Expert. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
+      </header>
+      {campagnes.length === 0 && <EtatVide icone={<Megaphone />} titre="Pas encore de campagne" texte="Si la stratégie validée retient LinkedIn Ads, le directeur recrute le LinkedIn Ads Expert, qui propose ses campagnes ici." />}
+      {campagnes.map((c) => {
+        const st = STATUT[c.statut] ?? { l: c.statut, v: "neutre" as const };
+        const jours = c.jours as Jour[];
+        const t = jours.reduce((a, j) => ({ imp: a.imp + j.impressions, cl: a.cl + j.clics, dep: a.dep + j.depense, le: a.le + j.leads }), { imp: 0, cl: 0, dep: 0, le: 0 });
+        const total = Number(c.budget_quotidien_cents) * c.duree_jours;
+        const cib = c.ciblage as Record<string, string[]>;
+        const regles = c.regles_arret as { cout_par_lead_max_eur: number; depense_max_eur: number; ctr_min_pct: number };
+        return (
+          <Card key={c.id} className={c.statut === "proposee" ? "border-warning/50 shadow-[0_0_30px_var(--c-warning-soft)]" : ""}>
+            <CardHeader>
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle>{c.nom}</CardTitle><Badge variant={st.v}>{st.l}</Badge>
+                {c.simulation && <Badge variant="simulation">Simulation</Badge>}
+              </div>
+              <CardDescription>
+                {c.objectif} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · audience estimée {c.audience_estimee?.toLocaleString("fr-FR")} membres · {c.compte}
+                {c.motif_statut ? ` · ${c.motif_statut}` : ""}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 text-sm">
+              {gerer && ["proposee", "active"].includes(c.statut) && <DecisionCampagne campagneId={c.id} statut={c.statut} total={eur(total)} />}
+              <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                {Object.entries(cib).map(([k, v]) => <div key={k}><span className="text-xs text-muted-foreground">{k} : </span>{v.join(", ") || "—"}</div>)}
+                <div className="sm:col-span-2"><span className="text-xs text-muted-foreground">Règles d'arrêt : </span>coût par lead ≤ {regles.cout_par_lead_max_eur} €, dépense ≤ {regles.depense_max_eur} €, taux de clic ≥ {regles.ctr_min_pct} %</div>
+              </div>
+              <details><summary className="cursor-pointer text-muted-foreground">Créations ({(c.creations as unknown[]).length})</summary>
+                <div className="mt-2 grid gap-2 md:grid-cols-2">{(c.creations as { titre: string; texte: string; appel_action: string }[]).map((x, i) => (
+                  <div key={i} className="rounded-md border border-border p-3"><div className="font-medium">{x.titre}</div><p className="text-text-2">{x.texte}</p><div className="mt-1 text-xs text-primary">{x.appel_action}</div></div>
+                ))}</div>
+              </details>
+              {jours.length > 0 && <>
+                <div className="grid gap-3 sm:grid-cols-5">
+                  <Chiffre libelle="Jour" valeur={`${c.jour_simule}/${c.duree_jours}`} />
+                  <Chiffre libelle="Dépense" valeur={eur(t.dep)} />
+                  <Chiffre libelle="Clics" valeur={t.cl} precision={t.imp ? `${Math.round((t.cl / t.imp) * 10000) / 100} % de clic` : undefined} />
+                  <Chiffre libelle="Leads" valeur={t.le} precision={`${c.qualifies} qualifiés`} />
+                  <Chiffre libelle="Coût par lead" valeur={t.le ? eur(t.dep / t.le) : null} />
+                </div>
+                <div className="overflow-x-auto"><table className="w-full text-xs tabular-nums">
+                  <thead className="text-left text-muted-foreground"><tr><th className="py-1">Jour</th><th className="text-right">Impressions</th><th className="text-right">Clics</th><th className="text-right">Dépense</th><th className="text-right">Leads</th></tr></thead>
+                  <tbody className="divide-y divide-border">{jours.map((j) => <tr key={j.jour}><td className="py-1">J{j.jour}</td><td className="text-right">{j.impressions}</td><td className="text-right">{j.clics}</td><td className="text-right">{eur(j.depense)}</td><td className="text-right">{j.leads}</td></tr>)}</tbody>
+                </table></div>
+              </>}
+              {(c.actions as Action[]).length > 0 && <p className="text-xs text-muted-foreground">Actions sur la régie : {(c.actions as Action[]).map((a) => `${a.capacite} (${a.statut})`).join(" → ")}</p>}
+            </CardContent>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}

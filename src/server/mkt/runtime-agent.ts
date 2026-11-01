@@ -11,6 +11,7 @@ import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte,
 import { signaler } from "./evenements";
 import { controlerStrategie, montantMensuel, proposerStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
+import { controlerPlan, plafondLinkedin, proposerCampagnes } from "./campagnes";
 
 /**
  * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
@@ -208,8 +209,13 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     corpus = [brief.contexte_entreprise, brief.annexes ?? "", ...textes].join("\n");
   };
   await majCorpus();
+  const plafond = v.slug === "linkedin-ads-expert" ? await plafondLinkedin(sql, m.departement_id) : null;
   const controlerTout = (l: Livrable, ls: string[]): ResultatControle => {
     const c = controler(l, ls);
+    if (v.slug === "linkedin-ads-expert") {
+      const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null)];
+      return { ...c, ok: problemes.length === 0, problemes };
+    }
     if (v.slug === "copywriter") {
       const problemes = [...c.problemes, ...controlerContenus(l, corpus)];
       return { ...c, ok: problemes.length === 0, problemes };
@@ -321,6 +327,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, livrable, controle.calculs as Entonnoir);
   // Livrables de l'équipe : contenus à valider, cible de prospection à créer.
   if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, livrable);
+  // Plan LinkedIn accepté : campagnes proposées, chacune avec sa demande de dépense au propriétaire.
+  if (accepte && v.slug === "linkedin-ads-expert") await proposerCampagnes(sql, m, livrable);
   const c = cible as Awaited<ReturnType<typeof controlerCible>> | null;
   if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);

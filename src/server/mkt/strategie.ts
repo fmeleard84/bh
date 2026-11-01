@@ -46,11 +46,27 @@ export function montantMensuel(texte: string | undefined | null): number | null 
   return Number.isFinite(n) ? n * (m[2] ? 1000 : 1) : null;
 }
 
+const MOIS = ["jan", "fev", "mars", "avr", "mai", "juin", "juil", "aou", "sep", "oct", "nov", "dec"];
+/** Échéance lue : AAAA-MM-JJ, JJ/MM/AAAA, ou en français (« fin décembre 2026 », « 31 décembre »). Null si illisible. */
+export function lireEcheance(t: string, maintenant = new Date()): Date | null {
+  const s = String(t ?? "").trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]));
+  const n = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const i = MOIS.findIndex((x) => n.includes(x));
+  if (i < 0) return null;
+  const annee = Number(n.match(/20\d{2}/)?.[0] ?? (i < maintenant.getUTCMonth() ? maintenant.getUTCFullYear() + 1 : maintenant.getUTCFullYear()));
+  const jour = Number(n.match(/\b([0-3]?\d)\b(?!\d)/)?.[1] ?? 0);
+  return jour >= 1 && jour <= 31 && !/fin/.test(n) ? new Date(Date.UTC(annee, i, jour)) : new Date(Date.UTC(annee, i + 1, 0));
+}
+
 /** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */
 export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()): Entonnoir {
   const e = d.entonnoir;
-  const fin = new Date(e.echeance);
-  const semaines = Number.isFinite(fin.getTime()) ? Math.max(0, (fin.getTime() - maintenant.getTime()) / (7 * 86_400_000)) : 0;
+  const fin = lireEcheance(e.echeance, maintenant);
+  const semaines = fin ? Math.max(0, (fin.getTime() - maintenant.getTime()) / (7 * 86_400_000)) : 0;
   const mois = Math.max(semaines / 4.345, 0);
   const clients = Math.max(0, e.objectif_clients);
   const demos = e.taux_demo_client > 0 ? Math.ceil(clients / e.taux_demo_client) : Infinity;
@@ -60,7 +76,8 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   const budgetDisponible = d.budget_mensuel_total_eur * Math.max(mois, 1);
   const saturation = e.taille_marche_cible > 0 ? contacts / e.taille_marche_cible : null;
   const raisons: string[] = [];
-  if (!semaines) raisons.push("échéance absente ou dépassée");
+  if (!fin) raisons.push(`échéance illisible (« ${e.echeance} ») : format AAAA-MM-JJ attendu`);
+  else if (!semaines) raisons.push("échéance dépassée");
   if (demos > capacite) raisons.push(`${Number.isFinite(demos) ? demos : "∞"} démos nécessaires pour ${clients} clients, capacité de ${capacite} démos d'ici l'échéance`);
   if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contacts} contacts, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
   if (saturation !== null && saturation > 0.5) raisons.push(`${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
@@ -95,6 +112,7 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
       problemes.push(`Canal « ${c.canal} » : indicateur de vanité (${c.indicateur}) ; donne un indicateur de résultat (rendez-vous, démos, clients).`);
     }
   }
+  if (!lireEcheance(e.echeance)) problemes.push(`Échéance illisible (« ${e.echeance} ») : donne-la au format AAAA-MM-JJ.`);
   const calculs = calculerEntonnoir(d);
   if (d.faisabilite?.atteignable && !calculs.atteignable) {
     problemes.push(`Tu annonces l'objectif atteignable, mais le calcul de l'entonnoir dit le contraire : ${calculs.raisons.join(" ; ")}. Corrige l'entonnoir ou dis honnêtement ce qu'il faudrait.`);

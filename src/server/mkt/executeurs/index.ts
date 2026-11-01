@@ -5,4 +5,6 @@
  */
 import "../runtime-agent";
 import "../directeur";
+import "../campagnes";
+export { agenda } from "../campagnes";
 export { synchroniserCatalogue } from "../catalogue";

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Check, CircleHelp, Loader2, MessageCircle, Target, UserCheck } from "lucide-react";
+import { ArrowRight, Check, CircleHelp, Loader2, Megaphone, MessageCircle, Target, UserCheck } from "lucide-react";
 import type { Activite, Phase } from "@/server/mkt/activite";
 import { PHASES } from "@/server/mkt/activite";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +45,7 @@ export function ActiviteEnDirect({ a, soc, compact }: { a: Activite; soc: string
             {travaille && <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />}
             <span className={`relative inline-flex size-2.5 rounded-full ${travaille ? "bg-primary" : a.attend_proprietaire ? "bg-warning" : "bg-muted-foreground"}`} />
           </span>
-          <h2 className="font-semibold">{travaille ? "Votre direction marketing travaille" : a.attend === "strategie" ? "Une stratégie attend votre décision" : a.attend === "profil" ? "Le profil attend votre validation" : a.attend_proprietaire ? "Votre directeur attend vos réponses" : "Activité récente"}</h2>
+          <h2 className="font-semibold">{travaille ? "Votre direction marketing travaille" : a.attend === "strategie" ? "Une stratégie attend votre décision" : a.attend === "depense" ? "Une campagne attend votre approbation de dépense" : a.attend === "profil" ? "Le profil attend votre validation" : a.attend_proprietaire ? "Votre directeur attend vos réponses" : "Activité récente"}</h2>
         </div>
         {a.fin_estimee && <span className="text-sm text-muted-foreground">fin estimée vers <span className="font-medium text-foreground">{heure(a.fin_estimee)}</span></span>}
       </header>
@@ -55,6 +55,13 @@ export function ActiviteEnDirect({ a, soc, compact }: { a: Activite; soc: string
           <Target size={18} className="shrink-0 text-warning" />
           <div className="min-w-0 flex-1 text-sm"><div className="font-medium">Le directeur vous soumet sa stratégie</div><div className="text-text-2">Canaux, budget mensuel, entonnoir chiffré : validez, demandez des modifications ou refusez.</div></div>
           <Button asChild size="sm"><Link href={`/s/${soc}/strategie`}><Target /> Voir la stratégie</Link></Button>
+        </div>
+      )}
+      {a.attend === "depense" && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-warning-soft/40 px-5 py-4">
+          <Megaphone size={18} className="shrink-0 text-warning" />
+          <div className="min-w-0 flex-1 text-sm"><div className="font-medium">Le LinkedIn Ads Expert propose une campagne</div><div className="text-text-2">Ciblage, créations, budget et règles d'arrêt : rien n'est dépensé sans votre approbation.</div></div>
+          <Button asChild size="sm"><Link href={`/s/${soc}/campagnes`}><Megaphone /> Voir la campagne</Link></Button>
         </div>
       )}
       {a.attend === "profil" && (

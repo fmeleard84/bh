@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { Bot, Building2, CalendarCheck, Compass, Crosshair, FileText, MessageCircle, MessagesSquare, Target, Users } from "lucide-react";
+import { BarChart3, Bot, Building2, CalendarCheck, Compass, Crosshair, FileText, Megaphone, MessageCircle, MessagesSquare, Target, UserPlus, Users } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { societes } from "@/server/societe";
 import { Coque, NavSection } from "../../coque";
@@ -24,6 +24,9 @@ export default async function SocieteLayout({ children, params }: { children: Re
         {s.departement_id && <NavLien href={`${base}/strategie`}><Target /> Stratégie</NavLien>}
         {s.departement_id && <NavLien href={`${base}/equipe`}><Users /> Équipe</NavLien>}
         {s.departement_id && <NavLien href={`${base}/contenus`}><FileText /> Contenus</NavLien>}
+        {s.departement_id && <NavLien href={`${base}/campagnes`}><Megaphone /> Campagnes</NavLien>}
+        {s.departement_id && <NavLien href={`${base}/leads`}><UserPlus /> Leads</NavLien>}
+        {s.departement_id && <NavLien href={`${base}/resultats`}><BarChart3 /> Résultats</NavLien>}
         <NavLien href="/specialistes"><Bot /> Spécialistes</NavLien>
       </NavSection>
       <NavSection titre="Prospection">

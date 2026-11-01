@@ -1,0 +1,92 @@
+import { redirect } from "next/navigation";
+import { BarChart3, Lightbulb } from "lucide-react";
+import { requireUser } from "@/server/auth";
+import { asUser } from "@/server/db";
+import { departementParSociete } from "@/server/mkt/departements";
+import type { DonneesStrategie } from "@/server/mkt/strategie";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Chiffre } from "@/components/ui/chiffre";
+import { EtatVide } from "@/components/ui/etat-vide";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Résultats : objectifs de la stratégie validée face au réalisé, en séparant toujours ce qui vient
+ * du simulateur de ce qui est réel ; rapports hebdomadaires ; bilans et apprentissages.
+ */
+export default async function Resultats({ params }: { params: Promise<{ soc: string }> }) {
+  const { soc } = await params;
+  const user = await requireUser();
+  const d = await departementParSociete(user.id, soc);
+  if (!d) redirect(`/s/${soc}`);
+  const r = await asUser(user.id, async (sql) => ({
+    strategie: (await sql`select version, contenu from mkt.strategies where departement_id = ${d.id} and statut = 'validee' order by version desc limit 1`)[0],
+    reel: (await sql`select coalesce(sum(depense_cents), 0)::int as dep, coalesce(sum(leads), 0)::int as leads from mkt.metriques where departement_id = ${d.id} and not simulation`)[0],
+    simule: (await sql`select coalesce(sum(depense_cents), 0)::int as dep, coalesce(sum(leads), 0)::int as leads from mkt.metriques where departement_id = ${d.id} and simulation`)[0],
+    qualifies: await sql`select simulation, count(*)::int as n from mkt.leads where departement_id = ${d.id} and qualification = 'qualifie' group by simulation`,
+    budget: await sql`select canal, sum(case when type = 'allocation' then montant_cents else 0 end)::int as plafond,
+                             sum(case when type = 'consommation' and mois = to_char(now(), 'YYYY-MM') then montant_cents else 0 end)::int as consomme,
+                             bool_or(simulation) as simulation
+                      from mkt.budget_mouvements where departement_id = ${d.id} group by canal order by canal`,
+    rapports: await sql`select periode, chiffres, cree_le from mkt.rapports where departement_id = ${d.id} order by cree_le desc limit 6`,
+    apprentissages: await sql`select a.*, c.nom from mkt.apprentissages a left join mkt.campagnes c on c.id = a.campagne_id where a.departement_id = ${d.id} order by a.cree_le desc`,
+  }));
+  const s = r.strategie?.contenu as DonneesStrategie | undefined;
+  const q = (sim: boolean) => r.qualifies.find((x) => x.simulation === sim)?.n ?? 0;
+  const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-3xl font-semibold tracking-tight">Résultats</h1>
+        <p className="mt-1 text-text-2">Le réel et le simulé ne sont jamais additionnés. Aucun retour sur investissement n'est affiché sans chiffre d'affaires mesuré.</p>
+      </header>
+      {!s ? <EtatVide icone={<BarChart3 />} titre="Pas encore de stratégie validée" texte="Les objectifs viennent de la stratégie validée ; les résultats, des campagnes et de la prospection." /> : (
+        <Card>
+          <CardHeader><CardTitle>Objectifs de la stratégie v{r.strategie.version}</CardTitle><CardDescription>{s.entonnoir.objectif_clients} clients d'ici le {s.entonnoir.echeance}</CardDescription></CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-sm"><thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2">Canal</th><th>Indicateur</th><th className="text-right">Objectif / mois</th><th className="text-right">Plafond</th><th className="text-right">Consommé ce mois</th></tr></thead>
+              <tbody className="divide-y divide-border">{s.canaux_retenus.map((c) => {
+                const b = r.budget.find((x) => x.canal === c.canal);
+                return <tr key={c.canal}><td className="py-2 font-medium">{c.canal}</td><td>{c.indicateur}</td><td className="text-right tabular-nums">{c.objectif_mensuel}</td>
+                  <td className="text-right tabular-nums">{b ? eur(b.plafond) : "—"}</td><td className="text-right tabular-nums">{b ? eur(b.consomme) : "—"} {b?.simulation && b.consomme > 0 && <Badge variant="simulation" className="ml-1">Simulation</Badge>}</td></tr>;
+              })}</tbody></table>
+          </CardContent>
+        </Card>
+      )}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card><CardHeader><CardTitle>Réel</CardTitle><CardDescription>Plateformes connectées en mode réel</CardDescription></CardHeader>
+          <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.reel.dep)} /><Chiffre libelle="Leads" valeur={r.reel.leads} /><Chiffre libelle="Qualifiés" valeur={q(false)} /></CardContent></Card>
+        <Card className="border-dashed border-violet/50"><CardHeader><CardTitle className="flex items-center gap-2">Simulé <Badge variant="simulation">Simulation</Badge></CardTitle><CardDescription>Simulateur LinkedIn : valide le fonctionnement, pas le marché</CardDescription></CardHeader>
+          <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.simule.dep)} /><Chiffre libelle="Leads" valeur={r.simule.leads} /><Chiffre libelle="Qualifiés" valeur={q(true)} /></CardContent></Card>
+      </div>
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Lightbulb size={16} className="text-primary" /> Bilans et apprentissages</CardTitle></CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          {r.apprentissages.length === 0 && <p className="text-muted-foreground">Le directeur fait le bilan de chaque campagne terminée.</p>}
+          {r.apprentissages.map((a) => {
+            const b = a.bilan as Record<string, string[]>;
+            return (
+              <div key={a.id} className="space-y-2 rounded-md border border-border p-4">
+                <div className="flex items-center gap-2 font-medium">{a.nom ?? "Campagne"} {a.issu_de_simulation && <Badge variant="simulation">Simulation</Badge>}</div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {[["Ce qui a fonctionné", "ce_qui_a_fonctionne"], ["Ce qui n'a pas fonctionné", "ce_qui_na_pas_fonctionne"], ["Incertain", "incertain"], ["Recommandations", "recommandations"]].map(([t, k]) => (
+                    <div key={k}><div className="text-xs text-muted-foreground">{t}</div><ul className="list-disc pl-4 text-text-2">{(b[k] ?? []).map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </CardContent>
+      </Card>
+      {r.rapports.length > 0 && (
+        <Card><CardHeader><CardTitle>Rapports hebdomadaires</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-sm">{r.rapports.map((x) => {
+            const c = x.chiffres as Record<string, number>;
+            return <div key={x.periode} className="flex flex-wrap gap-x-4 border-b border-border pb-2"><span className="font-medium">{new Date(x.cree_le).toLocaleDateString("fr-FR")}</span>
+              <span>{c.missions_terminees} missions</span><span>{c.leads} leads ({c.leads_qualifies} qualifiés)</span><span>{c.depense_simulee_eur} € {c.leads_simules ? "simulés" : ""}</span></div>;
+          })}</CardContent></Card>
+      )}
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
 import { creerMission } from "./orchestrateur";
 import type { DonneesStrategie } from "./strategie";
+import { FACETTES } from "./simulateur-linkedin";
 
 /**
  * Équipe (lot L7). Une fois la stratégie validée, le directeur recrute les spécialistes que ses
@@ -48,6 +49,8 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
       and m.contexte->>'agent_slug' in ('business-analyst', 'market-researcher', 'competitor-analyst')`;
   const internes = [...(s.mission_cle ? [`livrable:${s.mission_cle}`] : []), ...audits.map((a) => `livrable:${a.cle}`)];
   const annexeStrategie = `<source url="livrable:${s.mission_cle ?? "strategie"}">\nStratégie v${s.version} validée : ${d.resume}\nPositionnement : ${d.positionnement}\nPropositions de valeur : ${(d.propositions_valeur ?? []).join(" ; ")}\nSegments : ${(d.segments_prioritaires ?? []).map((x) => x.segment).join(" ; ")}\nCanaux : ${(d.canaux_retenus ?? []).map((c) => `${c.canal} (${c.budget_mensuel_eur} €/mois, ${c.indicateur}, objectif ${c.objectif_mensuel}/mois)`).join(" ; ")}\n</source>`;
+  const contenusValides = (await sql`select titre, texte, appel_action from mkt.contenus where departement_id = ${dep} and statut in ('valide', 'a_valider') order by cree_le limit 6`)
+    .map((x) => `- ${x.titre} : ${x.texte} (${x.appel_action})`).join("\n");
   const crees: string[] = [];
   for (const [slug, canaux] of voulus) {
     const cle = `equipe-${slug}-v${s.version}`;
@@ -65,7 +68,9 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
         : slug === "lead-generation-expert" ? ["codes NAF réels et justifiés", "volume compté dans SIRENE", "2 comptes exemples vérifiés au registre"]
         : ["budget dans le plafond du canal", "règles d'arrêt chiffrées"],
       contexte_entreprise: profilTexte,
-      annexes: annexeStrategie,
+      annexes: slug === "linkedin-ads-expert"
+        ? `${annexeStrategie}\n\nPlafond mensuel du canal LinkedIn : ${(d.canaux_retenus ?? []).filter((c) => /linkedin/i.test(c.canal)).map((c) => `${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nFacettes disponibles sur la plateforme (orthographe exacte) :\n${Object.entries(FACETTES).map(([k, v]) => `- ${k} : ${v.join(" | ")}`).join("\n")}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`
+        : annexeStrategie,
     };
     const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)
                             values (${dep}, ${v.id}, ${TITRES[slug] ?? slug}, ${`stratégie v${s.version} : ${canaux.join(", ")}`}) returning id`;
