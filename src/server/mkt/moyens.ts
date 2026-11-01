@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import { clientRedaction, connexionRedaction, type EtatMedia } from "./redaction";
+import { mesureDuSite } from "./umami";
 
 /**
  * Moyens à la disposition d'une direction marketing : ce que l'équipe sait réellement faire, avec
@@ -13,7 +14,7 @@ import { clientRedaction, connexionRedaction, type EtatMedia } from "./redaction
  */
 type Sql = postgres.Sql;
 
-export type IdMoyen = "prospection_directe" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "chatgpt_ads" | "linkedin_organique";
+export type IdMoyen = "mesure_audience" | "prospection_directe" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "chatgpt_ads" | "linkedin_organique";
 export interface Moyen {
   id: IdMoyen; nom: string; permet: string; etat: "reel" | "simulation" | "non_connecte";
   /** Spécialiste qui le met en œuvre (null : pas encore d'équipe). */
@@ -21,6 +22,7 @@ export interface Moyen {
 }
 
 export const SPECIALISTE_DU_MOYEN: Record<IdMoyen, string | null> = {
+  mesure_audience: null,
   prospection_directe: "lead-generation-expert", messages: "copywriter", redaction: "editorial-manager",
   linkedin_ads: "linkedin-ads-expert", google_ads: "google-ads-expert", chatgpt_ads: "chatgpt-ads-expert", linkedin_organique: null,
 };
@@ -40,7 +42,11 @@ export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> 
   } catch (err) {
     redaction = { id: "redaction", nom: "Rédaction", specialiste: "editorial-manager", etat: "non_connecte", permet: "articles, déclinaisons, vidéos courtes", detail: `injoignable : ${(err as Error).message.slice(0, 120)}` };
   }
+  const mesure = await mesureDuSite(sql, dep);
   return [
+    { id: "mesure_audience", nom: "Mesure d'audience du site (Umami)", specialiste: null, etat: mesure ? "reel" : "non_connecte",
+      permet: "pages vues, visiteurs, visites, rebond, pages les plus vues, sources de trafic du site, sans cookies : sert à juger contenus et campagnes",
+      detail: mesure ? `${mesure.pages_vues} pages vues et ${mesure.visiteurs} visiteurs sur ${mesure.jours} jours` : "lien de lecture non configuré" },
     { id: "prospection_directe", nom: "Prospection directe BH", specialiste: "lead-generation-expert", etat: "reel",
       permet: "cible d'entreprises réelles (codes NAF, registre SIRENE), comptes trouvés et enrichis, décideurs, séquences d'approche ; volume compté avant de promettre" },
     { id: "messages", nom: "Messages et annonces", specialiste: "copywriter", etat: "reel",

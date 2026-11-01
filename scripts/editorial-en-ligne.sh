@@ -1,5 +1,6 @@
 #!/bin/sh
-# Met en ligne le pôle éditorial : API de la Rédaction, jeton partagé, migration BH, rechargement.
+# Met en ligne le pôle éditorial et la mesure d'audience : API de la Rédaction (et balise Umami de
+# ses blogs hébergés), jeton partagé, migration BH, liens de lecture Umami, rechargement de BH.
 # Rejouable sans risque : le jeton n'est créé qu'une fois, la fusion est en avance rapide seulement.
 set -eu
 
@@ -23,6 +24,9 @@ echo "Rédaction : API état du média isoligne → $CODE (200 attendu)"
 # 3. BH : sauvegarde et migration 0020 (commandes éditoriales).
 cd /opt/bh
 sh scripts/migrer.sh
+
+# 3 bis. Mesure d'audience : liens de lecture Umami pour BH.
+sh scripts/umami-partages.sh
 
 # 4. BH : site et worker recréés pour lire le jeton (mode à chaud conservé).
 docker compose -f docker-compose.yml -f docker-compose.chaud.yml up -d --no-build web worker

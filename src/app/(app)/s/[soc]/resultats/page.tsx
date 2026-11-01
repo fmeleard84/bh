@@ -4,6 +4,8 @@ import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { departementParSociete } from "@/server/mkt/departements";
 import type { DonneesStrategie } from "@/server/mkt/strategie";
+import { mesureDuSite } from "@/server/mkt/umami";
+import { sysSql } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Chiffre } from "@/components/ui/chiffre";
@@ -34,6 +36,7 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
     connexionRedaction: (await sql`select mode from mkt.connexions where departement_id = ${d.id} and fournisseur = 'redaction' limit 1`)[0],
     apprentissages: await sql`select a.*, c.nom from mkt.apprentissages a left join mkt.campagnes c on c.id = a.campagne_id where a.departement_id = ${d.id} order by a.cree_le desc`,
   }));
+  const audience = await mesureDuSite(sysSql(), d.id);
   const s = r.strategie?.contenu as DonneesStrategie | undefined;
   const q = (sim: boolean) => r.qualifies.find((x) => x.simulation === sim)?.n ?? 0;
   const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
@@ -62,6 +65,24 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
         <Card className="border-dashed border-violet/50"><CardHeader><CardTitle className="flex items-center gap-2">Simulé <Badge variant="simulation">Simulation</Badge></CardTitle><CardDescription>Simulateur LinkedIn : valide le fonctionnement, pas le marché</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-3 gap-3"><Chiffre libelle="Dépense" valeur={eur(r.simule.dep)} /><Chiffre libelle="Leads" valeur={r.simule.leads} /><Chiffre libelle="Qualifiés" valeur={q(true)} /></CardContent></Card>
       </div>
+      <Card>
+        <CardHeader><CardTitle>Audience du site</CardTitle>
+          <CardDescription>{audience ? `${audience.domaine}, ${audience.jours} derniers jours — mesure réelle sans cookies (Umami)` : "Mesure d'audience non connectée : aucun chiffre affiché."}</CardDescription></CardHeader>
+        {audience && (
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <Chiffre libelle="Pages vues" valeur={audience.pages_vues} /><Chiffre libelle="Visiteurs" valeur={audience.visiteurs} />
+              <Chiffre libelle="Visites" valeur={audience.visites} /><Chiffre libelle="Rebond" valeur={audience.rebond_pct !== null ? `${audience.rebond_pct} %` : null} />
+            </div>
+            <div className="grid gap-4 text-sm md:grid-cols-2">
+              <div><div className="mb-1 text-xs text-muted-foreground">Pages les plus vues</div>
+                <ul className="space-y-1">{audience.pages.slice(0, 8).map((p) => <li key={p.url} className="flex justify-between gap-3"><span className="truncate">{p.url}</span><span className="tabular-nums text-text-2">{p.vues}</span></li>)}</ul></div>
+              <div><div className="mb-1 text-xs text-muted-foreground">Sources</div>
+                <ul className="space-y-1">{audience.sources.slice(0, 8).map((p) => <li key={p.source} className="flex justify-between gap-3"><span className="truncate">{p.source}</span><span className="tabular-nums text-text-2">{p.visites}</span></li>)}</ul></div>
+            </div>
+          </CardContent>
+        )}
+      </Card>
       {r.editorial.length > 0 && (
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2">Éditorial {r.connexionRedaction?.mode === "simulation" && <Badge variant="simulation">Rédaction simulée</Badge>}</CardTitle>
