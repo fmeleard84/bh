@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRight, Bot, FileText, History, ListChecks, Pause, Play, ShieldAlert, Target, Users } from "lucide-react";
+import { ArrowRight, Bot, FileText, History, ListChecks, Loader2, MessageCircle, Pause, Play, ShieldAlert, Target, Users } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { societe } from "@/server/societe";
@@ -12,6 +12,7 @@ import { EtatVide } from "@/components/ui/etat-vide";
 import { EtatDirecteur, StatutDepartement } from "@/components/mkt/statuts";
 import { FormulaireDepartement } from "@/components/mkt/formulaire-departement";
 import { ListeMissions, type LigneMission } from "@/components/mkt/missions";
+import { Rafraichir } from "@/components/mkt/rafraichir";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,9 @@ const ACTIONS: Record<string, (m: Record<string, unknown>) => string> = {
   "departement.cree": () => "Direction marketing créée, directeur recruté",
   "departement.suspendu": (m) => `Direction suspendue${m.motif ? ` : ${m.motif}` : ""}`,
   "departement.repris": () => "Direction reprise",
-  "mission.creee": (m) => `Mission créée : ${m.titre ?? m.type ?? ""}`,
+  "mission.creee": (m) => m.type === "tour_directeur" ? "Tour du directeur" : `Mission confiée : ${m.titre ?? m.type ?? ""}`,
+  "profil.valide": (m) => `Profil v${m.version} validé`,
+  "departement.audit_lance": () => "Audit lancé par le directeur",
 };
 const ACTEURS: Record<string, string> = { systeme: "système", directeur: "directeur", agent: "agent" };
 
@@ -49,22 +52,25 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
     );
   }
 
-  const [gerer, { profil, journal, missions }] = await Promise.all([
+  const [gerer, { profil, journal, missions, travaille }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif from mkt.profils p join mkt.departements d on d.id = p.departement_id
                          where p.departement_id = ${d.id} order by p.version desc limit 1`)[0],
       journal: await sql`select a.action, a.acteur_type, a.cree_le, a.metadonnees, u.nom as qui
                          from mkt.audit a left join hub.utilisateurs u on a.acteur_type = 'utilisateur' and u.id::text = a.acteur_id
-                         where a.departement_id = ${d.id} order by a.id desc limit 12`,
-      missions: (await sql`select id, titre, type, statut, motif_statut, essais, maj_le from mkt.missions
-                           where departement_id = ${d.id} order by maj_le desc limit 15`) as unknown as LigneMission[],
+                         where a.departement_id = ${d.id} and not (a.action = 'mission.creee' and a.metadonnees->>'type' = 'tour_directeur')
+                         order by a.id desc limit 12`,
+      missions: (await sql`select id, titre, type, statut, motif_statut, essais, maj_le, contexte->>'agent_nom' as agent from mkt.missions
+                           where departement_id = ${d.id} and type = 'agent' order by cree_le limit 30`) as unknown as LigneMission[],
+      travaille: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and statut in ('queued', 'running')`)[0].n > 0,
     })),
   ]);
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
 
   return (
     <div className="space-y-8">
+      <Rafraichir actif={travaille} intervalle={5000} />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -73,11 +79,13 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
             <StatutDepartement statut={d.statut} suspendu={d.suspendu} />
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-            <EtatDirecteur etat={d.directeur_etat} />
+            {travaille ? <span className="inline-flex items-center gap-1.5 text-xs text-primary"><Loader2 size={12} className="animate-spin" /> Au travail</span> : <EtatDirecteur etat={d.directeur_etat} />}
             {s.site && <a className="hover:text-foreground" href={`https://${s.site.replace(/^https?:\/\//, "")}`} target="_blank" rel="noreferrer">{s.site}</a>}
             {d.secteur && <span>{d.secteur}</span>}
           </div>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <Button asChild><Link href={`/s/${s.code}/direction`}><MessageCircle /> Parler au directeur</Link></Button>
         {gerer && (
           d.suspendu ? (
             <form action={reprendreAction}><input type="hidden" name="departement" value={d.id} /><Button variant="secondary"><Play /> Reprendre</Button></form>
@@ -85,6 +93,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
             <form action={suspendreAction}><input type="hidden" name="departement" value={d.id} /><Button variant="outline"><Pause /> Suspendre</Button></form>
           )
         )}
+        </div>
       </header>
 
       {d.suspendu && (
@@ -142,18 +151,18 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
             <CardTitle className="flex items-center gap-2"><ListChecks size={16} className="text-primary" /> Missions</CardTitle>
             <CardDescription>Ce que le directeur et ses spécialistes ont en cours, avec ce qui bloque ou ce qui est attendu.</CardDescription>
           </CardHeader>
-          <ListeMissions missions={missions} />
+          <ListeMissions missions={missions} soc={s.code} />
         </Card>
       )}
 
-      <section className="space-y-3">
+      {missions.length === 0 && <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Prochaines étapes du directeur</h2>
         <div className="grid gap-4 md:grid-cols-3">
           <EtatVide icone={<Bot />} titre="Entretien de découverte" texte="Le directeur vous interroge sur l'offre, les clients, les marges, la capacité commerciale et les objectifs, sans reposer ce qu'il sait déjà." />
           <EtatVide icone={<Users />} titre="Audit par ses spécialistes" texte="Analyse du site, du marché et des concurrents, livrables sourcés, hypothèses séparées des faits." />
           <EtatVide icone={<Target />} titre="Stratégie à valider" texte="Canaux retenus et écartés, budget, objectifs mesurables, plan de tests. Rien n'est engagé sans votre validation." />
         </div>
-      </section>
+      </section>}
 
       <Link href={`/s/${s.code}/prospection`} className="group flex items-center justify-between rounded-lg border border-border bg-card px-5 py-4 transition-colors hover:border-primary/40">
         <div>

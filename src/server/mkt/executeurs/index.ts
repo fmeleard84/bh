@@ -1,6 +1,8 @@
 /**
- * Exécuteurs des missions, enregistrés auprès de l'orchestrateur au chargement du worker.
- * Lot L3 : agents du catalogue (Business Analyst…). Lot L5 : tours du directeur.
+ * Exécuteurs des missions, enregistrés auprès de l'orchestrateur au chargement du worker :
+ * « agent » (protocole de brief des spécialistes) et « tour_directeur ».
  * Une mission dont le type n'a pas d'exécuteur échoue définitivement, avec ce motif.
  */
-export {};
+import "../runtime-agent";
+import "../directeur";
+export { synchroniserCatalogue } from "../catalogue";

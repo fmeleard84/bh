@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 
 /** Statuts de mission (machine à états de mkt.transition), en clair. */
@@ -23,18 +24,20 @@ export function StatutMission({ statut }: { statut: string }) {
   return <Badge variant={s.variant}>{s.libelle}</Badge>;
 }
 
-export interface LigneMission { id: string; titre: string; type: string; statut: string; motif_statut: string | null; essais: number; maj_le: Date; societe?: string }
+export interface LigneMission { id: string; titre: string; type: string; statut: string; motif_statut: string | null; essais: number; maj_le: Date; societe?: string; societe_code?: string; agent?: string | null }
 
 /** Liste compacte de missions : titre, statut, motif (ce qui bloque, ce qui est attendu). */
-export function ListeMissions({ missions }: { missions: LigneMission[] }) {
+export function ListeMissions({ missions, soc }: { missions: LigneMission[]; soc?: string }) {
   const quand = (d: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(d);
   return (
     <ul className="divide-y divide-border">
       {missions.map((m) => (
         <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{m.societe ? `${m.societe} · ` : ""}{m.titre}</div>
-            <div className="truncate text-xs text-muted-foreground">{m.type}{m.motif_statut ? ` · ${m.motif_statut}` : ""}{m.essais > 1 ? ` · ${m.essais} essais` : ""}</div>
+            {m.type === "agent" && (soc ?? m.societe_code)
+              ? <Link href={`/s/${soc ?? m.societe_code}/missions/${m.id}`} className="block truncate text-sm font-medium hover:text-primary">{m.societe ? `${m.societe} · ` : ""}{m.titre}</Link>
+              : <div className="truncate text-sm font-medium">{m.societe ? `${m.societe} · ` : ""}{m.titre}</div>}
+            <div className="truncate text-xs text-muted-foreground">{m.agent ?? (m.type === "tour_directeur" ? "directeur" : m.type)}{m.motif_statut ? ` · ${m.motif_statut}` : ""}{m.essais > 1 ? ` · ${m.essais} essais` : ""}</div>
           </div>
           <span className="text-xs text-muted-foreground tabular-nums">{quand(m.maj_le)}</span>
           <StatutMission statut={m.statut} />

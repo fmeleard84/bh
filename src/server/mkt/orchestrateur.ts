@@ -50,13 +50,19 @@ export interface Acteur { type: "utilisateur" | "directeur" | "agent" | "systeme
 type Reveil = (missionId: string, delaiMs?: number) => Promise<void>;
 // Par défaut : un travail BullMQ « executer » (web comme worker). Un réveil en double est sans
 // effet : la mission n'est prise que si elle est encore en file.
+// Les tours du directeur ont leur propre file : une réponse au propriétaire n'attend jamais
+// derrière les missions longues des spécialistes.
 let reveilleur: Reveil = async (missionId, delaiMs = 0) => {
   const { queue } = await import("../queue");
-  await queue("mkt").add("executer", { missionId }, { delay: delaiMs, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 });
+  const [m] = await sysSql()`select type from mkt.missions where id = ${missionId}`;
+  const file = m?.type === "tour_directeur" ? "mkt-directeur" : "mkt";
+  await queue(file).add("executer", { missionId }, { delay: delaiMs, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 });
 };
 /** Remplace le réveil (tests : fonction vide, aucune dépendance à Redis). */
 export function brancherReveil(fn: Reveil) { reveilleur = fn; }
 const reveiller: Reveil = (id, delai) => reveilleur(id, delai).catch(() => {});
+/** Réveil explicite d'une mission (après une transition faite hors de l'orchestrateur). */
+export const reveillerMission = (id: string, delaiMs?: number) => reveiller(id, delaiMs);
 
 // ─── Création et transitions ───────────────────────────────────────────────
 export interface NouvelleMission {
@@ -127,8 +133,13 @@ export async function prendre(worker: string, sql: Sql = sysSql(), missionId?: s
         and not mkt.arret_effectif(m.departement_id)
         and not exists (select 1 from mkt.mission_dependances d join mkt.missions x on x.id = d.depend_de
                         where d.mission_id = m.id and x.statut <> 'succeeded')
-        and (select count(*) from mkt.missions r where r.departement_id = m.departement_id and r.statut = 'running')
-            < (select (valeur #>> '{}')::int from mkt.reglages where cle = 'concurrence_departement')
+        -- Un seul tour du directeur à la fois par département (il décide sur un état à jour) ;
+        -- les tours ne prennent pas de place aux spécialistes, bornés par la concurrence du département.
+        and (m.type <> 'tour_directeur' or not exists (select 1 from mkt.missions t where t.departement_id = m.departement_id
+                                                       and t.type = 'tour_directeur' and t.statut = 'running'))
+        and (m.type = 'tour_directeur' or (select count(*) from mkt.missions r where r.departement_id = m.departement_id
+                                           and r.statut = 'running' and r.type <> 'tour_directeur')
+            < (select (valeur #>> '{}')::int from mkt.reglages where cle = 'concurrence_departement'))
       order by m.priorite desc, m.cree_le
       for update skip locked
       limit 1`;

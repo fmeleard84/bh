@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { sysSql } from "@/server/db";
 import { creerDepartement, ErreurDroit, ErreurMetier, reprendre, suspendre } from "@/server/mkt/departements";
+import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
+import { signaler } from "@/server/mkt/evenements";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
 export interface EtatFormulaire { erreur?: string }
@@ -22,6 +24,8 @@ export async function creerDepartementAction(_: EtatFormulaire, f: FormData): Pr
       accent: texte(f, "accent") || undefined,
     });
     [{ societe_code: code }] = await sysSql()`select societe_code from mkt.departements where id = ${id}`;
+    // Le directeur prend son poste : premier tour (présentation, premières questions, audit s'il en sait assez).
+    await signaler(id, "departement_cree", {});
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;
@@ -39,5 +43,23 @@ export async function suspendreAction(f: FormData) {
 export async function reprendreAction(f: FormData) {
   const user = await requireUser();
   await reprendre(user, texte(f, "departement"));
+  revalidatePath("/", "layout");
+}
+
+export async function envoyerMessageAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  try {
+    await envoyerMessage(user, texte(f, "departement"), texte(f, "contenu"), undefined, texte(f, "jeton"));
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return {};
+}
+
+export async function validerProfilAction(f: FormData) {
+  const user = await requireUser();
+  await validerProfil(user, texte(f, "departement"));
   revalidatePath("/", "layout");
 }

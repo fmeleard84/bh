@@ -31,3 +31,19 @@ curl https://bh.vaya.rip/api/health                # base, redis, worker
 
 Ports locaux : 3300 (web), 5490 (Postgres), 6393 (Redis), tous sur 127.0.0.1.
 Secrets dans `.env` (non versionné).
+
+## Directions marketing (schéma `mkt`)
+
+Une direction marketing par société : un directeur IA qui converse, tient le profil, délègue des
+missions à des spécialistes du catalogue (protocole de brief : cadrage, validation, outils réels,
+livrable contrôlé, revue) et rend compte. Conception : `docs/marketing-department/`.
+
+- Missions : état en base (`mkt.missions`), BullMQ ne sert qu'aux réveils ; réconciliation chaque minute.
+- Agents : rôle Postgres `bh_agent`, RLS par département (`AGENT_DATABASE_URL`, mot de passe `AGENT_DB_PASSWORD`).
+- Catalogue : `src/server/mkt/catalogue.ts` + `prompts/agents/*.md`, publié au démarrage du worker ;
+  modifier un agent publié impose d'incrémenter sa version.
+- Modèle : Gemma sur Trooper (`TROOPER_LLM_URL`), aucune clé externe.
+
+```bash
+npm run test:db     # tests sur base jetable (isolation, moteur de missions, protocole)
+```

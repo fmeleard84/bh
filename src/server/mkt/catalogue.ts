@@ -1,0 +1,125 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import type postgres from "postgres";
+import { sysSql } from "../db";
+
+/**
+ * Catalogue des spécialistes (Agent Registry). Un agent est une définition versionnée :
+ * instructions (prompts/agents/<slug>.md, précédées du protocole commun), outils réels,
+ * schéma de ses données, plafonds. Il ne contient aucune donnée d'entreprise : tout arrive
+ * par le brief de mission. Synchronisé en base au démarrage du worker ; une version publiée
+ * ne change jamais (modifier les instructions impose d'incrémenter la version).
+ */
+// Sorties bornées dans le schéma (longueur des textes, nombre d'éléments) : une génération qui
+// boucle est forcée de s'arrêter (MODEL_BENCHMARK.md, dégénérescence observée sur les longs JSON).
+const S = { type: "string", maxLength: 400 };
+const T = (max: number) => ({ type: "string", maxLength: max });
+export const arr = (items: object, max = 8) => ({ type: "array", items, maxItems: max });
+export const obj = (props: Record<string, object>) => ({ type: "object", additionalProperties: false, required: Object.keys(props), properties: props });
+
+export interface DefinitionAgent {
+  slug: string; version: string; nom: string; specialite: string; categorie: string;
+  competences: string[]; outils: string[]; donnees: object;
+  plafonds: { pas: number; jetons: number; duree_s: number; tours_outils: number };
+  /** Politique : un spécialiste d'audit ne bloque jamais sa mission sur une question au propriétaire. */
+  politique: { escalade_proprietaire: boolean };
+}
+
+export const CATALOGUE: DefinitionAgent[] = [
+  {
+    slug: "business-analyst", version: "1.0.0", nom: "Business Analyst", categorie: "Audit",
+    specialite: "Offre, prix, modèle économique, canaux et preuves de l'entreprise",
+    competences: ["lecture de site", "registre des entreprises", "modèle économique", "repérage des contradictions"],
+    outils: ["lire_site", "lire_page", "entreprise_registre", "recherche_web"],
+    donnees: obj({
+      offre: arr(obj({ nom: S, description: S, prix: T(120) })),
+      cibles: arr(obj({ segment: T(120), description: S })),
+      modele_economique: T(800), canaux_existants: arr(S), preuves: arr(S),
+    }),
+    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 8 },
+    politique: { escalade_proprietaire: false },
+  },
+  {
+    slug: "market-researcher", version: "1.0.0", nom: "Market Researcher", categorie: "Audit",
+    specialite: "Taille et structure du marché, segments, tendances, facteurs d'achat",
+    competences: ["dimensionnement SIRENE", "veille sectorielle sourcée", "segmentation"],
+    outils: ["compter_entreprises", "recherche_web", "lire_page"],
+    donnees: obj({
+      segments: arr(obj({ nom: T(120), description: S, taille: T(120), base_taille: S }), 6),
+      tendances: arr(S), facteurs_achat: arr(S),
+    }),
+    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 10 },
+    politique: { escalade_proprietaire: false },
+  },
+  {
+    slug: "competitor-analyst", version: "1.0.0", nom: "Competitor Analyst", categorie: "Audit",
+    specialite: "Concurrents, alternatives, offres, prix publics, positionnements, écarts",
+    competences: ["recherche de concurrents", "lecture d'offres", "comparaison de positionnement"],
+    outils: ["recherche_web", "lire_page", "lire_site"],
+    donnees: obj({
+      concurrents: arr(obj({ nom: T(120), site: T(200), offre: S, cible: S, prix_public: T(200), positionnement: S, sources: arr(T(300), 4) })),
+      ecarts: arr(S),
+    }),
+    plafonds: { pas: 50, jetons: 350_000, duree_s: 2400, tours_outils: 12 },
+    politique: { escalade_proprietaire: false },
+  },
+];
+
+/** Enveloppe commune à tout livrable : faits sourcés, hypothèses, inconnues, limites. */
+export function schemaLivrable(donnees: object) {
+  return obj({
+    resume: T(1200),
+    affirmations: arr(obj({ enonce: S, statut: { type: "string", enum: ["fait", "hypothese", "inconnu"] }, sources: arr(T(300), 3), confiance: { type: "number" } }), 16),
+    sections: arr(obj({ titre: T(120), contenu: T(1500) }), 6),
+    donnees,
+    limites: arr(S, 6), questions_ouvertes: arr(S, 6), recommandations: arr(S, 6),
+  });
+}
+
+export const SCHEMA_CADRAGE = obj({
+  comprehension: T(800), plan: arr(S, 8), hypotheses: arr(S, 6),
+  questions: arr(obj({ question: S, bloquante: { type: "boolean" } }), 4),
+});
+
+const lirePrompt = (nom: string) => readFileSync(path.join(process.cwd(), "prompts", nom), "utf8").trim();
+export function instructions(d: DefinitionAgent): string {
+  return `${lirePrompt("agents/_protocole.md")}\n\n${lirePrompt(`agents/${d.slug}.md`)}`;
+}
+export function empreinte(d: DefinitionAgent): string {
+  return createHash("sha256").update(JSON.stringify([instructions(d), d.outils, d.donnees, d.plafonds, d.politique])).digest("hex");
+}
+
+/** Publie les versions du catalogue absentes de la base ; refuse une version modifiée sans changement de numéro. */
+export async function synchroniserCatalogue(sql: postgres.Sql = sysSql()): Promise<string[]> {
+  const publiees: string[] = [];
+  for (const d of CATALOGUE) {
+    const texte = instructions(d);
+    const emp = empreinte(d);
+    await sql.begin(async (tx) => {
+      const [a] = await tx`insert into mkt.agents (slug, nom, specialite, categorie) values (${d.slug}, ${d.nom}, ${d.specialite}, ${d.categorie})
+                           on conflict (slug) do update set nom = excluded.nom, specialite = excluded.specialite, categorie = excluded.categorie
+                           returning id`;
+      const [v] = await tx`select empreinte from mkt.agent_versions where agent_id = ${a.id} and version = ${d.version}`;
+      if (v && v.empreinte !== emp) throw new Error(`${d.slug} ${d.version} a changé : incrémenter la version`);
+      if (!v) {
+        await tx`insert into mkt.agent_versions (agent_id, version, instructions, empreinte, competences, outils, schema_donnees, plafonds, modele_politique)
+                 values (${a.id}, ${d.version}, ${texte}, ${emp}, ${d.competences}, ${d.outils}, ${tx.json(d.donnees as never)}, ${tx.json(d.plafonds as never)},
+                         ${tx.json(d.politique as never)})`;
+        publiees.push(`${d.slug}@${d.version}`);
+      }
+    });
+  }
+  return publiees;
+}
+
+export interface VersionAgent { id: string; slug: string; nom: string; version: string; instructions: string; outils: string[]; schema_donnees: object; plafonds: DefinitionAgent["plafonds"]; modele_politique: Partial<DefinitionAgent["politique"]> }
+
+/** Dernière version publiée d'un agent. */
+export async function versionPubliee(slug: string, sql: postgres.Sql | postgres.TransactionSql = sysSql()): Promise<VersionAgent | null> {
+  const [v] = await sql`select v.id, a.slug, a.nom, v.version, v.instructions, v.outils, v.schema_donnees, v.plafonds, v.modele_politique
+                        from mkt.agent_versions v join mkt.agents a on a.id = v.agent_id
+                        where a.slug = ${slug} and a.statut = 'publie' and v.statut = 'publiee'
+                        order by string_to_array(v.version, '.')::int[] desc limit 1`;
+  return (v as unknown as VersionAgent) ?? null;
+}

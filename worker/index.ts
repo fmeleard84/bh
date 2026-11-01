@@ -14,7 +14,7 @@ import { rapportHebdo, seuils } from "../src/server/flux/f8-pilotage";
 import { queue } from "../src/server/queue";
 import { enqueue } from "../src/server/queue";
 import { identifiantWorker, reconcilier, traiter } from "../src/server/mkt/orchestrateur";
-import "../src/server/mkt/executeurs";
+import { synchroniserCatalogue } from "../src/server/mkt/executeurs";
 
 // Directions marketing : l'état des missions est en base ; un travail BullMQ n'est qu'un réveil.
 const WORKER_MKT = identifiantWorker();
@@ -85,8 +85,10 @@ const PROCESSORS: Partial<Record<QueueName, { fn: Processor; concurrency: number
       if (job.name === "reconcilier") return reconcilier();
       return { issue: await traiter(WORKER_MKT, undefined, job.data.missionId) };
     },
-    concurrency: 2,
+    concurrency: 3,
   },
+  // Tours des directeurs : file à part, pour répondre au propriétaire sans attendre les spécialistes.
+  "mkt-directeur": { fn: async (job) => ({ issue: await traiter(WORKER_MKT, undefined, job.data.missionId) }), concurrency: 2 },
   // Un seul F1 à la fois, toutes lignes confondues : l'API refuse au-delà de ~7 req/s.
   sourcer: { fn: async (job) => sourcer(job.data.ligne), concurrency: 1 },
   resoudre: {
@@ -139,6 +141,10 @@ async function battement() {
 }
 await battement();
 const timer = setInterval(() => battement().catch((e) => console.error("battement", e)), 30_000);
+
+// Catalogue des spécialistes : publie les nouvelles versions (une version publiée ne change jamais).
+await synchroniserCatalogue().then((v) => v.length && console.log(`catalogue : ${v.join(", ")} publiés`))
+  .catch((e) => console.error(`catalogue non synchronisé : ${(e as Error).message}`));
 
 // Un flux interrompu par un redémarrage reste lisible comme tel au tableau de bord.
 await sysSql()`update hub.runs set statut = 'interrompu', fin_le = now() where statut = 'en_cours'`;

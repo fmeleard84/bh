@@ -1,4 +1,4 @@
-import { Activity, LayoutDashboard, ShieldCheck } from "lucide-react";
+import { Activity, Bot, LayoutDashboard, ShieldCheck } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { societes } from "@/server/societe";
 import { Coque, NavSection } from "../coque";
@@ -12,6 +12,7 @@ export default async function GlobalLayout({ children }: { children: React.React
     <Coque user={user} societes={liste} nav={<>
       <NavSection titre="Direction">
         <NavLien href="/"><LayoutDashboard /> Vue d'ensemble</NavLien>
+        <NavLien href="/specialistes"><Bot /> Spécialistes</NavLien>
       </NavSection>
       <NavSection titre="Exploitation">
         <NavLien href="/pilotage"><Activity /> Pilotage</NavLien>

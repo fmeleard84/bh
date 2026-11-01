@@ -1,0 +1,256 @@
+import { createHash } from "node:crypto";
+import type postgres from "postgres";
+import { sysSql, withDepartement } from "../db";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { SCHEMA_CADRAGE, obj, arr, schemaLivrable, type VersionAgent } from "./catalogue";
+import { controler, type Livrable, type ResultatControle } from "./controles";
+import { llm, REGLE_SOURCES, type Message } from "./llm";
+import { definitions, outil } from "./outils";
+import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
+import { signaler } from "./evenements";
+
+/**
+ * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
+ *
+ *   brief → cadrage (l'agent reformule, planifie, pose ses questions)
+ *         → validation du cadrage par le directeur (consignes, réponses, ou question remontée au propriétaire)
+ *         → exécution avec outils réels (chaque appel vérifié et enregistré)
+ *         → livrable → contrôles programmatiques → révision si besoin
+ *         → revue du directeur (accepte / renvoie) → révision éventuelle → événement pour le directeur
+ *
+ * Chaque appel de modèle ou d'outil est une étape de l'orchestrateur : une reprise après panne
+ * repart de la dernière étape réussie, sans rien rejouer.
+ */
+type Sql = postgres.Sql;
+
+// Écritures des outils (pages lues) sous le rôle bh_agent : la RLS limite au département.
+type AccesAgent = <T>(departementId: string, fn: (sql: postgres.TransactionSql) => Promise<T>) => Promise<T>;
+let accesAgent: AccesAgent = withDepartement;
+let connexion: () => Sql = sysSql;
+/** Tests : connexions de la base jetable. */
+export function brancherConnexions(o: { proprietaire: () => Sql; agent: AccesAgent }) { connexion = o.proprietaire; accesAgent = o.agent; }
+
+const DIRECTEUR = () => readFileSync(path.join(process.cwd(), "prompts", "directeur.md"), "utf8").trim();
+const S = { type: "string", maxLength: 800 };
+
+export interface Brief { objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; contexte_entreprise: string }
+
+function texteBrief(b: Brief): string {
+  return [
+    `Objectif : ${b.objectif}`, `Périmètre : ${b.perimetre}`,
+    b.questions_cles.length ? `Questions auxquelles répondre :\n${b.questions_cles.map((q) => `- ${q}`).join("\n")}` : "",
+    b.criteres.length ? `Critères d'acceptation :\n${b.criteres.map((q) => `- ${q}`).join("\n")}` : "",
+    `Ce que le directeur sait de l'entreprise :\n${b.contexte_entreprise}`,
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Message du fil de mission, idempotent par clé (une reprise ne le répète pas). */
+export async function poster(sql: Sql, m: { id: string; departement_id: string }, auteur: string, type: string, cle: string, contenu: Record<string, unknown>) {
+  await sql.begin(async (tx) => {
+    const [deja] = await tx`select 1 from mkt.mission_messages where mission_id = ${m.id} and contenu->>'cle' = ${cle}`;
+    if (deja) return;
+    const [{ rang }] = await tx`select coalesce(max(rang), 0)::int + 1 as rang from mkt.mission_messages where mission_id = ${m.id}`;
+    await tx`insert into mkt.mission_messages (mission_id, departement_id, rang, auteur, type, contenu)
+             values (${m.id}, ${m.departement_id}, ${rang}, ${auteur}, ${type}, ${tx.json({ cle, ...contenu } as never)})`;
+  });
+}
+
+async function versionDeLaMission(sql: Sql, ctx: Contexte): Promise<VersionAgent> {
+  const id = ctx.mission.contexte.agent_version_id as string | undefined;
+  if (!id) throw new ErreurDefinitive("mission sans version d'agent");
+  const [v] = await sql`select v.id, a.slug, a.nom, v.version, v.instructions, v.outils, v.schema_donnees, v.plafonds, v.modele_politique
+                        from mkt.agent_versions v join mkt.agents a on a.id = v.agent_id where v.id = ${id}`;
+  if (!v) throw new ErreurDefinitive("version d'agent introuvable");
+  return v as unknown as VersionAgent;
+}
+
+const SCHEMA_VALIDATION = obj({
+  decision: { type: "string", enum: ["valider", "corriger"] }, consignes: S,
+  reponses: arr(obj({ question: S, reponse: S })), questions_pour_le_proprietaire: arr(S),
+});
+const SCHEMA_REVUE = obj({ decision: { type: "string", enum: ["accepter", "renvoyer"] }, points_forts: arr(S), a_corriger: arr(S), synthese: S });
+
+async function executerAgent(ctx: Contexte): Promise<Issue> {
+  const sql = connexion();
+  const m = ctx.mission;
+  const v = await versionDeLaMission(sql, ctx);
+  const brief = m.brief as unknown as Brief;
+  const plafonds = v.plafonds;
+  const systeme = `${v.instructions}\n\n${REGLE_SOURCES}`;
+  const accordes = v.outils.filter((o) => m.outils_accordes.includes(o));
+  const modele = (r: { jetons: number; modele: string }) => ({ jetons: r.jetons, modele: r.modele });
+
+  // ── 1. Cadrage ──────────────────────────────────────────────────────────
+  const cadrage = await ctx.etape("cadrage", { type: "modele", nom: "cadrage", entree: { brief } }, async () => {
+    const r = await llm().json<{ comprehension: string; plan: string[]; hypotheses: string[]; questions: { question: string; bloquante: boolean }[] }>({
+      systeme, schema: SCHEMA_CADRAGE, maxTokens: 2000,
+      messages: [{ role: "user", content: `${texteBrief(brief)}\n\nAvant de travailler, rends ton cadrage : ce que tu as compris de la mission, ton plan (étapes et outils : ${accordes.join(", ")}), tes hypothèses de départ, et tes questions (bloquante = tu ne peux pas bien faire la mission sans la réponse).` }],
+    });
+    return { sortie: r.data, ...modele(r) };
+  });
+  await poster(sql, m, "agent", "cadrage", "cadrage", cadrage);
+
+  // ── 2. Validation du cadrage par le directeur ───────────────────────────
+  const [profil] = await sql`select * from mkt.profils where departement_id = ${m.departement_id} order by version desc limit 1`;
+  const echanges = (await sql`select auteur, contenu from mkt.messages where departement_id = ${m.departement_id} order by cree_le desc limit 12`).reverse()
+    .map((x) => `${x.auteur === "proprietaire" ? "Propriétaire" : "Directeur"} : ${x.contenu}`).join("\n");
+  const validation = await ctx.etape("validation-cadrage", { type: "modele", nom: "validation du cadrage" }, async () => {
+    const r = await llm().json<{ decision: string; consignes: string; reponses: { question: string; reponse: string }[]; questions_pour_le_proprietaire: string[] }>({
+      systeme: `${DIRECTEUR()}\n\nTu relis le cadrage d'un spécialiste avant qu'il travaille. Valide-le ou corrige-le (consignes précises). Réponds à ses questions avec ce que tu sais (profil, conversation, brief).\nquestions_pour_le_proprietaire : RAREMENT, au plus deux, et seulement si la mission est impossible sans la réponse ET que ni le profil ni la conversation ne la donnent. Les objectifs, le budget, la stratégie, la zone ou le modèle économique ne sont jamais bloquants pour un audit : le spécialiste les établit lui-même ou pose une hypothèse explicite. Dans le doute, ne remonte pas la question : demande une hypothèse.`,
+      schema: SCHEMA_VALIDATION, maxTokens: 1500,
+      messages: [{ role: "user", content: `Brief :\n${texteBrief(brief)}\n\nProfil de l'entreprise :\n${JSON.stringify(profil ?? {}, null, 1).slice(0, 6000)}\n\nConversation récente avec le propriétaire :\n${echanges || "aucune"}\n\nCadrage de ${v.nom} :\n${JSON.stringify(cadrage, null, 1)}` }],
+    });
+    return { sortie: r.data, ...modele(r) };
+  });
+  await poster(sql, m, "directeur", "validation_cadrage", "validation-cadrage", validation);
+
+  validation.questions_pour_le_proprietaire = validation.questions_pour_le_proprietaire.filter((q) => q.trim()).slice(0, 2);
+  // Politique de la version : sans droit d'escalade, la question devient une hypothèse explicite à signaler.
+  let sansReponse: string[] = [];
+  if (!v.modele_politique?.escalade_proprietaire && validation.questions_pour_le_proprietaire.length) {
+    sansReponse = validation.questions_pour_le_proprietaire;
+    validation.questions_pour_le_proprietaire = [];
+  }
+  if (validation.questions_pour_le_proprietaire.length) {
+    const reponses = await sql`select contenu from mkt.mission_messages where mission_id = ${m.id} and type = 'reponse' order by rang`;
+    if (!reponses.length) {
+      await sql.begin(async (tx) => {
+        const [deja] = await tx`select 1 from mkt.messages where mission_id = ${m.id} and auteur = 'directeur'`;
+        if (!deja) {
+          await tx`insert into mkt.messages (departement_id, auteur, contenu, mission_id) values (${m.departement_id}, 'directeur',
+                   ${`Avant de lancer « ${m.titre} », ${v.nom} a besoin de votre réponse :\n${validation.questions_pour_le_proprietaire.map((q) => `- ${q}`).join("\n")}`}, ${m.id})`;
+        }
+      });
+      await poster(sql, m, "directeur", "escalade", "escalade", { questions: validation.questions_pour_le_proprietaire });
+      return { statut: "waiting", attend: { type: "evenement", nom: `reponse:${m.id}` }, motif: "question posée au propriétaire" };
+    }
+  }
+  const reponsesProprietaire = (await sql`select contenu from mkt.mission_messages where mission_id = ${m.id} and type = 'reponse' order by rang`)
+    .map((r) => String((r.contenu as { reponse: string }).reponse));
+
+  // ── 3. Exécution avec outils ────────────────────────────────────────────
+  const consigneTravail = [
+    texteBrief(brief),
+    `Ton cadrage :\n${JSON.stringify(cadrage)}`,
+    `Le directeur ${validation.decision === "valider" ? "valide ton cadrage" : "corrige ton cadrage"}. Consignes : ${validation.consignes || "aucune"}`,
+    validation.reponses.length ? `Réponses du directeur :\n${validation.reponses.map((x) => `- ${x.question} → ${x.reponse}`).join("\n")}` : "",
+    reponsesProprietaire.length ? `Réponses du propriétaire :\n${reponsesProprietaire.map((x) => `- ${x}`).join("\n")}` : "",
+    sansReponse.length ? `Questions sans réponse pour l'instant (n'attends pas) : pour chacune, établis-la toi-même si tes outils le permettent, sinon pose une hypothèse explicite et reporte la question dans questions_ouvertes :\n${sansReponse.map((x) => `- ${x}`).join("\n")}` : "",
+    `Travaille maintenant avec tes outils (${accordes.join(", ")}), au plus ${plafonds.tours_outils} tours. Quand tu as assez lu pour répondre au brief, arrête d'appeler des outils et dis-le en une phrase.`,
+  ].filter(Boolean).join("\n\n");
+  const messages: Message[] = [{ role: "user", content: consigneTravail }];
+  const defs = definitions(accordes);
+  for (let tour = 0; tour < plafonds.tours_outils; tour++) {
+    const rep = await ctx.etape(`tour:${tour}`, { type: "modele", nom: `tour ${tour + 1}` }, async () => {
+      const r = await llm().outils({ systeme, messages, outils: defs, maxTokens: 1500 });
+      return { sortie: r.message, jetons: r.jetons, modele: r.modele };
+    });
+    messages.push(rep);
+    if (!rep.tool_calls?.length) break;
+    for (const [j, appel] of rep.tool_calls.entries()) {
+      const nom = appel.function.name;
+      let args: Record<string, unknown> = {};
+      try { args = JSON.parse(appel.function.arguments || "{}"); } catch { /* arguments illisibles : signalés à l'agent */ }
+      const texte = await ctx.etape(`outil:${tour}:${j}`, { type: "outil", nom, entree: args }, async () => {
+        // Contrôle à chaque appel : l'outil doit être accordé par la version ET par la mission.
+        if (!accordes.includes(nom) || !outil(nom)) return { sortie: `Erreur : outil « ${nom} » non autorisé pour cette mission.` };
+        try {
+          const r = await outil(nom)!.executer(args);
+          if (r.sources?.length) {
+            await accesAgent(m.departement_id, async (tx) => {
+              for (const s of r.sources!) {
+                await tx`insert into mkt.sources (departement_id, mission_id, url, titre, outil, texte, empreinte)
+                         values (${m.departement_id}, ${m.id}, ${s.url}, ${s.titre ?? null}, ${nom}, ${s.texte.slice(0, 20000)},
+                                 ${createHash("sha256").update(s.texte).digest("hex")})`;
+              }
+            });
+          }
+          return { sortie: r.texte };
+        } catch (e) {
+          return { sortie: `Erreur de l'outil ${nom} : ${(e as Error).message}` };
+        }
+      });
+      messages.push({ role: "tool", tool_call_id: appel.id, content: texte });
+    }
+  }
+
+  // ── 4. Rédaction, contrôles, révision ──────────────────────────────────
+  const lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
+  const schema = schemaLivrable(v.schema_donnees);
+  const notes = compacter(messages);
+  const rediger = async (n: number, corrections: string[]): Promise<Livrable> =>
+    ctx.etape(`redaction:${n}`, { type: "modele", nom: n === 1 ? "rédaction" : `révision ${n - 1}` }, async () => {
+      const r = await llm().json<Livrable>({
+        systeme, schema, maxTokens: 7000,
+        messages: [{ role: "user", content: [
+          texteBrief(brief),
+          `Notes de ton travail (ce que tes outils ont renvoyé) :\n${notes}`,
+          `Pages réellement lues, seules citables comme sources de faits :\n${lues.map((u) => `- ${u}`).join("\n") || "(aucune)"}`,
+          corrections.length ? `À corriger impérativement dans cette version :\n${corrections.map((c) => `- ${c}`).join("\n")}` : "",
+          "Rédige ton livrable. Chaque fait cite au moins une page de la liste ci-dessus ; le reste est hypothèse ou inconnue.",
+        ].filter(Boolean).join("\n\n") }],
+      });
+      return { sortie: r.data, ...modele(r) };
+    });
+  const enregistrer = async (n: number, l: Livrable, c: ResultatControle) => {
+    await sql`insert into mkt.livrables (departement_id, mission_id, version, contenu, controles)
+              values (${m.departement_id}, ${m.id}, ${n}, ${sql.json(l as never)}, ${sql.json(c as never)})
+              on conflict (mission_id, version) do nothing`;
+    await poster(sql, m, "agent", "livrable_soumis", `livrable:${n}`, { version: n, controles: c });
+  };
+
+  let n = 1;
+  let livrable = await rediger(n, []);
+  let controle = controler(livrable, lues);
+  await enregistrer(n, livrable, controle);
+  if (!controle.ok) {
+    n++;
+    livrable = await rediger(n, controle.problemes);
+    controle = controler(livrable, lues);
+    await enregistrer(n, livrable, controle);
+  }
+
+  // ── 5. Revue du directeur, une révision au plus ────────────────────────
+  const revoir = async (k: number) => ctx.etape(`revue:${k}`, { type: "modele", nom: "revue du directeur" }, async () => {
+    const r = await llm().json<{ decision: "accepter" | "renvoyer"; points_forts: string[]; a_corriger: string[]; synthese: string }>({
+      systeme: `${DIRECTEUR()}\n\nTu relis le livrable d'un spécialiste contre son brief et ses critères d'acceptation. Les contrôles automatiques sont fiables : un livrable qui ne les passe pas doit être renvoyé. Renvoie aussi s'il ne répond pas aux questions du brief. Sois précis dans a_corriger.`,
+      schema: SCHEMA_REVUE, maxTokens: 1500,
+      messages: [{ role: "user", content: `Brief :\n${texteBrief(brief)}\n\nContrôles automatiques : ${controle.ok ? "passés" : `ÉCHEC\n${controle.problemes.join("\n")}`}\n\nLivrable :\n${JSON.stringify(livrable).slice(0, 24000)}` }],
+    });
+    const decision = controle.ok ? r.data.decision : "renvoyer";
+    return { sortie: { ...r.data, decision }, ...modele(r) };
+  });
+  let revue = await revoir(1);
+  await poster(sql, m, "directeur", "revue", "revue:1", revue);
+  if (revue.decision === "renvoyer") {
+    n++;
+    livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
+    controle = controler(livrable, lues);
+    await enregistrer(n, livrable, controle);
+    revue = await revoir(2);
+    await poster(sql, m, "directeur", "revue", "revue:2", revue);
+  }
+  const accepte = revue.decision === "accepter" && controle.ok;
+  const [l] = await sql`update mkt.livrables set statut = ${accepte ? "accepte" : "renvoye"}, revue = ${sql.json(revue as never)}
+                        where mission_id = ${m.id} and version = ${n} returning id`;
+  await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);
+  return { statut: "succeeded", resultat: { livrable_id: l.id, version: n, accepte, controles: controle.stats } };
+}
+
+/** Notes de travail compactes pour la rédaction : réponses des outils, tronquées si besoin. */
+function compacter(messages: Message[]): string {
+  const morceaux = messages.slice(1).map((x) => x.role === "tool" ? x.content ?? "" : x.content ? `(note) ${x.content}` : "").filter(Boolean);
+  let total = morceaux.reduce((a, t) => a + t.length, 0);
+  for (let i = 0; total > 45_000 && i < morceaux.length; i++) {
+    const avant = morceaux[i].length;
+    morceaux[i] = morceaux[i].slice(0, 1500);
+    total -= avant - morceaux[i].length;
+  }
+  return morceaux.join("\n\n");
+}
+
+/** Erreur à lever quand une mission demande un agent absent du catalogue. */
+export const agentInconnu = (slug: string) => new ErreurBloquante(`agent « ${slug} » absent du catalogue`, "catalogue");
+
+enregistrerExecuteur("agent", executerAgent);

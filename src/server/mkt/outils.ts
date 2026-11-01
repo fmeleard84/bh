@@ -1,0 +1,128 @@
+import { promises as dns } from "node:dns";
+import { isIP } from "node:net";
+import { lire, rechercher } from "../sources/web";
+import { chercher } from "../sources/recherche-entreprises";
+import { lireSite, volume } from "../conseiller";
+import { libelle } from "../naf";
+import { ErreurDefinitive } from "./orchestrateur";
+import type { DefOutil } from "./llm";
+
+/**
+ * Outils réels des agents (Tool Registry). Chaque outil déclare son schéma ; le runtime
+ * vérifie à chaque appel qu'il est accordé (version d'agent ∩ mission) avant de l'exécuter.
+ * Les pages lues deviennent des sources (seules citables) ; les résultats de recherche ne
+ * sont que des pistes à lire.
+ */
+export interface PageSource { url: string; titre?: string; texte: string }
+export interface ResultatOutil { texte: string; sources?: PageSource[] }
+export interface Outil {
+  nom: string;
+  description: string;
+  parametres: object;
+  executer(args: Record<string, unknown>): Promise<ResultatOutil>;
+}
+
+const S = { type: "string" };
+const obj = (props: Record<string, object>, requis = Object.keys(props)) => ({ type: "object", additionalProperties: false, required: requis, properties: props });
+
+// ─── Sécurité des adresses : jamais d'adresse interne (SSRF) ───────────────
+function ipPrivee(ip: string): boolean {
+  if (ip.includes(":")) return ip === "::1" || /^f[cd]/i.test(ip) || /^fe80/i.test(ip) || ip.startsWith("::ffff:") && ipPrivee(ip.slice(7));
+  const [a, b] = ip.split(".").map(Number);
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+export async function urlSure(brute: string): Promise<string> {
+  const u = new URL(/^https?:\/\//i.test(brute.trim()) ? brute.trim() : `https://${brute.trim()}`);
+  if (!["http:", "https:"].includes(u.protocol)) throw new ErreurDefinitive(`protocole refusé : ${u.protocol}`);
+  const hote = u.hostname.toLowerCase();
+  if (hote === "localhost" || hote.endsWith(".local") || hote.endsWith(".internal") || !hote.includes(".")) throw new Error(`adresse refusée : ${hote}`);
+  const ips = isIP(hote) ? [hote] : (await dns.lookup(hote, { all: true }).catch(() => [])).map((x) => x.address);
+  if (!ips.length) throw new Error(`domaine introuvable : ${hote}`);
+  if (ips.some(ipPrivee)) throw new Error(`adresse interne refusée : ${hote}`);
+  return u.toString();
+}
+
+const encadrer = (p: PageSource, max: number) => `<source url="${p.url}">\n${p.texte.replace(/\s+/g, " ").slice(0, max)}\n</source>`;
+
+// ─── Outils ────────────────────────────────────────────────────────────────
+const OUTILS: Outil[] = [
+  {
+    nom: "lire_site",
+    description: "Lit la page d'accueil d'un site et jusqu'à 6 pages internes utiles (offre, tarifs, clients, secteurs, études). Chaque page lue devient une source citable.",
+    parametres: obj({ url: S }),
+    async executer(a) {
+      const url = await urlSure(String(a.url));
+      const pages = await lireSite(url);
+      if (!pages.length) return { texte: `Site illisible : ${url}` };
+      return { texte: pages.map((p) => encadrer(p, 2500)).join("\n\n"), sources: pages.map((p) => ({ url: p.url, texte: p.texte })) };
+    },
+  },
+  {
+    nom: "lire_page",
+    description: "Lit une page web précise (texte rendu, JavaScript compris). Obligatoire avant de citer une page comme source.",
+    parametres: obj({ url: S }),
+    async executer(a) {
+      const url = await urlSure(String(a.url));
+      const p = await lire(url);
+      if (!p) return { texte: `Page illisible : ${url}` };
+      const titre = p.html.match(/<title[^>]*>([^<]{0,200})/i)?.[1]?.trim();
+      return { texte: encadrer({ url: p.url, texte: p.texte }, 6000), sources: [{ url: p.url, titre, texte: p.texte.replace(/\s+/g, " ").slice(0, 20000) }] };
+    },
+  },
+  {
+    nom: "recherche_web",
+    description: "Recherche sur le web. Renvoie titres, adresses et extraits : ce sont des pistes, pas des preuves. Lire la page (lire_page) avant de la citer.",
+    parametres: obj({ requete: S }),
+    async executer(a) {
+      const r = (await rechercher(String(a.requete))).slice(0, 8);
+      if (!r.length) return { texte: "Aucun résultat." };
+      return { texte: `<resultats requete="${String(a.requete).replace(/"/g, "'")}">\n${r.map((x, i) => `${i + 1}. ${x.titre}\n   ${x.url}\n   ${x.extrait}`).join("\n")}\n</resultats>` };
+    },
+  },
+  {
+    nom: "entreprise_registre",
+    description: "Cherche une entreprise française dans le registre officiel (SIRENE, API Recherche d'entreprises) : SIREN, activité, effectif, date de création, siège, dirigeants.",
+    parametres: obj({ nom_ou_siren: S }),
+    async executer(a) {
+      const q = String(a.nom_ou_siren).trim();
+      const page = await chercher({ q, per_page: 5 }, 2);
+      if (!page.results.length) return { texte: `Aucune entreprise trouvée pour « ${q} ».` };
+      const lignes = page.results.map((r) => [
+        `${r.nom_complet} (SIREN ${r.siren})`,
+        `activité ${r.activite_principale ?? "?"} ${r.activite_principale ? `(${libelle(r.activite_principale) ?? "?"})` : ""}`,
+        `effectif ${r.tranche_effectif_salarie ?? "?"}, catégorie ${r.categorie_entreprise ?? "?"}, créée ${r.date_creation ?? "?"}`,
+        `siège ${r.siege.code_postal ?? ""} ${r.siege.libelle_commune ?? ""}, ${r.nombre_etablissements_ouverts ?? "?"} établissement(s), état ${r.etat_administratif}`,
+      ].join(" ; "));
+      const url = `https://annuaire-entreprises.data.gouv.fr/rechercher?terme=${encodeURIComponent(q)}`;
+      const texte = lignes.join("\n");
+      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: [{ url, titre: `Registre : ${q}`, texte }] };
+    },
+  },
+  {
+    nom: "compter_entreprises",
+    description: "Compte les entreprises françaises actives par codes NAF (format 62.01Z), départements (01 à 976) et tranches d'effectif INSEE (00, 01, 02, 03, 11, 12, 21, 22, 31, 32, 41…). Sert à dimensionner un marché.",
+    parametres: obj({ naf: { type: "array", items: S }, departements: { type: "array", items: S }, effectif_min: S, effectif_max: S }),
+    async executer(a) {
+      const p = { naf: (a.naf as string[]) ?? [], departements: (a.departements as string[]) ?? [], effectif_min: String(a.effectif_min ?? ""), effectif_max: String(a.effectif_max ?? "") };
+      const n = await volume(p);
+      const desc = `NAF ${p.naf.map((c) => `${c} (${libelle(c) ?? "code inconnu"})`).join(", ") || "?"} ; départements ${p.departements.join(", ") || "toute la France"} ; effectif ${p.effectif_min || "?"} à ${p.effectif_max || "?"}`;
+      const texte = n === null ? `Comptage impossible pour ${desc}.` : `${n} entreprises actives : ${desc} (source : SIRENE via l'API Recherche d'entreprises, ${new Date().toISOString().slice(0, 10)}).`;
+      const url = `https://recherche-entreprises.api.gouv.fr/search?activite_principale=${encodeURIComponent(p.naf.join(","))}&departement=${encodeURIComponent(p.departements.join(","))}`;
+      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: n === null ? [] : [{ url, titre: "Comptage SIRENE", texte }] };
+    },
+  },
+];
+
+const PAR_NOM = new Map(OUTILS.map((o) => [o.nom, o]));
+/** Tests : remplace l'exécution d'un outil (aucun accès réseau). */
+export function remplacerOutil(nom: string, executer: Outil["executer"]) {
+  const o = PAR_NOM.get(nom);
+  if (o) PAR_NOM.set(nom, { ...o, executer });
+}
+export const NOMS_OUTILS = OUTILS.map((o) => o.nom);
+export function outil(nom: string): Outil | undefined { return PAR_NOM.get(nom); }
+export function definitions(noms: string[]): DefOutil[] {
+  return noms.map((n) => PAR_NOM.get(n)).filter((o): o is Outil => !!o)
+    .map((o) => ({ type: "function", function: { name: o.nom, description: o.description, parameters: o.parametres } }));
+}

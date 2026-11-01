@@ -1,0 +1,242 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
+import { creerDepartement } from "../src/server/mkt/departements";
+import { brancherReveil, creerMission, prendre, traiter } from "../src/server/mkt/orchestrateur";
+import { brancherLLM, type FournisseurLLM, type Message } from "../src/server/mkt/llm";
+import { remplacerOutil } from "../src/server/mkt/outils";
+import { brancherConnexions } from "../src/server/mkt/runtime-agent";
+import { appliquer, brancherConnexionDirecteur, type Tour } from "../src/server/mkt/directeur";
+import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
+import { envoyerMessage } from "../src/server/mkt/conversation";
+import { signaler } from "../src/server/mkt/evenements";
+import "../src/server/mkt/executeurs";
+
+/**
+ * Lots L3 à L5 — protocole de brief et tours du directeur, avec un modèle simulé déterministe
+ * et des outils sans réseau. Ce qui est éprouvé ici, c'est la mécanique (contrôles, droits,
+ * allers-retours, idempotence), pas la qualité du modèle (voir l'essai de bout en bout).
+ */
+const tourVide = (o: Partial<Tour> = {}): Tour => ({
+  message_proprietaire: "", questions_au_proprietaire: [], reponses_agents: [], missions: [],
+  profil_maj: { offre: [], modele_economique: "", segments: [], zones: [], cycle_vente: "", valeur_client: "", capacite_commerciale: "", contraintes: [], objectifs: "", budget: "", questions_ouvertes: [] },
+  ...o,
+});
+
+describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
+  let b: BaseTest;
+  let admin = "";
+  let dep = "";
+  const tours: Tour[] = [];
+  let escalader = false;
+  let citerNonLue = true;
+  const appelsOutils: string[] = [];
+
+  const fauxLLM: FournisseurLLM = {
+    async json<T>({ schema, messages }: { schema: object; messages: Message[] }) {
+      const p = (schema as { properties: Record<string, unknown> }).properties;
+      const contenu = String(messages.at(-1)?.content ?? "");
+      let data: unknown;
+      if ("message_proprietaire" in p) data = tours.shift() ?? tourVide();
+      else if ("comprehension" in p) data = { comprehension: "Établir l'offre", plan: ["lire le site"], hypotheses: [], questions: escalader ? [{ question: "Quel est votre panier moyen ?", bloquante: true }] : [] };
+      else if ("questions_pour_le_proprietaire" in p) data = { decision: "valider", consignes: "Lis aussi les tarifs.", reponses: [], questions_pour_le_proprietaire: escalader ? ["Quel est votre panier moyen ?"] : [] };
+      else if ("points_forts" in p) data = { decision: "accepter", points_forts: ["sourcé"], a_corriger: [], synthese: "Bon livrable." };
+      else if ("resume" in p) {
+        const corrige = contenu.includes("À corriger impérativement");
+        const source = citerNonLue && !corrige ? "https://ailleurs.example/jamais-lue" : "https://exemple-test.fr/offre";
+        data = {
+          resume: "L'entreprise vend un audit.", sections: [], limites: [], questions_ouvertes: [], recommandations: [],
+          affirmations: [
+            { enonce: "L'offre est un audit à 490 €", statut: "fait", sources: [source], confiance: 0.9 },
+            { enonce: "Les clients sont des PME", statut: "hypothese", sources: [], confiance: 0.5 },
+            { enonce: "Le taux de conversion est inconnu", statut: "inconnu", sources: [], confiance: 0 },
+          ],
+          donnees: { offre: [{ nom: "Audit", description: "audit", prix: "490 €" }], cibles: [], modele_economique: "vente unitaire", canaux_existants: [], preuves: [] },
+        };
+      } else throw new Error("schéma inattendu");
+      return { data: data as T, jetons: 10, modele: "faux" };
+    },
+    async outils({ messages }) {
+      const dejaOutil = messages.some((m) => m.role === "tool");
+      if (dejaOutil) return { message: { role: "assistant", content: "J'ai assez lu." }, jetons: 5, modele: "faux" };
+      return { message: { role: "assistant", content: null, tool_calls: [
+        { id: "a1", type: "function", function: { name: "lire_page", arguments: JSON.stringify({ url: "https://exemple-test.fr/offre" }) } },
+        { id: "a2", type: "function", function: { name: "compter_entreprises", arguments: "{}" } },
+      ] }, jetons: 5, modele: "faux" };
+    },
+  };
+
+  const viderFile = async () => { for (let i = 0; i < 30 && (await traiter("w", b.sql)); i++); };
+
+  beforeAll(async () => {
+    brancherReveil(async () => {});
+    brancherLLM(fauxLLM);
+    remplacerOutil("lire_page", async (a) => { appelsOutils.push(`lire_page ${a.url}`); return { texte: "<source>Audit à 490 €</source>", sources: [{ url: String(a.url), texte: "Audit à 490 €" }] }; });
+    remplacerOutil("compter_entreprises", async () => { appelsOutils.push("compter_entreprises"); return { texte: "12" }; });
+    b = await creerBaseTest();
+    brancherConnexions({ proprietaire: () => b.sql, agent: (d, fn) => b.commeAgent(d, fn) });
+    brancherConnexionDirecteur(() => b.sql);
+    await synchroniserCatalogue(b.sql);
+    [{ id: admin }] = await b.sql`insert into hub.utilisateurs (email, nom, super_admin) values ('admin@test.local', 'admin', true) returning id`;
+    dep = await creerDepartement({ id: admin }, { societe: { code: "isoligne" }, description: "Mesure ce qu'une IA lit d'un site" }, b.sql);
+    // Agent de test autorisé à remonter une question au propriétaire (les agents d'audit ne le sont pas).
+    await b.sql`insert into mkt.agents (slug, nom, specialite, categorie) values ('test-escalade', 'Test escalade', 'test', 'Test')`;
+    await b.sql`insert into mkt.agent_versions (agent_id, version, instructions, empreinte, outils, schema_donnees, plafonds, modele_politique)
+                select (select id from mkt.agents where slug = 'test-escalade'), '1.0.0', v.instructions, 'test', v.outils, v.schema_donnees, v.plafonds,
+                       '{"escalade_proprietaire": true}'
+                from mkt.agent_versions v join mkt.agents a on a.id = v.agent_id where a.slug = 'business-analyst'`;
+  }, 120_000);
+  afterAll(async () => { brancherLLM(null); await b?.fermer(); });
+
+  it("le catalogue est publié et une version publiée est immuable", async () => {
+    const v = await b.sql`select a.slug, v.version from mkt.agent_versions v join mkt.agents a on a.id = v.agent_id order by a.slug`;
+    expect(v.map((x) => x.slug)).toEqual(["business-analyst", "competitor-analyst", "market-researcher", "test-escalade"]);
+    expect(await synchroniserCatalogue(b.sql)).toEqual([]);
+    await expect(b.sql`update mkt.agent_versions set instructions = 'autre'`).rejects.toThrow(/nouvelle version/);
+  });
+
+  it("tour du directeur : message, profil, missions par clé avec dépendances, refus de politique tracés", async () => {
+    tours.push(tourVide({
+      message_proprietaire: "Bonjour, je lance l'audit. Quel est votre objectif à six mois ?",
+      profil_maj: { ...tourVide().profil_maj, offre: ["Audit de lisibilité IA à 490 €"], zones: ["France"] },
+      missions: [
+        { cle: "audit-concurrence", agent: "competitor-analyst", titre: "Concurrents", objectif: "o", perimetre: "p", questions_cles: [], criteres: ["4 concurrents lus"], depend_de: ["audit-offre"], justification: "j" },
+        { cle: "audit-offre", agent: "business-analyst", titre: "Offre", objectif: "Établir l'offre", perimetre: "site", questions_cles: ["Quels prix ?"], criteres: ["prix sourcés"], depend_de: [], justification: "j" },
+        { cle: "redaction", agent: "copywriter", titre: "Annonces", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "j" },
+        { cle: "x", agent: "market-researcher", titre: "Marché", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: ["inexistante"], justification: "j" },
+      ],
+    }));
+    await signaler(dep, "departement_cree", {}, b.sql);
+    citerNonLue = true;
+    await traiter("w", b.sql); // le tour seul
+
+    const [msg] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur'`;
+    expect(msg.contenu).toMatch(/objectif à six mois/);
+    const [p] = await b.sql`select version, offre, cree_par_type from mkt.profils where departement_id = ${dep} order by version desc limit 1`;
+    expect(p).toMatchObject({ version: 2, offre: ["Audit de lisibilité IA à 490 €"], cree_par_type: "directeur" });
+    const decisions = await b.sql`select type, resultat, motif from mkt.decisions where departement_id = ${dep} order by cree_le`;
+    expect(decisions.filter((d) => d.resultat === "appliquee").map((d) => d.type)).toEqual(["mettre_a_jour_profil", "creer_mission", "creer_mission"]);
+    expect(decisions.filter((d) => d.resultat === "refusee_politique").map((d) => d.motif)).toEqual(["agent « copywriter » absent du catalogue", "dépendance inconnue : inexistante"]);
+    const [dependance] = await b.sql`select m.cle, x.cle as depend from mkt.mission_dependances d join mkt.missions m on m.id = d.mission_id join mkt.missions x on x.id = d.depend_de`;
+    expect(dependance).toEqual({ cle: "audit-concurrence", depend: "audit-offre" });
+    expect((await b.sql`select statut from mkt.departements where id = ${dep}`)[0].statut).toBe("audit");
+    const [brief] = await b.sql`select contenu from mkt.mission_messages mm join mkt.missions m on m.id = mm.mission_id where m.cle = 'audit-offre' and mm.type = 'brief'`;
+    expect(brief.contenu.contexte_entreprise).toMatch(/Audit de lisibilité IA à 490 €/);
+  });
+
+  it("mission d'agent : cadrage, validation, outil refusé, source enregistrée, citation non lue rejetée puis corrigée, revue", async () => {
+    await b.sql`update mkt.missions set statut = 'cancelled' where cle = 'audit-concurrence'`;
+    const [m] = await b.sql`select id from mkt.missions where cle = 'audit-offre'`;
+    expect(await traiter("w", b.sql, m.id)).toBe("succeeded");
+
+    const fil = await b.sql`select type from mkt.mission_messages where mission_id = ${m.id} order by rang`;
+    expect(fil.map((x) => x.type)).toEqual(["brief", "cadrage", "validation_cadrage", "livrable_soumis", "livrable_soumis", "revue"]);
+    expect(appelsOutils).toEqual(["lire_page https://exemple-test.fr/offre"]);
+    const [refus] = await b.sql`select sortie from mkt.run_etapes where mission_id = ${m.id} and nom = 'compter_entreprises'`;
+    expect(refus.sortie).toMatch(/non autorisé/);
+    const sources = await b.commeAgent(dep, (tx) => tx`select url from mkt.sources where mission_id = ${m.id}`);
+    expect(sources.map((s) => s.url)).toEqual(["https://exemple-test.fr/offre"]);
+
+    const livrables = await b.sql`select version, statut, controles from mkt.livrables where mission_id = ${m.id} order by version`;
+    expect(livrables[0].controles.ok).toBe(false);
+    expect(livrables[0].controles.problemes[0]).toMatch(/page non lue/);
+    expect(livrables[1]).toMatchObject({ version: 2, statut: "accepte" });
+    expect(livrables[1].controles.ok).toBe(true);
+
+    const [ev] = await b.sql`select type, charge from mkt.evenements_directeur where departement_id = ${dep} and type = 'mission_terminee'`;
+    expect(ev.charge).toMatchObject({ mission_id: m.id, accepte: true });
+    const tour = await b.sql`select statut from mkt.missions where departement_id = ${dep} and type = 'tour_directeur' and statut = 'queued'`;
+    expect(tour.length).toBe(1);
+  });
+
+  it("question bloquante : remontée au propriétaire, réponse transmise par le directeur, reprise avec tous ses essais", async () => {
+    await viderFile();
+    escalader = true; citerNonLue = false;
+    tours.push(tourVide({ missions: [{ cle: "audit-offre-2", agent: "test-escalade", titre: "Offre détaillée", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "j" }] }));
+    await signaler(dep, "message_proprietaire", {}, b.sql);
+    await traiter("w", b.sql);
+    const [m] = await b.sql`select id from mkt.missions where cle = 'audit-offre-2'`;
+    expect(await traiter("w", b.sql, m.id)).toBe("waiting");
+    const [q] = await b.sql`select contenu from mkt.messages where mission_id = ${m.id}`;
+    expect(q.contenu).toMatch(/panier moyen/);
+
+    // Le propriétaire répond dans la conversation ; le directeur transmet au spécialiste.
+    tours.push(tourVide({ message_proprietaire: "Merci, je transmets.", reponses_agents: [{ mission_id: m.id, reponse: "Panier moyen : 490 € HT." }] }));
+    await envoyerMessage({ id: admin }, dep, "Notre panier moyen est de 490 € HT.", b.sql);
+    await traiter("w", b.sql);
+    const [apres] = await b.sql`select statut, essais from mkt.missions where id = ${m.id}`;
+    expect(apres).toEqual({ statut: "queued", essais: 0 });
+    expect(await traiter("w", b.sql, m.id)).toBe("succeeded");
+    const fil = await b.sql`select type from mkt.mission_messages where mission_id = ${m.id} order by rang`;
+    expect(fil.map((x) => x.type)).toEqual(["brief", "cadrage", "validation_cadrage", "escalade", "reponse", "livrable_soumis", "revue"]);
+    escalader = false;
+  });
+
+  it("un agent d'audit ne bloque jamais sur une question : elle devient une hypothèse à signaler", async () => {
+    await viderFile();
+    escalader = true; citerNonLue = false;
+    tours.push(tourVide({ missions: [{ cle: "audit-offre-3", agent: "business-analyst", titre: "Offre sans attente", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "j" }] }));
+    await signaler(dep, "message_proprietaire", {}, b.sql);
+    await traiter("w", b.sql);
+    const [m] = await b.sql`select id from mkt.missions where cle = 'audit-offre-3'`;
+    expect(await traiter("w", b.sql, m.id)).toBe("succeeded");
+    expect((await b.sql`select count(*)::int as n from mkt.messages where mission_id = ${m.id}`)[0].n).toBe(0);
+    const [tour] = await b.sql`select entree from mkt.run_etapes where mission_id = ${m.id} and nom = 'tour 1'`;
+    expect(tour).toBeDefined();
+    escalader = false;
+  });
+
+  it("un tour rejoué n'applique pas deux fois ses décisions", async () => {
+    const [t] = await b.sql`select id from mkt.missions where type = 'tour_directeur' order by cree_le limit 1`;
+    const avant = (await b.sql`select count(*)::int as n from mkt.decisions`)[0].n;
+    const c = { d: { statut: "audit" }, p: undefined, conversation: [], missions: [], evenements: [], catalogue: [] } as never;
+    await appliquer(b.sql, t.id, dep, tourVide({ missions: [{ cle: "z", agent: "business-analyst", titre: "t", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "" }] }), c, []);
+    expect((await b.sql`select count(*)::int as n from mkt.decisions`)[0].n).toBe(avant);
+  });
+
+  it("questions posées dans le message, valeurs de remplissage jamais enregistrées dans le profil", async () => {
+    await viderFile();
+    const avant = (await b.sql`select max(version)::int as v from mkt.profils where departement_id = ${dep}`)[0].v;
+    tours.push(tourVide({
+      message_proprietaire: "Bonjour.", questions_au_proprietaire: ["Quel est votre budget mensuel ?", "à établir"],
+      profil_maj: { ...tourVide().profil_maj, budget: "à établir", objectifs: "—", segments: ["à établir"], cycle_vente: "1 à 2 mois" },
+    }));
+    await signaler(dep, "message_proprietaire", {}, b.sql);
+    await traiter("w", b.sql);
+    const [m] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
+    expect(m.contenu).toBe("Bonjour.\n\n1. Quel est votre budget mensuel ?");
+    const [p] = await b.sql`select version, budget, objectifs, segments, cycle_vente from mkt.profils where departement_id = ${dep} order by version desc limit 1`;
+    expect(p.version).toBeGreaterThanOrEqual(avant);
+    expect(p.cycle_vente).toEqual({ texte: "1 à 2 mois" });
+    expect(JSON.stringify([p.budget, p.objectifs, p.segments])).not.toMatch(/établir|—/);
+  });
+
+  it("un message renvoyé (même jeton) n'est enregistré et traité qu'une fois", async () => {
+    await viderFile();
+    expect(await envoyerMessage({ id: admin }, dep, "Bonjour", b.sql, "jeton-1")).toBe(true);
+    expect(await envoyerMessage({ id: admin }, dep, "Bonjour", b.sql, "jeton-1")).toBe(false);
+    const [n] = await b.sql`select count(*)::int as n from mkt.messages where jeton = 'jeton-1'`;
+    expect(n.n).toBe(1);
+  });
+
+  it("un seul tour du directeur à la fois, et les tours ne prennent pas de place aux spécialistes", async () => {
+    await viderFile();
+    await b.sql`update mkt.reglages set valeur = '1' where cle = 'concurrence_departement'`;
+    const sys = { type: "systeme" as const };
+    const agent = await creerMission({ departementId: dep, type: "agent", titre: "occupe", enFile: true, acteur: sys }, b.sql);
+    expect((await prendre("w1", b.sql, agent))?.id).toBe(agent);
+    const t1 = await creerMission({ departementId: dep, type: "tour_directeur", titre: "tour 1", enFile: true, acteur: sys }, b.sql);
+    expect((await prendre("w2", b.sql))?.id).toBe(t1); // pas bloqué par l'agent en cours
+    await creerMission({ departementId: dep, type: "tour_directeur", titre: "tour 2", enFile: true, acteur: sys }, b.sql);
+    expect(await prendre("w3", b.sql)).toBeNull(); // le tour 2 attend la fin du tour 1
+    await b.sql`update mkt.missions set statut = 'cancelled' where statut in ('running', 'queued')`;
+    await b.sql`update mkt.reglages set valeur = '2' where cle = 'concurrence_departement'`;
+  });
+
+  it("isolation : un autre département ne voit ni sources, ni livrables, ni conversation", async () => {
+    const autre = await creerDepartement({ id: admin }, { societe: { code: "velosiq" } }, b.sql);
+    for (const t of ["sources", "livrables", "messages", "decisions", "evenements_directeur", "affectations"]) {
+      const n = await b.commeAgent(autre, (tx) => tx`select count(*)::int as n from ${tx("mkt")}.${tx(t)}`);
+      expect(n[0].n, t).toBe(0);
+    }
+  });
+});
