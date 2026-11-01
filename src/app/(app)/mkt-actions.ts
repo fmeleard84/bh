@@ -8,6 +8,7 @@ import { creerDepartement, ErreurDroit, ErreurMetier, reinitialiser, reprendre, 
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
+import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
 export interface EtatFormulaire { erreur?: string; envoye?: number }
@@ -98,4 +99,18 @@ export async function deciderStrategieAction(_: EtatFormulaire, f: FormData): Pr
   }
   revalidatePath("/", "layout");
   return { envoye: Date.now() };
+}
+
+export async function deciderContenuAction(f: FormData) {
+  const user = await requireUser();
+  const d = texte(f, "decision");
+  await deciderContenu(user, texte(f, "contenu"), d === "valide" ? "valide" : "refuse", texte(f, "commentaire"));
+  revalidatePath("/", "layout");
+}
+
+export async function creerCibleAction(f: FormData) {
+  const user = await requireUser();
+  const code = await creerCibleProposee(user, texte(f, "proposition"));
+  revalidatePath("/", "layout");
+  redirect(`/s/${texte(f, "societe")}/cibles/${code}`);
 }

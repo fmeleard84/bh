@@ -89,6 +89,33 @@ export const CATALOGUE: DefinitionAgent[] = [
     plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 4, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
+  {
+    slug: "copywriter", version: "1.0.0", nom: "Copywriter", categorie: "Contenu",
+    specialite: "Messages de prospection, annonces, posts et pages, fidèles à la stratégie et sans chiffre inventé",
+    competences: ["rédaction B2B", "variantes à tester", "adaptation par canal"],
+    outils: ["lire_site"],
+    donnees: obj({
+      contenus: arr(obj({ canal: T(80), format: T(40), cible: T(160), variante: T(20), titre: T(160), texte: T(2000), appel_action: T(160) }), 8),
+    }),
+    plafonds: { pas: 30, jetons: 250_000, duree_s: 1500, tours_outils: 3, min_lectures: 1 },
+    politique: { escalade_proprietaire: false },
+  },
+  {
+    slug: "lead-generation-expert", version: "1.0.0", nom: "Lead Generation Expert", categorie: "Prospection",
+    specialite: "Cible de prospection directe sourçable dans SIRENE, reliée à l'équipe prospection de BH",
+    competences: ["ciblage NAF et effectifs", "dimensionnement SIRENE", "vérification au registre"],
+    outils: ["compter_entreprises", "entreprise_registre", "recherche_web", "lire_page"],
+    donnees: obj({
+      cible: obj({
+        nom: T(80), description: T(400), naf: arr(obj({ code: T(10), activite: T(120) }), 8), departements: arr(T(4), 20),
+        effectif_min: T(4), effectif_max: T(4), indices_metier: arr(T(40), 12), constat_type: T(300), offre_entree: T(200),
+      }),
+      comptes_exemples: arr(obj({ nom: T(120), siren: T(12), pourquoi: S }), 4),
+      volume_estime: N,
+    }),
+    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 8, min_lectures: 0 },
+    politique: { escalade_proprietaire: false },
+  },
 ];
 
 /**

@@ -91,7 +91,7 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
 
   it("le catalogue est publié et une version publiée est immuable", async () => {
     const v = await b.sql`select a.slug, v.version from mkt.agent_versions v join mkt.agents a on a.id = v.agent_id order by a.slug`;
-    expect(v.map((x) => x.slug).sort()).toEqual(["business-analyst", "competitor-analyst", "market-researcher", "marketing-strategist", "test-escalade"]);
+    expect(v.map((x) => x.slug).sort()).toEqual(["business-analyst", "competitor-analyst", "copywriter", "lead-generation-expert", "market-researcher", "marketing-strategist", "test-escalade"]);
     expect(await synchroniserCatalogue(b.sql)).toEqual([]);
     await expect(b.sql`update mkt.agent_versions set instructions = 'autre'`).rejects.toThrow(/nouvelle version/);
   });
@@ -103,7 +103,7 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
       missions: [
         { cle: "audit-concurrence", agent: "competitor-analyst", titre: "Concurrents", objectif: "o", perimetre: "p", questions_cles: [], criteres: ["4 concurrents lus"], depend_de: ["audit-offre"], justification: "j" },
         { cle: "audit-offre", agent: "business-analyst", titre: "Offre", objectif: "Établir l'offre", perimetre: "site", questions_cles: ["Quels prix ?"], criteres: ["prix sourcés"], depend_de: [], justification: "j" },
-        { cle: "redaction", agent: "copywriter", titre: "Annonces", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "j" },
+        { cle: "redaction", agent: "seo-expert", titre: "Annonces", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "j" },
         { cle: "x", agent: "market-researcher", titre: "Marché", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: ["inexistante"], justification: "j" },
       ],
     }));
@@ -117,7 +117,7 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
     expect(p).toMatchObject({ version: 2, offre: ["Audit de lisibilité IA à 490 €"], cree_par_type: "directeur" });
     const decisions = await b.sql`select type, resultat, motif from mkt.decisions where departement_id = ${dep} order by cree_le`;
     expect(decisions.filter((d) => d.resultat === "appliquee").map((d) => d.type)).toEqual(["mettre_a_jour_profil", "creer_mission", "creer_mission"]);
-    expect(decisions.filter((d) => d.resultat === "refusee_politique").map((d) => d.motif)).toEqual(["agent « copywriter » absent du catalogue", "dépendance inconnue : inexistante"]);
+    expect(decisions.filter((d) => d.resultat === "refusee_politique").map((d) => d.motif)).toEqual(["agent « seo-expert » absent du catalogue", "dépendance inconnue : inexistante"]);
     const [dependance] = await b.sql`select m.cle, x.cle as depend from mkt.mission_dependances d join mkt.missions m on m.id = d.mission_id join mkt.missions x on x.id = d.depend_de`;
     expect(dependance).toEqual({ cle: "audit-concurrence", depend: "audit-offre" });
     expect((await b.sql`select statut from mkt.departements where id = ${dep}`)[0].statut).toBe("audit");

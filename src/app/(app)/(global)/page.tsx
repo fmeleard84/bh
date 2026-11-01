@@ -38,7 +38,9 @@ export default async function Direction() {
         exists (select 1 from mkt.strategies x where x.departement_id = d.id and x.statut = 'proposee'
                 and x.version = (select max(version) from mkt.strategies y where y.departement_id = d.id)) as strategie_a_valider,
         exists (select 1 from mkt.decisions x where x.departement_id = d.id and x.type = 'demander_validation_profil')
-          and not exists (select 1 from mkt.profils x where x.departement_id = d.id and x.valide_le is not null) as profil_a_valider
+          and not exists (select 1 from mkt.profils x where x.departement_id = d.id and x.valide_le is not null) as profil_a_valider,
+        (select count(*)::int from mkt.contenus x where x.departement_id = d.id and x.statut = 'a_valider') as contenus_a_valider,
+        (select count(*)::int from mkt.propositions_cibles x where x.departement_id = d.id and x.statut = 'proposee') as cibles_a_creer
       from hub.societes s left join mkt.departements d on d.societe_code = s.code
       order by s.nom`),
     departementsVisibles(user.id),
@@ -49,6 +51,8 @@ export default async function Direction() {
   const decisions = liste.flatMap((s) => [
     s.strategie_a_valider && { societe: s, n: 1, icone: <Target />, quoi: "stratégie d'acquisition à valider", lien: `/s/${s.code}/strategie` },
     s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <UserCheck />, quoi: "profil de l'entreprise à valider (le directeur a ce qu'il lui faut)", lien: `/s/${s.code}/direction` },
+    s.contenus_a_valider && { societe: s, n: s.contenus_a_valider, icone: <PenLine />, quoi: s.contenus_a_valider > 1 ? "contenus rédigés par le Copywriter à valider" : "contenu rédigé par le Copywriter à valider", lien: `/s/${s.code}/contenus` },
+    s.cibles_a_creer && { societe: s, n: s.cibles_a_creer, icone: <Target />, quoi: "cible de prospection proposée, à créer", lien: `/s/${s.code}/equipe` },
     s.directeur_attend && !s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <CircleHelp />, quoi: "message du directeur marketing en attente de votre réponse", lien: `/s/${s.code}/direction` },
     s.reponses && { societe: s, n: s.reponses, icone: <MessageSquareReply />, quoi: s.reponses > 1 ? "réponses de prospects à traiter" : "réponse de prospect à traiter" },
     s.brouillons && { societe: s, n: s.brouillons, icone: <PenLine />, quoi: s.brouillons > 1 ? "séquences rédigées à valider" : "séquence rédigée à valider" },

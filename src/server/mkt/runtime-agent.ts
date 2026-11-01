@@ -10,6 +10,7 @@ import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
 import { controlerStrategie, montantMensuel, proposerStrategie, type Entonnoir } from "./strategie";
+import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 
 /**
  * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
@@ -200,8 +201,19 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   let lues = await sourcesLues();
   // Contrôles communs, plus ceux propres à l'agent (stratégie : entonnoir recalculé par le code).
   const budgetAnnonce = montantMensuel((profil?.budget as { texte?: string } | undefined)?.texte);
+  // Corpus des sources (pages lues, sources internes, profil) : un chiffre d'un contenu doit s'y trouver.
+  let corpus = "";
+  const majCorpus = async () => {
+    const textes = (await sql`select texte from mkt.sources where mission_id = ${m.id}`).map((r) => String(r.texte));
+    corpus = [brief.contexte_entreprise, brief.annexes ?? "", ...textes].join("\n");
+  };
+  await majCorpus();
   const controlerTout = (l: Livrable, ls: string[]): ResultatControle => {
     const c = controler(l, ls);
+    if (v.slug === "copywriter") {
+      const problemes = [...c.problemes, ...controlerContenus(l, corpus)];
+      return { ...c, ok: problemes.length === 0, problemes };
+    }
     if (v.slug !== "marketing-strategist") return c;
     const st = controlerStrategie(l, budgetAnnonce);
     const problemes = [...c.problemes, ...st.problemes];
@@ -234,6 +246,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       annexes.push(`Site de ${c.nom} :\n${texte.slice(0, 5000)}`);
     }
     lues = await sourcesLues();
+    await majCorpus();
     return aLire.length + sites.length;
   };
   const morceau = <T,>(n: number, nom: string, schema: object, maxTokens: number, consigne: string) =>
@@ -258,9 +271,17 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     await poster(sql, m, "agent", "livrable_soumis", `livrable:${n}`, { version: n, controles: c });
   };
 
+  // Lead Generation : codes NAF vérifiés et volume compté dans SIRENE (étape mise en cache : pas de recomptage à la reprise).
+  let cible: Awaited<ReturnType<typeof controlerCible>> | null = null;
+  const avecCible = async (k: number, l: Livrable, c: ResultatControle): Promise<ResultatControle> => {
+    if (v.slug !== "lead-generation-expert") return c;
+    cible = await ctx.etape(`cible:${k}`, { type: "calcul", nom: "vérification de la cible (NAF, SIRENE)" }, async () => ({ sortie: await controlerCible(l) }));
+    const problemes = [...c.problemes, ...cible!.problemes];
+    return { ...c, ok: problemes.length === 0, problemes };
+  };
   let n = 1;
   let livrable = await rediger(n, []);
-  let controle = controlerTout(livrable, lues);
+  let controle = await avecCible(n, livrable, controlerTout(livrable, lues));
   await enregistrer(n, livrable, controle);
   if (!controle.ok) {
     const verifiees = await verifierCitations(n, livrable);
@@ -268,6 +289,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     livrable = await rediger(n, [...controle.problemes,
       ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
     ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout));
+    controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
   }
 
@@ -287,6 +309,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     n++;
     livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
     ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout));
+    controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
     await poster(sql, m, "directeur", "revue", "revue:2", revue);
@@ -296,6 +319,10 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
                         where mission_id = ${m.id} and version = ${n} returning id`;
   // Une stratégie acceptée devient une proposition soumise au propriétaire (avant d'en informer le directeur).
   if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, livrable, controle.calculs as Entonnoir);
+  // Livrables de l'équipe : contenus à valider, cible de prospection à créer.
+  if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, livrable);
+  const c = cible as Awaited<ReturnType<typeof controlerCible>> | null;
+  if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);
   return { statut: "succeeded", resultat: { livrable_id: l.id, version: n, accepte, controles: controle.stats } };
 }

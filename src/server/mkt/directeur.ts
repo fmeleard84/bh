@@ -8,6 +8,7 @@ import { journaliser } from "./audit";
 import { creerMission, enregistrerExecuteur, reveillerMission, transition, type Contexte, type Issue } from "./orchestrateur";
 import { poster, type Brief } from "./runtime-agent";
 import { assurerMissionStrategie } from "./strategie";
+import { assurerEquipe } from "./equipe";
 
 /**
  * Tour du directeur (PROJECT_ARCHITECTURE.md §5). Déclenché par les événements ; le modèle
@@ -158,7 +159,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
         return `ENTRETIEN DE DÉCOUVERTE : ${k.complet ? "le profil contient l'essentiel" : `il manque ${k.manquants.join(", ")}`} ; ${c.questionsPosees} question(s) déjà posée(s) sur ${MAX_QUESTIONS_DECOUVERTE}. ${
           c.profilValide ? `Profil v${c.profilValide.version} validé par le propriétaire.` : fin ? "La découverte est TERMINÉE : ne pose plus de question, demande au propriétaire de valider le profil (bouton « Valider ce profil »)" + (k.complet ? "." : `, en disant les hypothèses que tu poses pour : ${k.manquants.join(", ")}.`) : "Pose seulement les questions qui comblent l'essentiel manquant."}`;
       })(),
-      c.strategie ? `STRATÉGIE v${c.strategie.version} : ${c.strategie.statut}${c.strategie.commentaire_proprietaire ? ` (commentaire du propriétaire : ${c.strategie.commentaire_proprietaire})` : ""}. Entonnoir calculé : ${(c.strategie.calculs as { atteignable?: boolean; raisons?: string[] }).atteignable ? "atteignable" : `non atteignable (${((c.strategie.calculs as { raisons?: string[] }).raisons ?? []).join(" ; ")})`}. La stratégie est rédigée par le Marketing Strategist et se relance automatiquement : ne crée pas toi-même de mission de stratégie.` : c.profilValide ? "STRATÉGIE : la mission du Marketing Strategist se lance automatiquement à la fin de l'audit." : "",
+      c.strategie ? `STRATÉGIE v${c.strategie.version} : ${c.strategie.statut}${c.strategie.commentaire_proprietaire ? ` (commentaire du propriétaire : ${c.strategie.commentaire_proprietaire})` : ""}. Entonnoir calculé : ${(c.strategie.calculs as { atteignable?: boolean; raisons?: string[] }).atteignable ? "atteignable" : `non atteignable (${((c.strategie.calculs as { raisons?: string[] }).raisons ?? []).join(" ; ")})`}. La stratégie est rédigée par le Marketing Strategist et se relance automatiquement : ne crée pas toi-même de mission de stratégie.${c.strategie.statut === "validee" ? " Stratégie validée : l'équipe (Copywriter, Lead Generation Expert, LinkedIn Ads Expert selon les canaux) est recrutée automatiquement ; tu suis leurs livrables et en rends compte." : ""}` : c.profilValide ? "STRATÉGIE : la mission du Marketing Strategist se lance automatiquement à la fin de l'audit." : "",
       `CATALOGUE DES SPÉCIALISTES\n${c.catalogue.map((a) => `- ${a.slug} : ${a.nom}, ${a.specialite}`).join("\n")}`,
       `MISSIONS\n${c.missions.map((m) => `- clé « ${m.cle} » (id ${m.id}) · ${m.agent} · ${m.titre} · statut ${m.statut}${m.motif_statut ? ` (${m.motif_statut})` : ""}${m.livrable ? `\n  Livrable ${m.livrable_statut} :\n  <source url="livrable:${m.cle}">\n${resumeLivrable(m.livrable as Record<string, unknown>)}\n  </source>` : ""}`).join("\n") || "Aucune."}`,
       `CONVERSATION (la plus récente en dernier)\n${c.conversation.map((x) => `${x.auteur === "proprietaire" ? "Propriétaire" : x.auteur === "directeur" ? "Vous" : "Système"}${x.mission_id ? ` [question pour la mission ${x.mission_id}]` : ""} : ${x.contenu}`).join("\n") || "Aucun échange pour l'instant."}`,
@@ -297,6 +298,10 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
   // ── Stratégie : lancée (ou relancée sur demande de modifications) dès que les conditions sont réunies ──
   const sid = await assurerMissionStrategie(sql, dep, profil, directeur);
   if (sid) await decision(sql, "creer_mission", { agent: "marketing-strategist", mission_id: sid }, "appliquee", undefined, "profil validé et audit terminé");
+  // ── Équipe : recrutée selon les canaux de la stratégie validée (une fois par version) ──
+  for (const id of await assurerEquipe(sql, dep, profil, directeur)) {
+    await decision(sql, "recruter", { mission_id: id }, "appliquee", undefined, "canaux de la stratégie validée");
+  }
 
   if (evenementsIds.length) await sql`update mkt.evenements_directeur set traite_le = now(), traite_par = ${tourId} where id = any(${evenementsIds})`;
 }
