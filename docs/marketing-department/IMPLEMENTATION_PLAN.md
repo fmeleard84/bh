@@ -19,7 +19,10 @@ S (≤ 2 j), M (3–5 j), L (> 5 j).
 | L9 Simulateur et LinkedIn Ads Expert | **Fait** | `0019`, `simulateur-linkedin.ts`, `campagnes.ts` : dépense approuvée, exécution idempotente |
 | L10 Leads | **Fait** | Leads des campagnes, qualification expliquée, marqués simulation |
 | L11 Analytics et apprentissage | **Fait** | Page Résultats (réel et simulé séparés), bilans en apprentissages |
-| L12 → | À faire | Suite d'évaluation des modèles ; connecteurs réels (LinkedIn) ; connecteur Rédaction ; Direction générale |
+| L12 Moyens et régies | **Fait** | `moyens.ts` (inventaire réel, choix du stratège par canal), `plateformes.ts` : LinkedIn Ads, Google Ads, publicité ChatGPT simulés, moteur commun |
+| L13 Pôle éditorial | **Fait** | `redaction.ts`, Responsable éditorial ; API v1 de la Rédaction (`/opt/blog`, `api-externe.ts`) : état, commandes idempotentes, suivi |
+| L14 Mesure d'audience | **Fait** | `umami.ts` : lecture par liens de partage ; tontongg.com, directcomptoir.com, blogs de la Rédaction équipés |
+| L15 → | À faire | Analyste de performance (mensuel, réallocation proposée) ; suivi leads → rendez-vous → démos ; connecteurs réels (LinkedIn, Google Ads, OpenAI Ads) ; visuels de campagne commandés à la Rédaction ; apprentissages réinjectés dans les briefs |
 
 Tests de base de données : `npm run test:db` (base jetable créée puis supprimée ; aucun rôle de
 production modifié). **Mise en ligne en mode à chaud** : `sh scripts/migrer.sh` (sauvegarde puis
