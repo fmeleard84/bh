@@ -188,7 +188,8 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
   });
 
   // Bilan des campagnes terminées : hypothèses du plan confrontées aux résultats (marqués simulation le cas échéant).
-  for (const e of c.evenements.filter((x) => x.type === "campagne_terminee")) {
+  // Une campagne arrêtée par une règle est finie aussi (son reliquat est libéré) : elle a son bilan.
+  for (const e of c.evenements.filter((x) => x.type === "campagne_terminee" || x.type === "campagne_alerte")) {
     const cid = (e.charge as { campagne_id: string }).campagne_id;
     const [deja] = await sql`select 1 from mkt.apprentissages where campagne_id = ${cid}`;
     if (deja) continue;

@@ -161,5 +161,7 @@ describe.skipIf(!ADMIN_URL)("mkt : campagne LinkedIn de bout en bout, en simulat
     expect(x.statut).toBe("en_pause");
     expect(x.motif_statut).toMatch(/dépense maximale atteinte/);
     expect((await b.sql`select count(*)::int as n from mkt.actions_externes where campagne_id = ${c2.id} and capacite = 'mettre_en_pause'`)[0].n).toBe(1);
+    await vider();
+    expect((await b.sql`select count(*)::int as n from mkt.apprentissages where campagne_id = ${c2.id}`)[0].n).toBe(1);
   });
 });
