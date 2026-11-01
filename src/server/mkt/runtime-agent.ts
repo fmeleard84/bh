@@ -9,6 +9,7 @@ import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
+import { controlerStrategie, montantMensuel, proposerStrategie, type Entonnoir } from "./strategie";
 
 /**
  * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
@@ -34,7 +35,7 @@ export function brancherConnexions(o: { proprietaire: () => Sql; agent: AccesAge
 const DIRECTEUR = () => readFileSync(path.join(process.cwd(), "prompts", "directeur.md"), "utf8").trim();
 const S = { type: "string", maxLength: 800 };
 
-export interface Brief { objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; contexte_entreprise: string }
+export interface Brief { objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; contexte_entreprise: string; annexes?: string }
 
 function texteBrief(b: Brief): string {
   return [
@@ -42,6 +43,7 @@ function texteBrief(b: Brief): string {
     b.questions_cles.length ? `Questions auxquelles répondre :\n${b.questions_cles.map((q) => `- ${q}`).join("\n")}` : "",
     b.criteres.length ? `Critères d'acceptation :\n${b.criteres.map((q) => `- ${q}`).join("\n")}` : "",
     `Ce que le directeur sait de l'entreprise :\n${b.contexte_entreprise}`,
+    b.annexes ? `Sources internes fournies par le directeur (citables comme sources, par leur adresse « livrable:… ») :\n${b.annexes}` : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -192,7 +194,19 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   }
 
   // ── 4. Rédaction, contrôles, révision ──────────────────────────────────
-  let lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
+  // Sources internes (livrables d'audit fournis au brief) : citables comme des pages lues.
+  const internes = ((m.contexte.sources_internes as string[] | undefined) ?? []);
+  const sourcesLues = async () => [...internes, ...(await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string)];
+  let lues = await sourcesLues();
+  // Contrôles communs, plus ceux propres à l'agent (stratégie : entonnoir recalculé par le code).
+  const budgetAnnonce = montantMensuel((profil?.budget as { texte?: string } | undefined)?.texte);
+  const controlerTout = (l: Livrable, ls: string[]): ResultatControle => {
+    const c = controler(l, ls);
+    if (v.slug !== "marketing-strategist") return c;
+    const st = controlerStrategie(l, budgetAnnonce);
+    const problemes = [...c.problemes, ...st.problemes];
+    return { ...c, ok: problemes.length === 0, problemes, calculs: st.calculs };
+  };
   const annexes: string[] = [];
   // Préfixe commun aux trois morceaux (réutilisé par le cache de préfixe de vLLM), recalculé
   // après une vérification de citations.
@@ -219,7 +233,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       const texte = await executerOutil(`verification:${n}:site:${i}`, "lire_site", { url: c.site }, true);
       annexes.push(`Site de ${c.nom} :\n${texte.slice(0, 5000)}`);
     }
-    lues = (await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string);
+    lues = await sourcesLues();
     return aLire.length + sites.length;
   };
   const morceau = <T,>(n: number, nom: string, schema: object, maxTokens: number, consigne: string) =>
@@ -246,14 +260,14 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
 
   let n = 1;
   let livrable = await rediger(n, []);
-  let controle = controler(livrable, lues);
+  let controle = controlerTout(livrable, lues);
   await enregistrer(n, livrable, controle);
   if (!controle.ok) {
     const verifiees = await verifierCitations(n, livrable);
     n++;
     livrable = await rediger(n, [...controle.problemes,
       ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout));
     await enregistrer(n, livrable, controle);
   }
 
@@ -272,7 +286,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (revue.decision === "renvoyer") {
     n++;
     livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout));
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
     await poster(sql, m, "directeur", "revue", "revue:2", revue);
@@ -280,6 +294,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const accepte = revue.decision === "accepter" && controle.ok;
   const [l] = await sql`update mkt.livrables set statut = ${accepte ? "accepte" : "renvoye"}, revue = ${sql.json(revue as never)}
                         where mission_id = ${m.id} and version = ${n} returning id`;
+  // Une stratégie acceptée devient une proposition soumise au propriétaire (avant d'en informer le directeur).
+  if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, livrable, controle.calculs as Entonnoir);
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);
   return { statut: "succeeded", resultat: { livrable_id: l.id, version: n, accepte, controles: controle.stats } };
 }
@@ -288,12 +304,12 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
  * Dernier recours, transparent : un fait cité sur une page non lue devient une hypothèse, un
  * concurrent sans page lue est marqué non vérifié. Les rectifications sont jointes aux contrôles.
  */
-function rectifierSiBesoin(l: Livrable, lues: string[]): { livrable: Livrable; controle: ResultatControle } {
-  let controle = controler(l, lues);
+function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle): { livrable: Livrable; controle: ResultatControle } {
+  let controle = controlerTout(l, lues);
   if (controle.ok) return { livrable: l, controle };
   const r = rectifier(l, lues);
   if (!r.rectifications.length) return { livrable: l, controle };
-  controle = { ...controler(r.livrable, lues), rectifications: r.rectifications };
+  controle = { ...controlerTout(r.livrable, lues), rectifications: r.rectifications };
   return { livrable: r.livrable, controle };
 }
 

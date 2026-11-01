@@ -121,7 +121,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
       </section>
 
       <aside className="space-y-4">
-        {act.missions.length > 0 && <ActiviteEnDirect a={{ ...act, attend_proprietaire: false, directeur_travaille: false }} soc={soc} compact />}
+        {(act.missions.length > 0 || act.attend === "strategie") && <ActiviteEnDirect a={{ ...act, attend_proprietaire: act.attend === "strategie", attend: act.attend === "strategie" ? "strategie" : null, directeur_travaille: false }} soc={soc} compact />}
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between gap-2">

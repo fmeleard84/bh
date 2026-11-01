@@ -21,6 +21,8 @@ export interface MissionActive {
 export interface Activite {
   directeur_travaille: boolean;
   attend_proprietaire: boolean;
+  /** Ce que le directeur attend : une réponse, la validation du profil, la décision sur la stratégie. */
+  attend: "reponse" | "profil" | "strategie" | null;
   questions: number;
   dernier_message: { contenu: string; cree_le: Date } | null;
   missions: MissionActive[];
@@ -96,9 +98,14 @@ export async function activite(sql: Tx, departementId: string): Promise<Activite
     };
   });
   const actives = missions.filter((m) => m.fin_estimee);
+  const [strat] = await sql`select statut from mkt.strategies where departement_id = ${departementId} order by version desc limit 1`;
+  const [demande] = await sql`select 1 from mkt.decisions where departement_id = ${departementId} and type = 'demander_validation_profil'`;
+  const [valide] = await sql`select 1 from mkt.profils where departement_id = ${departementId} and valide_le is not null`;
+  const quoi: Activite["attend"] = strat?.statut === "proposee" ? "strategie" : demande && !valide ? "profil" : attend && dir.n === 0 ? "reponse" : null;
   return {
     directeur_travaille: dir.n > 0,
-    attend_proprietaire: attend && dir.n === 0,
+    attend_proprietaire: !!quoi && dir.n === 0,
+    attend: dir.n === 0 ? quoi : null,
     questions,
     dernier_message: dernierDirecteur ? { contenu: dernierDirecteur.contenu, cree_le: dernierDirecteur.cree_le } : null,
     missions,

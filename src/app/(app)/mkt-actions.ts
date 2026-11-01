@@ -7,6 +7,7 @@ import { sysSql } from "@/server/db";
 import { creerDepartement, ErreurDroit, ErreurMetier, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
+import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
 export interface EtatFormulaire { erreur?: string; envoye?: number }
@@ -79,4 +80,22 @@ export async function reinitialiserAction(_: EtatFormulaire, f: FormData): Promi
   }
   revalidatePath("/", "layout");
   redirect(`/s/${texte(f, "societe")}/direction`);
+}
+
+/** Décision du propriétaire sur une stratégie proposée : valider, demander des modifications, refuser. */
+export async function deciderStrategieAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const id = texte(f, "strategie");
+  try {
+    const d = texte(f, "decision");
+    if (d === "valider") await validerStrategie(user, id);
+    else if (d === "modifier") await demanderModifications(user, id, texte(f, "commentaire"));
+    else if (d === "refuser") await refuserStrategie(user, id, texte(f, "commentaire"));
+    else return { erreur: "décision inconnue" };
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
 }

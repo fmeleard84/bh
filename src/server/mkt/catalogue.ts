@@ -16,6 +16,7 @@ import { sysSql } from "../db";
 const S = { type: "string", maxLength: 400 };
 const T = (max: number) => ({ type: "string", maxLength: max });
 export const arr = (items: object, max = 8) => ({ type: "array", items, maxItems: max });
+const N = { type: "number" };
 export const obj = (props: Record<string, object>) => ({ type: "object", additionalProperties: false, required: Object.keys(props), properties: props });
 
 export interface DefinitionAgent {
@@ -62,6 +63,30 @@ export const CATALOGUE: DefinitionAgent[] = [
       ecarts: arr(S),
     }),
     plafonds: { pas: 70, jetons: 400_000, duree_s: 2700, tours_outils: 12, min_lectures: 4 },
+    politique: { escalade_proprietaire: false },
+  },
+  {
+    slug: "marketing-strategist", version: "1.0.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
+    competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
+    outils: ["recherche_web", "lire_page"],
+    donnees: obj({
+      segments_prioritaires: arr(obj({ segment: T(160), pourquoi: S }), 4),
+      positionnement: T(600),
+      propositions_valeur: arr(S, 4),
+      canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
+      canaux_ecartes: arr(obj({ canal: T(80), pourquoi: S }), 6),
+      entonnoir: obj({
+        objectif_clients: N, echeance: T(10), taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,
+        demos_par_semaine_max: N, taille_marche_cible: N, bases: arr(S, 6),
+      }),
+      budget_mensuel_total_eur: N,
+      faisabilite: obj({ atteignable: { type: "boolean" }, explication: T(600) }),
+      plan_tests: arr(obj({ hypothese: S, test: S, critere_succes: S, duree_semaines: N }), 4),
+      planning: arr(obj({ periode: T(60), actions: arr(S, 4) }), 4),
+      risques: arr(S, 5),
+    }),
+    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 4, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
 ];

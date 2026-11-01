@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Check, CircleHelp, Loader2, MessageCircle } from "lucide-react";
+import { ArrowRight, Check, CircleHelp, Loader2, MessageCircle, Target, UserCheck } from "lucide-react";
 import type { Activite, Phase } from "@/server/mkt/activite";
 import { PHASES } from "@/server/mkt/activite";
 import { Badge } from "@/components/ui/badge";
@@ -45,12 +45,26 @@ export function ActiviteEnDirect({ a, soc, compact }: { a: Activite; soc: string
             {travaille && <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />}
             <span className={`relative inline-flex size-2.5 rounded-full ${travaille ? "bg-primary" : a.attend_proprietaire ? "bg-warning" : "bg-muted-foreground"}`} />
           </span>
-          <h2 className="font-semibold">{travaille ? "Votre direction marketing travaille" : a.attend_proprietaire ? "Votre directeur attend vos réponses" : "Activité récente"}</h2>
+          <h2 className="font-semibold">{travaille ? "Votre direction marketing travaille" : a.attend === "strategie" ? "Une stratégie attend votre décision" : a.attend === "profil" ? "Le profil attend votre validation" : a.attend_proprietaire ? "Votre directeur attend vos réponses" : "Activité récente"}</h2>
         </div>
         {a.fin_estimee && <span className="text-sm text-muted-foreground">fin estimée vers <span className="font-medium text-foreground">{heure(a.fin_estimee)}</span></span>}
       </header>
 
-      {a.attend_proprietaire && a.dernier_message && (
+      {a.attend === "strategie" && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-warning-soft/40 px-5 py-4">
+          <Target size={18} className="shrink-0 text-warning" />
+          <div className="min-w-0 flex-1 text-sm"><div className="font-medium">Le directeur vous soumet sa stratégie</div><div className="text-text-2">Canaux, budget mensuel, entonnoir chiffré : validez, demandez des modifications ou refusez.</div></div>
+          <Button asChild size="sm"><Link href={`/s/${soc}/strategie`}><Target /> Voir la stratégie</Link></Button>
+        </div>
+      )}
+      {a.attend === "profil" && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-warning-soft/40 px-5 py-4">
+          <UserCheck size={18} className="shrink-0 text-warning" />
+          <div className="min-w-0 flex-1 text-sm"><div className="font-medium">Le directeur a ce qu'il lui faut</div><div className="text-text-2">Relisez le profil de l'entreprise et validez-le : il lancera alors la stratégie.</div></div>
+          <Button asChild size="sm"><Link href={`/s/${soc}/direction`}><UserCheck /> Valider le profil</Link></Button>
+        </div>
+      )}
+      {a.attend === "reponse" && a.dernier_message && (
         <div className="flex flex-wrap items-start gap-3 border-b border-border bg-warning-soft/40 px-5 py-4">
           <CircleHelp size={18} className="mt-0.5 shrink-0 text-warning" />
           <div className="min-w-0 flex-1">

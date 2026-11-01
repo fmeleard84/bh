@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, CircleHelp, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleHelp, Inbox, MessageSquareReply, PenLine, PhoneCall, Plus, Target, UserCheck } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { departementsVisibles } from "@/server/mkt/departements";
@@ -34,7 +34,11 @@ export default async function Direction() {
         -- Le directeur attend-il le propriétaire ? (dernier message de lui, aucun tour en cours)
         coalesce((select m.auteur = 'directeur' from mkt.messages m where m.departement_id = d.id order by m.cree_le desc limit 1), false)
           and not exists (select 1 from mkt.missions t where t.departement_id = d.id and t.type = 'tour_directeur' and t.statut in ('queued', 'running')) as directeur_attend,
-        (select count(*)::int from mkt.missions t where t.departement_id = d.id and t.type = 'agent' and t.statut in ('queued', 'running', 'waiting')) as missions_en_cours
+        (select count(*)::int from mkt.missions t where t.departement_id = d.id and t.type = 'agent' and t.statut in ('queued', 'running', 'waiting')) as missions_en_cours,
+        exists (select 1 from mkt.strategies x where x.departement_id = d.id and x.statut = 'proposee'
+                and x.version = (select max(version) from mkt.strategies y where y.departement_id = d.id)) as strategie_a_valider,
+        exists (select 1 from mkt.decisions x where x.departement_id = d.id and x.type = 'demander_validation_profil')
+          and not exists (select 1 from mkt.profils x where x.departement_id = d.id and x.valide_le is not null) as profil_a_valider
       from hub.societes s left join mkt.departements d on d.societe_code = s.code
       order by s.nom`),
     departementsVisibles(user.id),
@@ -43,7 +47,9 @@ export default async function Direction() {
   const sansDepartement = liste.filter((s) => !parSociete.has(s.code)).map((s) => ({ code: s.code as string, nom: s.nom as string }));
 
   const decisions = liste.flatMap((s) => [
-    s.directeur_attend && { societe: s, n: 1, icone: <CircleHelp />, quoi: "message du directeur marketing en attente de votre réponse", lien: `/s/${s.code}/direction` },
+    s.strategie_a_valider && { societe: s, n: 1, icone: <Target />, quoi: "stratégie d'acquisition à valider", lien: `/s/${s.code}/strategie` },
+    s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <UserCheck />, quoi: "profil de l'entreprise à valider (le directeur a ce qu'il lui faut)", lien: `/s/${s.code}/direction` },
+    s.directeur_attend && !s.profil_a_valider && !s.strategie_a_valider && { societe: s, n: 1, icone: <CircleHelp />, quoi: "message du directeur marketing en attente de votre réponse", lien: `/s/${s.code}/direction` },
     s.reponses && { societe: s, n: s.reponses, icone: <MessageSquareReply />, quoi: s.reponses > 1 ? "réponses de prospects à traiter" : "réponse de prospect à traiter" },
     s.brouillons && { societe: s, n: s.brouillons, icone: <PenLine />, quoi: s.brouillons > 1 ? "séquences rédigées à valider" : "séquence rédigée à valider" },
     s.taches && { societe: s, n: s.taches, icone: <PhoneCall />, quoi: s.taches > 1 ? "tâches du jour (appels, LinkedIn)" : "tâche du jour (appel, LinkedIn)" },

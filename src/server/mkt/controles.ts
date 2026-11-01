@@ -31,7 +31,7 @@ export function surSonSite(site: string, lue: string): boolean {
   return !!d && !!l && (l === d || l.endsWith(`.${d}`) || d.endsWith(`.${l}`));
 }
 
-export interface ResultatControle { ok: boolean; problemes: string[]; stats: { faits: number; hypotheses: number; inconnues: number; citations_valides: number }; rectifications?: string[] }
+export interface ResultatControle { ok: boolean; problemes: string[]; stats: { faits: number; hypotheses: number; inconnues: number; citations_valides: number }; rectifications?: string[]; calculs?: unknown }
 
 export function controler(l: Livrable, lues: string[]): ResultatControle {
   const connues = new Set(lues.map(normaliserUrl));

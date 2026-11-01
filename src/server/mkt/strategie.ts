@@ -1,0 +1,267 @@
+import type postgres from "postgres";
+import { sysSql } from "../db";
+import type { SessionUser } from "../auth";
+import { journaliser } from "./audit";
+import { versionPubliee } from "./catalogue";
+import type { Livrable } from "./controles";
+import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
+import { signaler } from "./evenements";
+import { creerMission } from "./orchestrateur";
+
+/**
+ * Stratégie (lot L6). Le Marketing Strategist propose ; le CODE recalcule l'entonnoir et vérifie
+ * la cohérence (MODEL_BENCHMARK.md : Gemma ne croise pas spontanément entonnoir, capacité, budget
+ * et taille de marché) ; le directeur relit ; le propriétaire valide, demande des modifications
+ * ou refuse. Valider une stratégie alloue des plafonds budgétaires par canal, mais n'autorise
+ * aucune dépense : chaque dépense passera par sa propre approbation.
+ */
+type Sql = postgres.Sql;
+
+export interface DonneesStrategie {
+  segments_prioritaires: { segment: string; pourquoi: string }[];
+  positionnement: string;
+  propositions_valeur: string[];
+  canaux_retenus: { canal: string; pourquoi: string; budget_mensuel_eur: number; indicateur: string; objectif_mensuel: number }[];
+  canaux_ecartes: { canal: string; pourquoi: string }[];
+  entonnoir: { objectif_clients: number; echeance: string; taux_contact_demo: number; taux_demo_client: number; cout_par_contact_eur: number;
+    demos_par_semaine_max: number; taille_marche_cible: number; bases: string[] };
+  budget_mensuel_total_eur: number;
+  faisabilite: { atteignable: boolean; explication: string };
+  plan_tests: { hypothese: string; test: string; critere_succes: string; duree_semaines: number }[];
+  planning: { periode: string; actions: string[] }[];
+  risques: string[];
+}
+
+export interface Entonnoir {
+  semaines: number; mois: number; clients: number; demos_necessaires: number; contacts_necessaires: number;
+  capacite_demos: number; budget_necessaire_eur: number; budget_disponible_eur: number; saturation_marche: number | null;
+  atteignable: boolean; raisons: string[];
+}
+
+/** Montant mensuel lu dans un texte libre (« 500 € / mois », « 1 000 € »), ou null. */
+export function montantMensuel(texte: string | undefined | null): number | null {
+  const m = String(texte ?? "").replace(/ /g, " ").match(/(\d[\d\s.,]*)\s*(k|K)?\s*(€|eur|euros)/i);
+  if (!m) return null;
+  const n = Number(m[1].replace(/[\s.]/g, "").replace(",", "."));
+  return Number.isFinite(n) ? n * (m[2] ? 1000 : 1) : null;
+}
+
+/** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */
+export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()): Entonnoir {
+  const e = d.entonnoir;
+  const fin = new Date(e.echeance);
+  const semaines = Number.isFinite(fin.getTime()) ? Math.max(0, (fin.getTime() - maintenant.getTime()) / (7 * 86_400_000)) : 0;
+  const mois = Math.max(semaines / 4.345, 0);
+  const clients = Math.max(0, e.objectif_clients);
+  const demos = e.taux_demo_client > 0 ? Math.ceil(clients / e.taux_demo_client) : Infinity;
+  const contacts = e.taux_contact_demo > 0 ? Math.ceil(demos / e.taux_contact_demo) : Infinity;
+  const capacite = Math.floor(e.demos_par_semaine_max * semaines);
+  const budgetNecessaire = contacts * Math.max(0, e.cout_par_contact_eur);
+  const budgetDisponible = d.budget_mensuel_total_eur * Math.max(mois, 1);
+  const saturation = e.taille_marche_cible > 0 ? contacts / e.taille_marche_cible : null;
+  const raisons: string[] = [];
+  if (!semaines) raisons.push("échéance absente ou dépassée");
+  if (demos > capacite) raisons.push(`${Number.isFinite(demos) ? demos : "∞"} démos nécessaires pour ${clients} clients, capacité de ${capacite} démos d'ici l'échéance`);
+  if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contacts} contacts, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
+  if (saturation !== null && saturation > 0.5) raisons.push(`${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
+  return {
+    semaines: Math.round(semaines * 10) / 10, mois: Math.round(mois * 10) / 10, clients,
+    demos_necessaires: demos, contacts_necessaires: contacts, capacite_demos: capacite,
+    budget_necessaire_eur: Math.round(budgetNecessaire), budget_disponible_eur: Math.round(budgetDisponible),
+    saturation_marche: saturation === null ? null : Math.round(saturation * 1000) / 1000,
+    atteignable: raisons.length === 0, raisons,
+  };
+}
+
+/** Contrôles propres à une stratégie, ajoutés aux contrôles communs des livrables. */
+export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): { problemes: string[]; calculs: Entonnoir } {
+  const d = l.donnees as unknown as DonneesStrategie;
+  const problemes: string[] = [];
+  const e = d.entonnoir;
+  if (!d.canaux_retenus?.length) problemes.push("Aucun canal retenu.");
+  if (!d.canaux_ecartes?.length) problemes.push("Aucun canal écarté : dis lesquels tu as écartés et pourquoi.");
+  for (const t of ["taux_contact_demo", "taux_demo_client"] as const) {
+    if (!(e[t] > 0 && e[t] <= 1)) problemes.push(`Entonnoir : ${t} doit être une proportion entre 0 et 1 (reçu ${e[t]}).`);
+  }
+  const somme = (d.canaux_retenus ?? []).reduce((a, c) => a + (c.budget_mensuel_eur || 0), 0);
+  if (Math.abs(somme - d.budget_mensuel_total_eur) > Math.max(10, d.budget_mensuel_total_eur * 0.05)) {
+    problemes.push(`Les budgets des canaux (${somme} €) ne correspondent pas au budget mensuel total (${d.budget_mensuel_total_eur} €).`);
+  }
+  if (budgetAnnonce !== null && d.budget_mensuel_total_eur > budgetAnnonce * 1.1 && !/budget/i.test(`${d.faisabilite?.explication} ${d.risques?.join(" ")}`)) {
+    problemes.push(`Budget proposé (${d.budget_mensuel_total_eur} €/mois) au-delà du budget annoncé (${budgetAnnonce} €/mois) sans l'expliquer dans la faisabilité.`);
+  }
+  for (const c of d.canaux_retenus ?? []) {
+    if (/clic|impression|vue|like|abonn|follower|port[ée]e/i.test(c.indicateur) && !/rendez|d[ée]mo|lead|client|contact|inscription/i.test(c.indicateur)) {
+      problemes.push(`Canal « ${c.canal} » : indicateur de vanité (${c.indicateur}) ; donne un indicateur de résultat (rendez-vous, démos, clients).`);
+    }
+  }
+  const calculs = calculerEntonnoir(d);
+  if (d.faisabilite?.atteignable && !calculs.atteignable) {
+    problemes.push(`Tu annonces l'objectif atteignable, mais le calcul de l'entonnoir dit le contraire : ${calculs.raisons.join(" ; ")}. Corrige l'entonnoir ou dis honnêtement ce qu'il faudrait.`);
+  }
+  return { problemes, calculs };
+}
+
+// ─── Missions de stratégie ─────────────────────────────────────────────────
+
+/** Résumé utile d'un livrable d'audit pour le brief du stratège. */
+function annexe(cle: string, contenu: Record<string, unknown>): string {
+  const aff = ((contenu.affirmations as { enonce: string; statut: string }[]) ?? []).slice(0, 12).map((a) => `- [${a.statut}] ${a.enonce}`).join("\n");
+  return `<source url="livrable:${cle}">\nRésumé : ${contenu.resume}\n${aff}\nDonnées : ${JSON.stringify(contenu.donnees).slice(0, 3500)}\n</source>`;
+}
+
+/**
+ * Lance (une fois) la mission de stratégie quand le profil est validé et que l'audit est fini,
+ * ou une nouvelle version quand le propriétaire demande des modifications. Appelée par le directeur.
+ */
+export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte: string, acteur: { type: "directeur"; id: string }): Promise<string | null> {
+  const [p] = await sql`select valide_le from mkt.profils where departement_id = ${dep} and valide_le is not null order by version desc limit 1`;
+  if (!p) return null;
+  const [actif] = await sql`select 1 from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('planned', 'queued', 'running', 'waiting')`;
+  if (actif) return null;
+  const [auditEnCours] = await sql`select 1 from mkt.missions where departement_id = ${dep} and type = 'agent' and statut in ('planned', 'queued', 'running', 'waiting')`;
+  if (auditEnCours) return null;
+  const [derniere] = await sql`select version, statut, commentaire_proprietaire from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;
+  if (derniere && ["proposee", "validee", "refusee"].includes(derniere.statut)) return null;
+  // Une stratégie dont le livrable a été jugé insuffisant est relancée une fois, pas indéfiniment.
+  const essais = await sql`select l.statut from mkt.missions m join mkt.livrables l on l.mission_id = m.id
+                           where m.departement_id = ${dep} and m.contexte->>'agent_slug' = 'marketing-strategist'
+                             and l.version = (select max(version) from mkt.livrables x where x.mission_id = m.id)
+                             and m.cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
+  if (essais.filter((e) => e.statut === "renvoye").length >= 2) return null;
+  const v = await versionPubliee("marketing-strategist", sql);
+  if (!v) return null;
+  const audits = await sql`
+    select m.cle, l.contenu from mkt.missions m
+    join lateral (select contenu, statut from mkt.livrables where mission_id = m.id order by version desc limit 1) l on true
+    where m.departement_id = ${dep} and m.type = 'agent' and m.statut = 'succeeded' and m.contexte->>'agent_slug' <> 'marketing-strategist'
+    order by m.cree_le`;
+  const version = (derniere?.version ?? 0) + 1;
+  const cle = `strategie-v${version}-${essais.length + 1}`;
+  const brief = {
+    objectif: `Proposer la stratégie d'acquisition (version ${version}) qui permet d'atteindre l'objectif du profil avec ses moyens réels.`,
+    perimetre: "Canaux retenus et écartés, budget mensuel par canal, entonnoir chiffré, faisabilité, plan de tests, planning.",
+    questions_cles: ["Quels canaux, pourquoi, et lesquels écarter ?", "L'objectif est-il atteignable avec ce budget et cette capacité ? Sinon, que faudrait-il ?"],
+    criteres: ["2 à 4 canaux retenus, chacun avec budget, indicateur de résultat et objectif mensuel", "canaux écartés justifiés", "entonnoir chiffré et sourcé ou en hypothèse", "faisabilité dite honnêtement"],
+    contexte_entreprise: profilTexte,
+    annexes: [
+      derniere?.statut === "modifications_demandees" && derniere.commentaire_proprietaire ? `DEMANDE DU PROPRIÉTAIRE sur la version ${derniere.version} : ${derniere.commentaire_proprietaire}` : "",
+      ...audits.map((a) => annexe(a.cle, a.contenu)),
+    ].filter(Boolean).join("\n\n"),
+  };
+  const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)
+                          values (${dep}, ${v.id}, ${`Stratégie v${version}`}, 'profil validé, audit terminé') returning id`;
+  return creerMission({
+    departementId: dep, type: "agent", titre: `Stratégie d'acquisition v${version}`, cle, affectationId: aff.id,
+    brief, criteres: brief.criteres, outils: v.outils,
+    contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version,
+      sources_internes: audits.map((a) => `livrable:${a.cle}`), strategie_version: version },
+    plafonds: { pas: v.plafonds.pas, jetons: v.plafonds.jetons, duree_s: v.plafonds.duree_s }, enFile: true, acteur,
+  }, sql);
+}
+
+/** Livrable du stratège accepté : nouvelle version de stratégie et demande d'approbation au propriétaire. */
+export async function proposerStrategie(sql: Sql, m: { id: string; departement_id: string; contexte: Record<string, unknown> }, livrableId: string, l: Livrable, calculs: Entonnoir): Promise<void> {
+  const d = l.donnees as unknown as DonneesStrategie;
+  await sql.begin(async (tx) => {
+    const [deja] = await tx`select 1 from mkt.strategies where mission_id = ${m.id}`;
+    if (deja) return;
+    const [{ v }] = await tx`select coalesce(max(version), 0)::int + 1 as v from mkt.strategies where departement_id = ${m.departement_id}`;
+    // Une proposition restée sans décision est remplacée ; une version commentée garde sa trace (modifications demandées).
+    await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${m.departement_id} and statut = 'proposee'`;
+    await tx`update mkt.approbations set statut = 'expiree' where departement_id = ${m.departement_id} and type = 'strategie' and statut = 'demandee'`;
+    const [s] = await tx`insert into mkt.strategies (departement_id, version, mission_id, livrable_id, contenu, calculs, budget_mensuel_cents)
+                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d } as never)},
+                                 ${tx.json(calculs as never)}, ${Math.round(d.budget_mensuel_total_eur * 100)}) returning id`;
+    await tx`insert into mkt.approbations (departement_id, type, objet_type, objet_id, objet_version, titre, perimetre, montant_cents, demandee_par_type, justification)
+             values (${m.departement_id}, 'strategie', 'strategie', ${s.id}, ${v}, ${`Stratégie d'acquisition v${v}`},
+                     ${tx.json({ canaux: d.canaux_retenus.map((c) => ({ canal: c.canal, budget_mensuel_eur: c.budget_mensuel_eur })) } as never)},
+                     ${Math.round(d.budget_mensuel_total_eur * 100)}, 'directeur', ${l.resume})`;
+    await tx`update mkt.departements set statut = 'strategie_proposee', maj_le = now() where id = ${m.departement_id}`;
+    await journaliser(tx, { departementId: m.departement_id, acteurType: "directeur", action: "strategie.proposee", cibleType: "strategie", cibleId: s.id, metadonnees: { version: v } });
+  });
+  await signaler(m.departement_id, "strategie_proposee", {}, sql);
+}
+
+// ─── Décisions du propriétaire ─────────────────────────────────────────────
+
+async function strategieDecidable(tx: postgres.TransactionSql, userId: string, id: string) {
+  const [s] = await tx`select * from mkt.strategies where id = ${id} for update`;
+  if (!s) throw new ErreurMetier("stratégie introuvable");
+  if (!(await peutGerer(userId, s.departement_id, tx))) throw new ErreurDroit("droit insuffisant");
+  if (s.statut !== "proposee") throw new ErreurMetier(`cette version est déjà ${s.statut}`);
+  return s;
+}
+
+/** Valide : la stratégie devient la référence ; plafonds mensuels alloués par canal. Aucune dépense autorisée. */
+export async function validerStrategie(user: Pick<SessionUser, "id">, id: string, sql: Sql = sysSql()): Promise<void> {
+  let dep = "";
+  await sql.begin(async (tx) => {
+    const s = await strategieDecidable(tx, user.id, id);
+    dep = s.departement_id;
+    await tx`update mkt.strategies set statut = 'validee', decidee_par = ${user.id}, decidee_le = now() where id = ${id}`;
+    await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${dep} and statut = 'validee' and id <> ${id}`;
+    const [a] = await tx`update mkt.approbations set statut = 'approuvee', decidee_par = ${user.id}, decidee_le = now()
+                         where objet_id = ${id} and type = 'strategie' and statut = 'demandee' returning id`;
+    await tx`update mkt.directeurs set strategie_reference_id = ${id} where departement_id = ${dep}`;
+    await tx`update mkt.departements set statut = 'actif', maj_le = now() where id = ${dep}`;
+    // Plafonds : la nouvelle stratégie remplace les plafonds de la précédente.
+    await tx`delete from mkt.budget_mouvements where departement_id = ${dep} and type = 'allocation'`;
+    for (const c of (s.contenu as DonneesStrategie).canaux_retenus ?? []) {
+      await tx`insert into mkt.budget_mouvements (departement_id, approbation_id, canal, type, montant_cents, mois, reference, motif)
+               values (${dep}, ${a?.id ?? null}, ${c.canal}, 'allocation', ${Math.round((c.budget_mensuel_eur || 0) * 100)}, '*******', ${`strategie:v${s.version}`}, 'plafond mensuel de la stratégie validée')`;
+    }
+    await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "strategie.validee", cibleType: "strategie", cibleId: id, autorisationRef: a?.id ?? null, metadonnees: { version: s.version } });
+  });
+  await signaler(dep, "strategie_validee", { strategie_id: id }, sql);
+}
+
+export async function demanderModifications(user: Pick<SessionUser, "id">, id: string, commentaire: string, sql: Sql = sysSql()): Promise<void> {
+  if (!commentaire.trim()) throw new ErreurMetier("dites ce qu'il faut modifier");
+  let dep = "";
+  await sql.begin(async (tx) => {
+    const s = await strategieDecidable(tx, user.id, id);
+    dep = s.departement_id;
+    await tx`update mkt.strategies set statut = 'modifications_demandees', commentaire_proprietaire = ${commentaire.trim()}, decidee_par = ${user.id}, decidee_le = now() where id = ${id}`;
+    await tx`update mkt.approbations set statut = 'modifications_demandees', decidee_par = ${user.id}, decidee_le = now(), motif = ${commentaire.trim()}
+             where objet_id = ${id} and type = 'strategie' and statut = 'demandee'`;
+    await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "strategie.modifications_demandees", cibleType: "strategie", cibleId: id, metadonnees: { version: s.version, commentaire } });
+  });
+  await signaler(dep, "strategie_modifications", { strategie_id: id, commentaire: commentaire.trim() }, sql);
+}
+
+export async function refuserStrategie(user: Pick<SessionUser, "id">, id: string, motif: string, sql: Sql = sysSql()): Promise<void> {
+  let dep = "";
+  await sql.begin(async (tx) => {
+    const s = await strategieDecidable(tx, user.id, id);
+    dep = s.departement_id;
+    await tx`update mkt.strategies set statut = 'refusee', commentaire_proprietaire = ${motif.trim() || null}, decidee_par = ${user.id}, decidee_le = now() where id = ${id}`;
+    await tx`update mkt.approbations set statut = 'refusee', decidee_par = ${user.id}, decidee_le = now(), motif = ${motif.trim() || null}
+             where objet_id = ${id} and type = 'strategie' and statut = 'demandee'`;
+    await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "strategie.refusee", cibleType: "strategie", cibleId: id, metadonnees: { version: s.version, motif } });
+  });
+  await signaler(dep, "strategie_refusee", { strategie_id: id, motif }, sql);
+}
+
+/**
+ * Contrôle avant toute dépense (lot L9) : arrêt d'urgence, approbation couvrante, plafond du canal.
+ * Réserve le montant dans la même transaction. Lève une erreur explicite sinon.
+ */
+export async function reserverBudget(tx: postgres.TransactionSql, o: { departementId: string; canal: string; montantCents: number; approbationId: string; reference: string; simulation: boolean }): Promise<void> {
+  const [arret] = await tx`select mkt.arret_effectif(${o.departementId}) as a`;
+  if (arret.a) throw new ErreurMetier("arrêt d'urgence ou direction suspendue");
+  const [a] = await tx`select statut, valide_au, montant_cents from mkt.approbations where id = ${o.approbationId} and departement_id = ${o.departementId}`;
+  if (!a || a.statut !== "approuvee") throw new ErreurMetier("aucune approbation de dépense en vigueur");
+  if (a.valide_au && new Date(a.valide_au) < new Date()) throw new ErreurMetier("approbation expirée");
+  await tx`select pg_advisory_xact_lock(hashtext(${`budget:${o.departementId}:${o.canal}`}))`;
+  const mois = new Date().toISOString().slice(0, 7);
+  const [b] = await tx`select coalesce(sum(case when type = 'allocation' then montant_cents end), 0)::bigint as plafond,
+                              coalesce(sum(case when mois = ${mois} and type in ('reservation', 'consommation') then montant_cents
+                                                when mois = ${mois} and type = 'liberation' then -montant_cents end), 0)::bigint as engage
+                       from mkt.budget_mouvements where departement_id = ${o.departementId} and lower(canal) = lower(${o.canal})`;
+  if (Number(b.engage) + o.montantCents > Number(b.plafond)) {
+    throw new ErreurMetier(`plafond du canal ${o.canal} dépassé : ${Number(b.engage) / 100} € engagés + ${o.montantCents / 100} € > ${Number(b.plafond) / 100} € par mois`);
+  }
+  await tx`insert into mkt.budget_mouvements (departement_id, approbation_id, canal, type, montant_cents, mois, simulation, reference, motif)
+           values (${o.departementId}, ${o.approbationId}, ${o.canal}, 'reservation', ${o.montantCents}, ${mois}, ${o.simulation}, ${o.reference}, 'réservation avant dépense')`;
+}

@@ -7,6 +7,7 @@ import { llm, REGLE_SOURCES } from "./llm";
 import { journaliser } from "./audit";
 import { creerMission, enregistrerExecuteur, reveillerMission, transition, type Contexte, type Issue } from "./orchestrateur";
 import { poster, type Brief } from "./runtime-agent";
+import { assurerMissionStrategie } from "./strategie";
 
 /**
  * Tour du directeur (PROJECT_ARCHITECTURE.md §5). Déclenché par les événements ; le modèle
@@ -66,6 +67,20 @@ export function semblables(a: string, b: string): boolean {
   return communs / Math.min(x.size, y.size) >= 0.5;
 }
 
+/** Ce qu'il faut savoir pour proposer une stratégie. Au-delà, l'entretien de découverte s'arrête. */
+export const ESSENTIEL: [string, string][] = [
+  ["offre", "l'offre et ses prix"], ["segments", "la cible"], ["marches", "la zone"],
+  ["capacite_commerciale", "la capacité commerciale"], ["objectifs", "l'objectif chiffré"], ["budget", "le budget marketing"],
+];
+export const MAX_QUESTIONS_DECOUVERTE = 9;
+export function completude(p: Record<string, unknown> | undefined): { complet: boolean; manquants: string[] } {
+  const manquants = ESSENTIEL.filter(([col]) => {
+    const v = p?.[col];
+    return Array.isArray(v) ? !v.length : !texte(v).trim();
+  }).map(([, libelle]) => libelle);
+  return { complet: manquants.length === 0, manquants };
+}
+
 /** Profil lisible, tel que le directeur le connaît. */
 export function profilTexte(p: Record<string, unknown> | undefined, d: Record<string, unknown>): string {
   if (!p) return "Aucun profil.";
@@ -110,7 +125,11 @@ async function contexteTour(sql: Sql, departementId: string) {
     select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null
       and cree_le > coalesce((select max(cree_le) from mkt.messages where departement_id = ${departementId} and auteur = 'proprietaire'), '-infinity')`)
     .flatMap((x) => String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s*/, "")));
-  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse };
+  const questionsPosees = (await sql`select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null`)
+    .reduce((n, x) => n + String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).length, 0);
+  const [strategie] = await sql`select version, statut, contenu, calculs, commentaire_proprietaire from mkt.strategies where departement_id = ${departementId} order by version desc limit 1`;
+  const [profilValide] = await sql`select version from mkt.profils where departement_id = ${departementId} and valide_le is not null order by version desc limit 1`;
+  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, strategie, profilValide };
 }
 
 function resumeLivrable(l: Record<string, unknown> | null): string {
@@ -133,6 +152,13 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
     const prompt = [
       `PROFIL\n${profilTexte(c.p, c.d)}`,
       `STATUT DE LA DIRECTION : ${c.d.statut}`,
+      (() => {
+        const k = completude(c.p);
+        const fin = k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE;
+        return `ENTRETIEN DE DÉCOUVERTE : ${k.complet ? "le profil contient l'essentiel" : `il manque ${k.manquants.join(", ")}`} ; ${c.questionsPosees} question(s) déjà posée(s) sur ${MAX_QUESTIONS_DECOUVERTE}. ${
+          c.profilValide ? `Profil v${c.profilValide.version} validé par le propriétaire.` : fin ? "La découverte est TERMINÉE : ne pose plus de question, demande au propriétaire de valider le profil (bouton « Valider ce profil »)" + (k.complet ? "." : `, en disant les hypothèses que tu poses pour : ${k.manquants.join(", ")}.`) : "Pose seulement les questions qui comblent l'essentiel manquant."}`;
+      })(),
+      c.strategie ? `STRATÉGIE v${c.strategie.version} : ${c.strategie.statut}${c.strategie.commentaire_proprietaire ? ` (commentaire du propriétaire : ${c.strategie.commentaire_proprietaire})` : ""}. Entonnoir calculé : ${(c.strategie.calculs as { atteignable?: boolean; raisons?: string[] }).atteignable ? "atteignable" : `non atteignable (${((c.strategie.calculs as { raisons?: string[] }).raisons ?? []).join(" ; ")})`}. La stratégie est rédigée par le Marketing Strategist et se relance automatiquement : ne crée pas toi-même de mission de stratégie.` : c.profilValide ? "STRATÉGIE : la mission du Marketing Strategist se lance automatiquement à la fin de l'audit." : "",
       `CATALOGUE DES SPÉCIALISTES\n${c.catalogue.map((a) => `- ${a.slug} : ${a.nom}, ${a.specialite}`).join("\n")}`,
       `MISSIONS\n${c.missions.map((m) => `- clé « ${m.cle} » (id ${m.id}) · ${m.agent} · ${m.titre} · statut ${m.statut}${m.motif_statut ? ` (${m.motif_statut})` : ""}${m.livrable ? `\n  Livrable ${m.livrable_statut} :\n  <source url="livrable:${m.cle}">\n${resumeLivrable(m.livrable as Record<string, unknown>)}\n  </source>` : ""}`).join("\n") || "Aucune."}`,
       `CONVERSATION (la plus récente en dernier)\n${c.conversation.map((x) => `${x.auteur === "proprietaire" ? "Propriétaire" : x.auteur === "directeur" ? "Vous" : "Système"}${x.mission_id ? ` [question pour la mission ${x.mission_id}]` : ""} : ${x.contenu}`).join("\n") || "Aucun échange pour l'instant."}`,
@@ -193,12 +219,28 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     }
 
     // ── Message au propriétaire : le texte, puis les questions numérotées (posées dans le message, pas seulement notées) ──
-    const questions = tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile)
-      .filter((q) => !c.sansReponse.some((x) => semblables(x, q))).slice(0, 4);
+    // Fin de la découverte : profil essentiel connu, ou plafond de questions atteint, ou profil validé.
+    const apres = { ...((c.p ?? {}) as Record<string, unknown>), ...champs };
+    const k = completude(apres);
+    const decouverteFinie = k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE || !!c.profilValide;
+    const questions = decouverteFinie && !c.strategie ? [] : tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile)
+      .filter((q) => !c.sansReponse.some((x) => semblables(x, q))).slice(0, Math.max(0, Math.min(3, MAX_QUESTIONS_DECOUVERTE - c.questionsPosees)));
+    if (decouverteFinie && !c.strategie && tour.questions_au_proprietaire.length) {
+      await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length }, "refusee_politique", "découverte terminée : validation du profil attendue");
+    }
     if (questions.length < tour.questions_au_proprietaire.length && c.sansReponse.length) {
       await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length - questions.length }, "refusee_politique", "questions déjà posées, sans réponse du propriétaire");
     }
-    const corps = [tour.message_proprietaire.trim(), questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : ""].filter(Boolean).join("\n\n");
+    // Demande de validation du profil, une seule fois, quand la découverte est finie.
+    const [demandee] = await tx`select 1 from mkt.decisions where departement_id = ${dep} and type = 'demander_validation_profil'`;
+    let validation = "";
+    if (decouverteFinie && !c.profilValide && !demandee) {
+      validation = k.complet
+        ? "J'ai ce qu'il me faut pour préparer la stratégie. Relisez le profil à droite et cliquez sur « Valider ce profil » : je lancerai alors la stratégie."
+        : `Je n'ai pas encore ${k.manquants.join(", ")} : je poserai des hypothèses explicites. Relisez le profil et cliquez sur « Valider ce profil » pour que je lance la stratégie.`;
+      await decision(tx, "demander_validation_profil", { manquants: k.manquants }, "appliquee");
+    }
+    const corps = [tour.message_proprietaire.trim(), questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", validation].filter(Boolean).join("\n\n");
     if (corps) {
       await tx`insert into mkt.messages (departement_id, auteur, auteur_id, contenu) values (${dep}, 'directeur', ${tourId}, ${corps})`;
     }
@@ -213,6 +255,7 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
   for (const m of aCreer) {
     const cle = m.cle.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60);
     if (existantes.has(cle)) { await decision(sql, "creer_mission", m, "refusee_politique", `mission « ${cle} » déjà lancée`, m.justification); continue; }
+    if (m.agent === "marketing-strategist") { await decision(sql, "creer_mission", m, "refusee_politique", "la stratégie se lance automatiquement après validation du profil et fin de l'audit", m.justification); continue; }
     const v = await versionPubliee(m.agent, sql);
     if (!v) { await decision(sql, "creer_mission", m, "refusee_politique", `agent « ${m.agent} » absent du catalogue`, m.justification); continue; }
     const inconnues = m.depend_de.filter((x) => !existantes.has(x.trim().toLowerCase()));
@@ -250,6 +293,10 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     await sql`update mkt.departements set statut = 'audit', maj_le = now() where id = ${dep}`;
     await journaliser(sql, { departementId: dep, acteurType: "directeur", acteurId: tourId, action: "departement.audit_lance" });
   }
+
+  // ── Stratégie : lancée (ou relancée sur demande de modifications) dès que les conditions sont réunies ──
+  const sid = await assurerMissionStrategie(sql, dep, profil, directeur);
+  if (sid) await decision(sql, "creer_mission", { agent: "marketing-strategist", mission_id: sid }, "appliquee", undefined, "profil validé et audit terminé");
 
   if (evenementsIds.length) await sql`update mkt.evenements_directeur set traite_le = now(), traite_par = ${tourId} where id = any(${evenementsIds})`;
 }
