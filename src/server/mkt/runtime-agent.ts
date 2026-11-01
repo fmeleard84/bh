@@ -4,7 +4,7 @@ import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
-import { controler, normaliserUrl, rectifier, surSonSite, type Livrable, type ResultatControle } from "./controles";
+import { controler, normaliserUrl, rectifier, sansReferencesInternes, surSonSite, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
@@ -354,16 +354,18 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const avecReserves = revue.decision === "renvoyer" && controle.ok && DECIDE_PAR_LE_PROPRIETAIRE.has(v.slug);
   if (avecReserves) revue = { ...revue, decision: "accepter", reserves: revue.a_corriger };
   const accepte = revue.decision === "accepter" && controle.ok;
+  // Ce qui part vers le propriétaire (stratégie, contenus, campagnes, calendrier, analyse) est débarrassé des références internes.
+  const publie = sansReferencesInternes(livrable);
   const [l] = await sql`update mkt.livrables set statut = ${accepte ? "accepte" : "renvoye"}, revue = ${sql.json(revue as never)}
                         where mission_id = ${m.id} and version = ${n} returning id`;
   // Une stratégie acceptée devient une proposition soumise au propriétaire (avant d'en informer le directeur).
-  if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, livrable, controle.calculs as Entonnoir, revue.reserves ?? []);
+  if (accepte && v.slug === "marketing-strategist" && controle.calculs) await proposerStrategie(sql, m, l.id, publie, controle.calculs as Entonnoir, revue.reserves ?? []);
   // Livrables de l'équipe : contenus à valider, cible de prospection à créer.
-  if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, livrable);
+  if (accepte && v.slug === "copywriter") await enregistrerContenus(sql, m, publie);
   // Plan LinkedIn accepté : campagnes proposées, chacune avec sa demande de dépense au propriétaire.
-  if (accepte && regie) await proposerCampagnes(sql, m, livrable, regie);
-  if (accepte && v.slug === "editorial-manager") await proposerCalendrier(sql, m, livrable);
-  if (accepte && v.slug === "performance-analyst") await enregistrerAnalyse(sql, m, livrable);
+  if (accepte && regie) await proposerCampagnes(sql, m, publie, regie);
+  if (accepte && v.slug === "editorial-manager") await proposerCalendrier(sql, m, publie);
+  if (accepte && v.slug === "performance-analyst") await enregistrerAnalyse(sql, m, publie);
   const c = cible as Awaited<ReturnType<typeof controlerCible>> | null;
   if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);

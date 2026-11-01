@@ -86,3 +86,16 @@ export function rectifier(l: Livrable, lues: string[]): { livrable: Livrable; re
   }
   return { livrable: { ...l, affirmations, donnees }, rectifications };
 }
+
+/**
+ * Retire les références internes de sources (« livrable:strategie-v2-1 », « faits:… ») des textes
+ * montrés au propriétaire : elles servent aux contrôles, pas à la lecture.
+ */
+export function sansReferencesInternes<T>(x: T): T {
+  if (typeof x === "string") {
+    return x.replace(/\s*\((?:sources?\s*:\s*)?(?:livrable|faits|redaction):[^)]*\)/gi, "").replace(/\b(?:livrable|faits|redaction):[a-z0-9:_.-]+/gi, "").replace(/\s{2,}/g, " ").trim() as T;
+  }
+  if (Array.isArray(x)) return x.map((y) => sansReferencesInternes(y)) as T;
+  if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, sansReferencesInternes(v)])) as T;
+  return x;
+}

@@ -280,3 +280,12 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
     }
   });
 });
+
+describe("références internes retirées des textes montrés au propriétaire", async () => {
+  const { sansReferencesInternes } = await import("../src/server/mkt/controles");
+  it("retire les balises de source, garde le texte", () => {
+    expect(sansReferencesInternes("Générer 1 démo par mois (livrable:strategie-v2-1)")).toBe("Générer 1 démo par mois");
+    expect(sansReferencesInternes({ a: ["Taux de 50 % (source : livrable:audit-offre)", "vu sur faits:performance-2026-12-01"] })).toEqual({ a: ["Taux de 50 %", "vu sur"] });
+    expect(sansReferencesInternes(12)).toBe(12);
+  });
+});
