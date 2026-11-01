@@ -1,0 +1,27 @@
+# Mode « à chaud » : tant que BH est un banc d'essai, le site et le worker tournent directement
+# sur les sources de /opt/bh. Toute modification est en ligne sans reconstruire d'image :
+#  - web : next dev (rechargement des pages et du code serveur à chaque modification) ;
+#  - worker : tsx watch (redémarre quand son code change ; les missions reprennent à leur
+#    dernière étape enregistrée, le moteur est durable).
+# Bascule : sh scripts/mode-chaud.sh   ·   retour aux images : sh scripts/deployer-mkt.sh
+services:
+  web:
+    image: node:22-slim
+    working_dir: /app
+    command: ["node_modules/.bin/next", "dev", "-p", "3300", "-H", "0.0.0.0"]
+    volumes:
+      - /opt/bh:/app
+    environment:
+      NODE_ENV: development
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 2g
+
+  worker:
+    image: node:22-slim
+    working_dir: /app
+    command: ["node_modules/.bin/tsx", "watch", "--clear-screen=false", "--include", "src/**/*.ts", "worker/index.ts"]
+    volumes:
+      - /opt/bh:/app
+    environment:
+      NODE_ENV: production
+    mem_limit: 1g
