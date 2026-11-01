@@ -59,6 +59,8 @@ describe.skipIf(!ADMIN_URL)("mkt : pôle éditorial de bout en bout, Rédaction 
   let admin = "";
   let dep = "";
   const appels: string[] = [];
+  let regression = false; // la révision demandée par le directeur casse le calendrier
+  let horsStrategie = false; // le directeur tente de recruter un expert que la stratégie n'a pas retenu
   let panne: Error | null = null;
   const base = clientSimule();
   // Client de test : compte les commandes réellement passées et peut simuler une panne.
@@ -71,18 +73,20 @@ describe.skipIf(!ADMIN_URL)("mkt : pôle éditorial de bout en bout, Rédaction 
     suivreVisuels: (s, cles) => base.suivreVisuels(s, cles),
   };
   const fauxLLM: FournisseurLLM = {
-    async json<T>({ schema }: { schema: object }) {
+    async json<T>({ schema, messages }: { schema: object; messages: { content: unknown }[] }) {
       const p = (schema as { properties: Record<string, { properties?: Record<string, unknown> }> }).properties;
+      const revision = String(messages.at(-1)?.content ?? "").includes("À corriger impérativement");
       let data: unknown;
-      if ("message_proprietaire" in p) data = { message_proprietaire: "Point.", questions_au_proprietaire: [], reponses_agents: [], missions: [],
+      if ("message_proprietaire" in p) data = { message_proprietaire: "Point.", questions_au_proprietaire: [], reponses_agents: [],
+        missions: horsStrategie ? [{ cle: "test-google", agent: "google-ads-expert", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "j" }] : [],
         profil_maj: { offre: [], modele_economique: "", segments: [], zones: [], cycle_vente: "", valeur_client: "", capacite_commerciale: "", contraintes: [], objectifs: "", budget: "", questions_ouvertes: [] } };
       else if ("comprehension" in p) data = { comprehension: "c", plan: [], hypotheses: [], questions: [] };
       else if ("questions_pour_le_proprietaire" in p) data = { decision: "valider", consignes: "", reponses: [], questions_pour_le_proprietaire: [] };
-      else if ("points_forts" in p) data = { decision: "accepter", points_forts: [], a_corriger: [], synthese: "ok" };
+      else if ("points_forts" in p) data = regression ? { decision: "renvoyer", points_forts: [], a_corriger: ["varier les angles"], synthese: "à revoir" } : { decision: "accepter", points_forts: [], a_corriger: [], synthese: "ok" };
       else if ("affirmations" in p) data = { resume: "Calendrier de test.", affirmations: [{ enonce: "a", statut: "hypothese", sources: [], confiance: 0.5 }, { enonce: "b", statut: "hypothese", sources: [], confiance: 0.5 }, { enonce: "c", statut: "inconnu", sources: [], confiance: 0 }] };
       else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
-      else if ("donnees" in p && p.donnees.properties && "calendrier" in p.donnees.properties) data = { donnees: { calendrier: [
-        sujet(), sujet({ semaine: 2, titre: "Baromètre assurance : 18 % des questions d'achat couvertes", formats: ["short-video"] }),
+      else if ("donnees" in p && p.donnees.properties && "calendrier" in p.donnees.properties) data = regression && revision ? { donnees: { calendrier: [sujet({ formats: ["tiktok"] })], formats_a_activer: [] } } : { donnees: { calendrier: [
+        sujet({ formats: ["article", "linkedin-post"] }), sujet({ semaine: 2, titre: "Baromètre assurance : 18 % des questions d'achat couvertes", formats: ["short-video"] }),
         sujet({ semaine: 3, titre: "Comparateurs et IA : qui répond à la place de votre agence ?", formats: [] })], formats_a_activer: [{ format: "short-video", raison: "inbound visuel" }] } };
       else if ("donnees" in p && p.donnees.properties && "contenus" in p.donnees.properties) data = { donnees: { contenus: [{ canal: CANAL, format: "post", cible: "x", variante: "A", titre: "t", texte: "texte sans chiffre", appel_action: "Demander le diagnostic" }] } };
       else throw new Error("schéma inattendu");
@@ -149,6 +153,35 @@ describe.skipIf(!ADMIN_URL)("mkt : pôle éditorial de bout en bout, Rédaction 
     expect(pub[1].declinaisons[0].format).toBe("short-video");
     const ev = await b.sql`select count(*)::int as n from mkt.evenements_directeur where departement_id = ${dep} and type = 'contenu_publie'`;
     expect(ev[0].n).toBe(2);
+  });
+
+  it("une révision qui régresse ne fait pas perdre la version conforme : elle est soumise avec réserves ; « article » cité est ignoré", async () => {
+    const dep2 = await creerDepartement({ id: admin }, { societe: { code: "velosiq" } }, b.sql);
+    await b.sql`update mkt.departements set statut = 'actif' where id = ${dep2}`;
+    await b.sql`insert into mkt.strategies (departement_id, version, statut, contenu, budget_mensuel_cents)
+                values (${dep2}, 1, 'validee', ${b.sql.json({ resume: "r", positionnement: "p", propositions_valeur: [], segments_prioritaires: [],
+                  canaux_retenus: [{ canal: CANAL, moyens: ["redaction"], budget_mensuel_eur: 0, indicateur: "demandes de diagnostic", objectif_mensuel: 4 }] } as never)}, 0)`;
+    regression = true;
+    await creerMission({ departementId: dep2, type: "tour_directeur", titre: "tour", enFile: true, acteur: { type: "systeme" } }, b.sql);
+    await vider();
+    regression = false;
+    const l = await b.sql`select l.version, l.statut, l.revue from mkt.livrables l join mkt.missions m on m.id = l.mission_id where m.departement_id = ${dep2} and m.contexte->>'agent_slug' = 'editorial-manager' order by l.version`;
+    expect(l.map((x) => x.statut)).toEqual(["accepte", "renvoye"]);
+    expect(l[0].revue.reserves.join(" ")).toMatch(/version 1, conforme, est soumise/);
+    const sujets = await b.sql`select statut, formats from mkt.commandes_editoriales where departement_id = ${dep2} order by semaine`;
+    expect(sujets.length).toBe(3);
+    expect(sujets[0].formats).toEqual(["linkedin-post"]);
+  });
+
+  it("le directeur ne recrute pas un expert hors stratégie (Google Ads non retenu)", async () => {
+    horsStrategie = true;
+    await creerMission({ departementId: dep, type: "tour_directeur", titre: "tour", enFile: true, acteur: { type: "systeme" } }, b.sql);
+    await vider();
+    horsStrategie = false;
+    expect((await b.sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'google-ads-expert'`)[0].n).toBe(0);
+    const [d] = await b.sql`select resultat as statut, motif from mkt.decisions where departement_id = ${dep} and type = 'creer_mission' order by cree_le desc limit 1`;
+    expect(d.statut).toBe("refusee_politique");
+    expect(d.motif).toMatch(/moyens retenus par la stratégie/);
   });
 
   it("panne passagère : la commande reste approuvée et repart ; refus définitif : erreur signalée", async () => {

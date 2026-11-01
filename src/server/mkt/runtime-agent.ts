@@ -289,7 +289,10 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRemplis les données structurées de ton livrable, uniquement avec ce que tu as lu (« non affiché » ou liste vide sinon).`);
     return { ...constats, ...analyse, donnees: donnees.donnees };
   };
+  // Dernière version conforme aux contrôles : si une révision ultérieure régresse, c'est elle qui est soumise.
+  let conforme: { n: number; l: Livrable; c: ResultatControle } | null = null;
   const enregistrer = async (n: number, l: Livrable, c: ResultatControle) => {
+    if (c.ok) conforme = { n, l, c };
     await sql`insert into mkt.livrables (departement_id, mission_id, version, contenu, controles)
               values (${m.departement_id}, ${m.id}, ${n}, ${sql.json(l as never)}, ${sql.json(c as never)})
               on conflict (mission_id, version) do nothing`;
@@ -342,6 +345,12 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   // Ce que le propriétaire valide lui-même (stratégie, contenus, campagnes, cible) lui est soumis
   // dès que les contrôles automatiques passent, même si le directeur garde des réserves après la
   // révision : elles sont jointes à la proposition. Sinon, l'échange tournerait en rond sans décision.
+  const repli = conforme as { n: number; l: Livrable; c: ResultatControle } | null;
+  if (!controle.ok && repli && repli.n !== n && DECIDE_PAR_LE_PROPRIETAIRE.has(v.slug) && v.slug !== "lead-generation-expert") {
+    await sql`update mkt.livrables set statut = 'renvoye' where mission_id = ${m.id} and version = ${n}`;
+    revue = { ...revue, decision: "renvoyer", a_corriger: [`La dernière révision ne passait plus les contrôles ; la version ${repli.n}, conforme, est soumise.`, ...revue.a_corriger] };
+    n = repli.n; livrable = repli.l; controle = repli.c;
+  }
   const avecReserves = revue.decision === "renvoyer" && controle.ok && DECIDE_PAR_LE_PROPRIETAIRE.has(v.slug);
   if (avecReserves) revue = { ...revue, decision: "accepter", reserves: revue.a_corriger };
   const accepte = revue.decision === "accepter" && controle.ok;

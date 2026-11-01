@@ -195,7 +195,8 @@ export function proximite(a: string, b: string): number {
 
 export function controlerCalendrier(l: Livrable, e: EtatMedia, canaux: string[]): string[] {
   const p: string[] = [];
-  const sujets = (l.donnees?.calendrier as SujetCalendrier[] | undefined) ?? [];
+  // L'article est toujours produit : le citer dans les formats n'est pas une faute, on l'ignore.
+  const sujets = ((l.donnees?.calendrier as SujetCalendrier[] | undefined) ?? []).map((s) => ({ ...s, formats: (s.formats ?? []).filter((f) => f !== "article") }));
   if (sujets.length < 3) p.push(`Calendrier de ${sujets.length} sujet(s) : il en faut au moins 3, répartis sur 4 semaines.`);
   const declinables = new Set(e.formats_disponibles.filter((f) => f.type === "derivative" && (f.depuis ?? []).includes("article")).map((f) => f.format));
   for (const f of e.formats_actifs) if (f.format !== "article") declinables.add(f.format);
@@ -228,7 +229,7 @@ export async function proposerCalendrier(sql: Sql, m: { id: string; departement_
   const [deja] = await sql`select 1 from mkt.commandes_editoriales where mission_id = ${m.id} limit 1`;
   if (deja) return 0;
   const cx = await connexionRedaction(sql, m.departement_id);
-  const sujets = (l.donnees?.calendrier as SujetCalendrier[] | undefined) ?? [];
+  const sujets = ((l.donnees?.calendrier as SujetCalendrier[] | undefined) ?? []).map((s) => ({ ...s, formats: (s.formats ?? []).filter((f) => f !== "article") }));
   await sql.begin(async (tx) => {
     // Un nouveau calendrier remplace les sujets restés sans décision du précédent.
     await tx`update mkt.commandes_editoriales set statut = 'refusee', erreur = 'remplacé par un nouveau calendrier', maj_le = now()

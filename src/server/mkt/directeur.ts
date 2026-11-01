@@ -318,6 +318,11 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     const cle = m.cle.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60);
     if (existantes.has(cle)) { await decision(sql, "creer_mission", m, "refusee_politique", `mission « ${cle} » déjà lancée`, m.justification); continue; }
     if (m.agent === "marketing-strategist") { await decision(sql, "creer_mission", m, "refusee_politique", "la stratégie se lance automatiquement après validation du profil et fin de l'audit", m.justification); continue; }
+    // Les experts d'exécution (régies, éditorial, analyse) ne se recrutent que par la stratégie validée
+    // (moyens choisis par canal) ou par le pilotage : jamais hors stratégie.
+    if (["linkedin-ads-expert", "google-ads-expert", "chatgpt-ads-expert", "editorial-manager", "performance-analyst", "copywriter", "lead-generation-expert"].includes(m.agent)) {
+      await decision(sql, "creer_mission", m, "refusee_politique", "ce spécialiste est recruté automatiquement selon les moyens retenus par la stratégie validée ; pour un nouveau moyen, proposez au propriétaire de modifier la stratégie", m.justification); continue;
+    }
     const v = await versionPubliee(m.agent, sql);
     if (!v) { await decision(sql, "creer_mission", m, "refusee_politique", `agent « ${m.agent} » absent du catalogue`, m.justification); continue; }
     const inconnues = m.depend_de.filter((x) => !existantes.has(x.trim().toLowerCase()));
