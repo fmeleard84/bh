@@ -63,7 +63,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       </div>
     );
   }
-  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[] };
+  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[]; ajustement_de?: { version: number; reallocations: { de: string; vers: string; montant_mensuel_eur: number }[] } };
   const k = s.calculs as Entonnoir;
   const st = STATUT[s.statut] ?? { libelle: s.statut, variant: "neutre" as const };
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -89,6 +89,12 @@ export default async function StrategiePage({ params, searchParams }: { params: 
         )}
       </header>
 
+      {c.ajustement_de && (
+        <div className="rounded-lg border border-primary/40 bg-primary-soft/30 px-4 py-3 text-sm">
+          <div className="font-medium">Ajustement des budgets de la v{c.ajustement_de.version}</div>
+          <div className="text-text-2">Version créée en appliquant la réallocation proposée par l'analyse de performance : {c.ajustement_de.reallocations.map((x) => `${x.montant_mensuel_eur} €/mois de « ${x.de} » vers « ${x.vers} »`).join(" ; ")}. Canaux, moyens et équipe inchangés.</div>
+        </div>
+      )}
       {enCours && (
         <Link href={`/s/${soc}/missions/${enCours.id}`} className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
           <Loader2 size={15} className="animate-spin text-primary" /> Une nouvelle version est en cours de rédaction (suite à votre demande).
