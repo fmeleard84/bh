@@ -11,7 +11,7 @@ import { EtatVide } from "@/components/ui/etat-vide";
 import { DecisionStrategie } from "@/components/mkt/decision-strategie";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 
-const NOM_MOYEN: Record<string, string> = { prospection_directe: "prospection BH", messages: "messages", redaction: "Rédaction", linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", linkedin_organique: "LinkedIn organique" };
+const NOM_MOYEN: Record<string, string> = { prospection_directe: "prospection BH", messages: "messages", redaction: "Rédaction", linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "Publicité ChatGPT", linkedin_organique: "LinkedIn organique" };
 
 export const dynamic = "force-dynamic";
 

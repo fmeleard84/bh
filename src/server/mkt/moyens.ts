@@ -11,7 +11,7 @@ import { clientRedaction, connexionRedaction, type EtatMedia } from "./redaction
  */
 type Sql = postgres.Sql;
 
-export type IdMoyen = "prospection_directe" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "linkedin_organique";
+export type IdMoyen = "prospection_directe" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "chatgpt_ads" | "linkedin_organique";
 export interface Moyen {
   id: IdMoyen; nom: string; permet: string; etat: "reel" | "simulation" | "non_connecte";
   /** Spécialiste qui le met en œuvre (null : pas encore d'équipe). */
@@ -20,7 +20,7 @@ export interface Moyen {
 
 export const SPECIALISTE_DU_MOYEN: Record<IdMoyen, string | null> = {
   prospection_directe: "lead-generation-expert", messages: "copywriter", redaction: "editorial-manager",
-  linkedin_ads: "linkedin-ads-expert", google_ads: null, linkedin_organique: null,
+  linkedin_ads: "linkedin-ads-expert", google_ads: null, chatgpt_ads: null, linkedin_organique: null,
 };
 
 export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> {
@@ -48,6 +48,9 @@ export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> 
       permet: "campagnes sponsorisées ciblées par fonction, séniorité, secteur, taille, zone ; règles d'arrêt automatiques ; dépense approuvée campagne par campagne",
       detail: "simulateur : valide le fonctionnement, pas le marché ; le connecteur réel attend l'accès à l'API LinkedIn" },
     { id: "google_ads", nom: "Google Ads", specialiste: null, etat: "non_connecte", permet: "recherche payante sur intention", detail: "non connecté : recommandable, pas utilisable" },
+    { id: "chatgpt_ads", nom: "Publicité dans ChatGPT (OpenAI Ads)", specialiste: null, etat: "non_connecte",
+      permet: "annonces contextuelles sous les réponses de ChatGPT, selon le sujet de la conversation (pas de ciblage par fonction ni par entreprise) ; visibles seulement des utilisateurs des offres gratuite et Go",
+      detail: "non connecté : ouvert en libre-service en France depuis fin août 2026 (vérification d'entreprise), API de campagnes disponible ; à tester d'abord en simulation" },
     { id: "linkedin_organique", nom: "Publication LinkedIn organique (page entreprise)", specialiste: null, etat: "non_connecte",
       permet: "publication directe des posts de la Rédaction sur la page", detail: "non connecté : les posts sont produits par la Rédaction, publiés à la main" },
   ];
