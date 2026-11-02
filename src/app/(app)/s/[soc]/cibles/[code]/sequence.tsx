@@ -13,10 +13,16 @@ async function enregistrer(form: FormData) {
   const user = await requireUser();
   const code = String(form.get("code"));
   if (!(await peutPiloter(user, code))) throw new Error("Réservé au responsable de la cible.");
-  const m = Object.fromEntries(ETAPES_MODELE.map(([k]) => [k, {
-    consigne: String(form.get(`consigne:${k}`) ?? "").trim(),
-    exemple: String(form.get(`exemple:${k}`) ?? "").trim(),
-  }])) as ModeleSequence;
+  // Un exemple venu des messages validés (direction marketing) le reste tant qu'on ne le modifie pas.
+  const [avant] = await sysSql()`select sequence_modele from hub.lignes where code = ${code}`;
+  const ancien = modele(avant?.sequence_modele) as Record<string, { exemple: string; origine?: string }>;
+  const m = Object.fromEntries(ETAPES_MODELE.map(([k]) => {
+    const exemple = String(form.get(`exemple:${k}`) ?? "").trim();
+    return [k, {
+      consigne: String(form.get(`consigne:${k}`) ?? "").trim(), exemple,
+      ...(ancien[k]?.origine && ancien[k].exemple.trim() === exemple ? { origine: ancien[k].origine } : {}),
+    }];
+  })) as ModeleSequence;
   await sysSql()`update hub.lignes set sequence_modele = ${sysSql().json(m as never)}, maj_le = now() where code = ${code}`;
   revalidatePath("/", "layout");
 }
@@ -43,7 +49,7 @@ export function ModeleSequenceForm({ l, apercu, pilote }: {
                 <div><strong>{i + 1}. {titre}</strong> <span className="muted text-xs">{regle}</span></div>
                 <label className="block space-y-1"><span className="muted text-xs">Consigne : l'angle de ce message</span>
                   <textarea className="input" name={`consigne:${k}`} rows={2} defaultValue={m[k].consigne} disabled={!pilote} /></label>
-                <label className="block space-y-1"><span className="muted text-xs">Exemple à imiter (facultatif : structure et ton, pas les faits)</span>
+                <label className="block space-y-1"><span className="muted text-xs">Exemple à imiter (facultatif : structure et ton, pas les faits){(m[k] as { origine?: string }).origine === "copywriter" ? " · repris du message que vous avez validé dans Contenus" : ""}</span>
                   <textarea className="input" name={`exemple:${k}`} rows={3} defaultValue={m[k].exemple} disabled={!pilote} /></label>
               </div>
               <div className="space-y-1">

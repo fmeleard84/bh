@@ -1,9 +1,10 @@
 import { annoncerEquipe } from "./annonces";
+import { sansSalutation } from "../flux/f6-sequencer";
 import type postgres from "postgres";
 import { sysSql } from "../db";
 import type { SessionUser } from "../auth";
 import { choisirNaf, volume } from "../conseiller";
-import { creerCible, nettoyer, type Proposition } from "../cibles";
+import { creerCible, modele, nettoyer, type CleEtape, type Etape, type Proposition } from "../cibles";
 import { journaliser } from "./audit";
 import { versionPubliee } from "./catalogue";
 import type { Livrable } from "./controles";
@@ -198,6 +199,44 @@ export async function deciderContenu(user: Pick<SessionUser, "id">, id: string, 
   if (!(await peutGerer(user.id, c.departement_id, sql))) throw new ErreurDroit("droit insuffisant");
   await sql`update mkt.contenus set statut = ${decision}, commentaire = ${commentaire.trim() || null}, decide_par = ${user.id}, decide_le = now() where id = ${id}`;
   await journaliser(sql, { departementId: c.departement_id, acteurType: "utilisateur", acteurId: user.id, action: `contenu.${decision}`, cibleType: "contenu", cibleId: id });
+  await relierMessagesAuxSequences(sql, c.departement_id);
+}
+
+/**
+ * Les messages de prospection validés par le propriétaire deviennent le modèle des séquences des
+ * cibles créées depuis la direction : emails dans l'ordre (premier message, relance, dernier
+ * message), message LinkedIn pour l'invitation. Le moteur de prospection en garde la structure et
+ * le ton, et y met les constats propres à chaque entreprise. Un exemple saisi à la main dans la
+ * cible n'est jamais écrasé ; un exemple venu d'ici est mis à jour (ou retiré) avec les décisions.
+ */
+export async function relierMessagesAuxSequences(sql: Sql, dep: string): Promise<number> {
+  const lignes = await sql`select l.code, l.sequence_modele from mkt.propositions_cibles pc join hub.lignes l on l.code = pc.ligne_code
+                           where pc.departement_id = ${dep} and pc.statut = 'creee'`;
+  if (!lignes.length) return 0;
+  const valides = await sql`select canal, format, texte from mkt.contenus where departement_id = ${dep} and statut = 'valide' order by cree_le`;
+  const propre = (t: string) => sansSalutation(String(t).replace(/\[(pr[ée]nom|nom|entreprise|soci[ée]t[ée])\]/gi, "").replace(/[ \t]{2,}/g, " "));
+  const emails = valides.filter((c) => /e-?mail/i.test(`${c.canal} ${c.format}`)).map((c) => propre(c.texte));
+  const linkedin = valides.filter((c) => /linkedin/i.test(c.canal) && !/annonce|ads|sponsor/i.test(c.format ?? "")).map((c) => propre(c.texte));
+  const exemples: Partial<Record<CleEtape, string>> = { j0: emails[0], j7: emails[1], j14: emails[2], linkedin_note: linkedin[0] };
+  let n = 0;
+  for (const l of lignes) {
+    const m = modele(l.sequence_modele) as Record<CleEtape, Etape & { origine?: string }>;
+    let change = false;
+    for (const k of ["j0", "j7", "j14", "linkedin_note"] as const) {
+      const e = m[k];
+      const manuel = e.exemple.trim() && e.origine !== "copywriter";
+      if (manuel) continue;
+      const nouveau = exemples[k] ?? "";
+      if (nouveau === e.exemple && (nouveau ? e.origine === "copywriter" : !e.origine)) continue;
+      m[k] = nouveau ? { ...e, exemple: nouveau, origine: "copywriter" } : { consigne: e.consigne, exemple: "" };
+      change = true;
+    }
+    if (change) {
+      await sql`update hub.lignes set sequence_modele = ${sql.json(m as never)}, maj_le = now() where code = ${l.code}`;
+      n++;
+    }
+  }
+  return n;
 }
 
 /** Crée la cible proposée dans la prospection BH (envoi et enrichissement fermés jusqu'à décision humaine). */
@@ -210,5 +249,6 @@ export async function creerCibleProposee(user: SessionUser, id: string, sql: Sql
   await sql`update mkt.propositions_cibles set statut = 'creee', ligne_code = ${code}, decide_par = ${user.id}, decide_le = now() where id = ${id}`;
   await journaliser(sql, { departementId: pc.departement_id, acteurType: "utilisateur", acteurId: user.id, action: "cible.creee", cibleType: "ligne", cibleId: code });
   await signaler(pc.departement_id, "cible_creee", { ligne: code }, sql);
+  await relierMessagesAuxSequences(sql, pc.departement_id);
   return code;
 }

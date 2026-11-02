@@ -1,3 +1,4 @@
+import { deciderContenu } from "../src/server/mkt/equipe";
 import { annoncerLivrable, lireAnnonce } from "../src/server/mkt/annonces";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
@@ -197,6 +198,27 @@ describe.skipIf(!ADMIN_URL)("mkt : pilotage (leads jusqu'au client, analyse, ré
     expect(a.texte).not.toMatch(/\[\[lien/);
     expect(a.lien).toMatch(/^\/s\/[a-z0-9_-]+\/campagnes$/);
     expect(a.libelle).toBe("Examiner la campagne");
+  });
+
+  it("messages validés → modèle de séquence de la cible créée ; exemple saisi à la main jamais écrasé ; refus retire l'exemple", async () => {
+    const [m] = await b.sql`insert into mkt.missions (departement_id, type, titre, statut, cree_par_type) values (${dep}, 'agent', 'Messages', 'succeeded', 'systeme') returning id`;
+    await b.sql`insert into mkt.propositions_cibles (departement_id, mission_id, proposition, statut, ligne_code) values (${dep}, ${m.id}, '{}', 'creee', 'iso_test')`;
+    await b.sql`update hub.lignes set sequence_modele = ${b.sql.json({ j14: { consigne: "Court", exemple: "Mon exemple à moi." } } as never)} where code = 'iso_test'`;
+    const ids = await b.sql`insert into mkt.contenus (departement_id, mission_id, canal, format, titre, texte) values
+      (${dep}, ${m.id}, 'Email', 'Prospection directe', 'A', 'Bonjour [Prénom], Premier message type.'),
+      (${dep}, ${m.id}, 'Email', 'Prospection directe', 'B', 'Bonjour, Relance type.'),
+      (${dep}, ${m.id}, 'Email', 'Prospection directe', 'C', 'Bonjour, Dernier type.'),
+      (${dep}, ${m.id}, 'LinkedIn', 'Message de prospection (InMail)', 'D', 'Bonjour [Prénom], Note type.') returning id`;
+    for (const x of ids) await deciderContenu({ id: admin }, x.id, "valide", "", b.sql);
+    let [l] = await b.sql`select sequence_modele as s from hub.lignes where code = 'iso_test'`;
+    expect(l.s.j0).toMatchObject({ exemple: "Premier message type.", origine: "copywriter" });
+    expect(l.s.j7.exemple).toBe("Relance type.");
+    expect(l.s.j14.exemple).toBe("Mon exemple à moi."); // saisi à la main : gardé
+    expect(l.s.linkedin_note.exemple).toBe("Note type.");
+    await deciderContenu({ id: admin }, ids[1].id, "refuse", "", b.sql);
+    [l] = await b.sql`select sequence_modele as s from hub.lignes where code = 'iso_test'`;
+    expect(l.s.j7.exemple).toBe("Dernier type."); // les emails validés restants reprennent l'ordre
+    expect(l.s.j7.origine).toBe("copywriter");
   });
 
   it("vues d'un article publié retrouvées par la mesure du site (titre de page) quand la Rédaction ne les a pas", async () => {
