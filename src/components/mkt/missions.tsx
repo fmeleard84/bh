@@ -19,8 +19,12 @@ const STATUT: Record<string, { libelle: string; variant: "neutre" | "primaire" |
   expired: { libelle: "Expirée", variant: "neutre" },
 };
 
-export function StatutMission({ statut }: { statut: string }) {
-  const s = STATUT[statut] ?? { libelle: statut, variant: "neutre" as const };
+/** Libellés vus par le propriétaire sur la page Équipe : ce que fait le spécialiste, pas l'état technique. */
+const EQUIPE: Record<string, string> = { planned: "Prévu", queued: "En attente de son tour", running: "Au travail", waiting: "Attend une réponse", succeeded: "Livré", failed: "Échec" };
+
+export function StatutMission({ statut, equipe = false }: { statut: string; equipe?: boolean }) {
+  const base = STATUT[statut] ?? { libelle: statut, variant: "neutre" as const };
+  const s = equipe && EQUIPE[statut] ? { ...base, libelle: EQUIPE[statut] } : base;
   return <Badge variant={s.variant}>{s.libelle}</Badge>;
 }
 

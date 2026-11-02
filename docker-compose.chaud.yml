@@ -14,7 +14,7 @@ services:
     environment:
       NODE_ENV: development
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 2g
+    mem_limit: 4g
 
   worker:
     image: node:22-slim

@@ -79,7 +79,7 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-semibold">{m.titre}</h1>
           <StatutMission statut={m.statut} />
-          {livrable && <Badge variant={livrable.statut === "accepte" ? "succes" : livrable.statut === "renvoye" ? "danger" : "info"}>livrable {livrable.statut === "accepte" ? "accepté" : livrable.statut === "renvoye" ? "insuffisant" : "soumis"}</Badge>}
+          {livrable && <Badge variant={livrable.statut === "accepte" ? "succes" : livrable.statut === "renvoye" ? "danger" : "info"}>livrable {livrable.statut === "accepte" ? "accepté" : livrable.statut === "renvoye" ? "renvoyé (incomplet)" : "soumis"}</Badge>}
         </div>
         <p className="text-sm text-muted-foreground">
           {String(ctx.agent_nom ?? m.type)} {ctx.agent_version ? `v${ctx.agent_version}` : ""} · {etapes.length} étapes · {sources.length} pages lues · {Math.round(duree / 1000)} s de travail · {(m.consommation as J).jetons as number} jetons
