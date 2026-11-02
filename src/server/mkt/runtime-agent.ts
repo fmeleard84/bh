@@ -4,6 +4,7 @@ import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
+import { annoncerLivrable } from "./annonces";
 import { controler, normaliserUrl, rectifier, sansReferencesInternes, surSonSite, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
@@ -368,6 +369,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (accepte && v.slug === "performance-analyst") await enregistrerAnalyse(sql, m, publie);
   const c = cible as Awaited<ReturnType<typeof controlerCible>> | null;
   if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);
+  // Ce qui revient au propriétaire lui est annoncé dans la conversation, par le code.
+  if (accepte) await annoncerLivrable(sql, m.departement_id, v.slug, m.id).catch((e) => console.error("annonce", e));
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);
   return { statut: "succeeded", resultat: { livrable_id: l.id, version: n, accepte, controles: controle.stats } };
 }

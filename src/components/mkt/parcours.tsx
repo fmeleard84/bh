@@ -39,7 +39,7 @@ export function Parcours({ etapes, actions }: { etapes: Etape[]; actions: Action
  * Ce qui vous attend, sinon ce qui est en cours : affiché sur la vue d'ensemble et en tête de la
  * conversation, pour qu'on sache toujours si le directeur travaille et s'il faut faire quelque chose.
  */
-export function AVous({ etapes, actions, travailleurs = [] }: { etapes: Etape[]; actions: ActionProprietaire[]; travailleurs?: string[] }) {
+export function AVous({ etapes, actions, travailleurs = [], compact = false }: { etapes: Etape[]; actions: ActionProprietaire[]; travailleurs?: string[]; compact?: boolean }) {
   // Une action facultative (relire un profil enrichi) ne masque pas le travail en cours.
   const [premiere, ...autres] = actions.some((a) => !a.facultatif) ? [...actions.filter((a) => !a.facultatif), ...actions.filter((a) => a.facultatif)] : [];
   const facultatives = actions.some((a) => !a.facultatif) ? [] : actions;
@@ -53,7 +53,10 @@ export function AVous({ etapes, actions, travailleurs = [] }: { etapes: Etape[];
             <div className="text-xs text-text-2">{premiere.pourquoi}</div>
           </div>
           <Button asChild size="sm"><Link href={premiere.lien}>{premiere.libelle} <ArrowRight /></Link></Button>
-          {autres.length > 0 && (
+          {autres.length > 0 && compact && (
+            <span className="w-full text-xs text-text-2">et {autres.length} autre{autres.length > 1 ? "s" : ""} décision{autres.length > 1 ? "s" : ""} : voir la vue d&apos;ensemble ou les onglets.</span>
+          )}
+          {autres.length > 0 && !compact && (
             <ul className="w-full space-y-1 border-t border-warning/30 pt-2 text-xs text-text-2">
               {autres.map((a) => <li key={a.quoi}><Link className="hover:text-foreground hover:underline" href={a.lien}>{a.quoi} → {a.libelle}</Link></li>)}
             </ul>

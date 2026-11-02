@@ -1,3 +1,4 @@
+import { annoncerLivrable, lireAnnonce } from "../src/server/mkt/annonces";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
 import { creerDepartement } from "../src/server/mkt/departements";
@@ -182,6 +183,20 @@ describe.skipIf(!ADMIN_URL)("mkt : pilotage (leads jusqu'au client, analyse, ré
     await synchroniserVisuels(b.sql);
     [x] = await b.sql`select visuels_statut, visuels_cle from mkt.campagnes where id = ${c.id}`;
     expect(x).toMatchObject({ visuels_statut: "erreur", visuels_cle: `bh-visuel-${c.id}-r2` });
+  });
+
+  it("annonces au propriétaire : écrites par le code, avec le lien vers l'onglet ; lues sans le marqueur", async () => {
+    const [m] = await b.sql`insert into mkt.missions (departement_id, type, titre, statut, cree_par_type) values (${dep}, 'agent', 'Plan LinkedIn', 'succeeded', 'systeme') returning id`;
+    const [cx] = await b.sql`select id from mkt.connexions where departement_id = ${dep} and fournisseur = 'linkedin_ads' limit 1`;
+    await b.sql`insert into mkt.campagnes (departement_id, connexion_id, mission_id, plateforme, nom, objectif, ciblage, creations, regles_arret, budget_quotidien_cents, duree_jours)
+                values (${dep}, ${cx.id}, ${m.id}, 'linkedin_ads', 'Annonce', 'leads', '{}', '[]', '{}', 2000, 30)`;
+    await annoncerLivrable(b.sql, dep, "linkedin-ads-expert", m.id);
+    const [msg] = await b.sql`select auteur, contenu from mkt.messages where departement_id = ${dep} and auteur = 'systeme' order by cree_le desc limit 1`;
+    const a = lireAnnonce(msg.contenu);
+    expect(a.texte).toMatch(/campagne LinkedIn Ads est proposée : 20 € par jour pendant 30 jours, soit 600 € au plus/);
+    expect(a.texte).not.toMatch(/\[\[lien/);
+    expect(a.lien).toMatch(/^\/s\/[a-z0-9_-]+\/campagnes$/);
+    expect(a.libelle).toBe("Examiner la campagne");
   });
 
   it("vues d'un article publié retrouvées par la mesure du site (titre de page) quand la Rédaction ne les a pas", async () => {

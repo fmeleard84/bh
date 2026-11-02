@@ -1,0 +1,57 @@
+import type postgres from "postgres";
+
+/**
+ * Annonces au propriétaire, écrites par le code (jamais par le modèle) dans la conversation :
+ * chaque fois qu'une décision lui revient, il le lit là où il parle au directeur, avec le bouton
+ * qui y mène. Format : texte, puis une ligne « [[lien:/s/soc/onglet|Libellé]] » lue par la page.
+ */
+type Sql = postgres.Sql | postgres.TransactionSql;
+
+export const MARQUE_LIEN = /\n?\[\[lien:([^|\]]+)\|([^\]]+)\]\]\s*$/;
+
+export async function annoncer(sql: Sql, dep: string, texte: string, onglet: string, libelle: string): Promise<void> {
+  const [d] = await sql`select societe_code from mkt.departements where id = ${dep}`;
+  if (!d) return;
+  const lien = `/s/${d.societe_code}${onglet ? `/${onglet}` : ""}`;
+  await sql`insert into mkt.messages (departement_id, auteur, contenu) values (${dep}, 'systeme', ${`${texte.trim()}\n[[lien:${lien}|${libelle}]]`})`;
+}
+
+/** Sépare le texte et le lien d'une annonce. */
+export function lireAnnonce(contenu: string): { texte: string; lien: string | null; libelle: string | null } {
+  const m = String(contenu).match(MARQUE_LIEN);
+  return m ? { texte: String(contenu).replace(MARQUE_LIEN, "").trim(), lien: m[1], libelle: m[2] } : { texte: String(contenu), lien: null, libelle: null };
+}
+
+const pluriel = (n: number, s: string, p = `${s}s`) => `${n} ${n > 1 ? p : s}`;
+
+/** Annonce de ce qu'un livrable accepté demande au propriétaire. */
+export async function annoncerLivrable(sql: Sql, dep: string, slug: string, missionId: string): Promise<void> {
+  if (slug === "marketing-strategist") {
+    const [s] = await sql`select version, statut from mkt.strategies where mission_id = ${missionId} order by version desc limit 1`;
+    if (s?.statut === "proposee") await annoncer(sql, dep, `La stratégie v${s.version} est prête. À vous : la valider pour lancer l'équipe, ou demander des modifications.`, "strategie", "Voir la stratégie");
+  } else if (slug === "copywriter") {
+    const [n] = await sql`select count(*)::int as n from mkt.contenus where mission_id = ${missionId} and statut = 'a_valider'`;
+    if (n?.n) await annoncer(sql, dep, `Le Copywriter a rédigé ${pluriel(n.n, "message")}. À vous : valider ou refuser chacun (valider ne publie ni n'envoie rien).`, "contenus", "Valider les messages");
+  } else if (/-ads-expert$/.test(slug)) {
+    const cs = await sql`select plateforme, budget_quotidien_cents::int as b, duree_jours from mkt.campagnes where mission_id = ${missionId} and statut = 'proposee'`;
+    const nom: Record<string, string> = { linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "publicité ChatGPT" };
+    for (const c of cs) {
+      await annoncer(sql, dep, `Une campagne ${nom[c.plateforme] ?? c.plateforme} est proposée : ${Math.round(c.b / 100)} € par jour pendant ${c.duree_jours} jours, soit ${Math.round((c.b * c.duree_jours) / 100)} € au plus. À vous : approuver ou refuser la dépense. Rien n'est dépensé sans votre accord.`, "campagnes", "Examiner la campagne");
+    }
+  } else if (slug === "editorial-manager") {
+    const [n] = await sql`select count(*)::int as n from mkt.commandes_editoriales where mission_id = ${missionId} and statut = 'proposee'`;
+    if (n?.n) await annoncer(sql, dep, `Le calendrier éditorial est prêt : ${pluriel(n.n, "sujet")} proposé${n.n > 1 ? "s" : ""}. À vous : cocher ceux à commander à la Rédaction, qui les écrit et les publie selon le réglage du média.`, "contenus", "Choisir les sujets");
+  } else if (slug === "lead-generation-expert") {
+    const [p] = await sql`select proposition->>'nom' as nom, volume from mkt.propositions_cibles where mission_id = ${missionId} and statut = 'proposee'`;
+    if (p) await annoncer(sql, dep, `Une cible de prospection est proposée : ${p.nom}${p.volume ? ` (${Number(p.volume).toLocaleString("fr-FR")} entreprises dans SIRENE)` : ""}. À vous : la créer pour que l'équipe prospection trouve les comptes. Aucun message ne part sans votre accord.`, "equipe", "Voir la cible");
+  } else if (slug === "performance-analyst") {
+    const [a] = await sql`select statut from mkt.analyses where mission_id = ${missionId} order by cree_le desc limit 1`;
+    if (a) await annoncer(sql, dep, a.statut === "proposee" ? "L'analyse de performance est disponible. Elle propose de déplacer du budget entre canaux. À vous : appliquer ou refuser." : "L'analyse de performance est disponible : verdict par canal et prochains tests. Rien à décider.", "resultats", "Lire l'analyse");
+  }
+}
+
+/** Annonce du lancement de l'équipe, après validation d'une stratégie. */
+export async function annoncerEquipe(sql: Sql, dep: string, noms: string[]): Promise<void> {
+  if (!noms.length) return;
+  await annoncer(sql, dep, `Stratégie validée : j'ai confié leurs plans à ${noms.join(", ")}. Ils travaillent deux à la fois ; comptez 10 à 20 minutes. Vous n'avez rien à faire d'ici là : chaque proposition qui vous revient sera annoncée ici.`, "equipe", "Suivre l'équipe");
+}

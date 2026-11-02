@@ -1,3 +1,4 @@
+import { annoncerEquipe } from "./annonces";
 import type postgres from "postgres";
 import { sysSql } from "../db";
 import type { SessionUser } from "../auth";
@@ -70,6 +71,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
   const contenusValides = (await sql`select titre, texte, appel_action from mkt.contenus where departement_id = ${dep} and statut in ('valide', 'a_valider') order by cree_le limit 6`)
     .map((x) => `- ${x.titre} : ${x.texte} (${x.appel_action})`).join("\n");
   const crees: string[] = [];
+  const noms: string[] = [];
   for (const [slug, canaux] of voulus) {
     const cle = `equipe-${slug}-v${s.version}`;
     const [deja] = await sql`select 1 from mkt.missions where departement_id = ${dep} and cle = ${cle}`;
@@ -104,6 +106,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
     };
     const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)
                             values (${dep}, ${v.id}, ${TITRES[slug] ?? slug}, ${`stratégie v${s.version} : ${canaux.join(", ")}`}) returning id`;
+    noms.push(v.nom);
     crees.push(await creerMission({
       departementId: dep, type: "agent", titre: TITRES[slug] ?? slug, cle, affectationId: aff.id, brief, criteres: brief.criteres, outils: v.outils,
       contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version, strategie_id: s.id, canaux,
@@ -112,6 +115,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
       plafonds: { pas: v.plafonds.pas, jetons: v.plafonds.jetons, duree_s: v.plafonds.duree_s }, enFile: true, acteur,
     }, sql));
   }
+  await annoncerEquipe(sql, dep, noms).catch((e) => console.error("annonce", e));
   return crees;
 }
 

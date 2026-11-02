@@ -33,7 +33,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
       (select count(*)::int from mkt.analyses where departement_id = ${dep} and statut = 'proposee') as reallocations,
       (select count(*)::int from mkt.leads where departement_id = ${dep} and qualification = 'qualifie' and etape in ('nouveau', 'contacte', 'rendez_vous', 'demo')) as leads_ouverts`;
   // Questions en attente : le dernier message est du directeur et pose des questions numérotées.
-  const [dernier] = await sql`select auteur, contenu from mkt.messages where departement_id = ${dep} order by cree_le desc limit 1`;
+  const [dernier] = await sql`select auteur, contenu from mkt.messages where departement_id = ${dep} and auteur <> 'systeme' order by cree_le desc limit 1`;
   r.questions = dernier?.auteur === "directeur" && /^\d+\.\s/m.test(String(dernier.contenu)) ? 1 : 0;
   const actions: ActionProprietaire[] = [];
   if (r.questions) actions.push({ quoi: "Le directeur attend votre réponse", pourquoi: "Ses questions servent à établir le profil de l'entreprise.", lien: `${b}/direction`, libelle: "Répondre" });

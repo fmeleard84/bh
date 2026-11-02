@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Bot, CheckCircle2, CircleHelp, Loader2 } from "lucide-react";
+import { ArrowRight, Bot, CheckCircle2, CircleHelp, Hand, Loader2 } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { societe } from "@/server/societe";
@@ -18,6 +18,7 @@ import { DefilerEnBas } from "@/components/mkt/defiler-en-bas";
 import { AVous } from "@/components/mkt/parcours";
 import { parcours } from "@/server/mkt/parcours";
 import { sansMarqueur } from "@/server/mkt/controles";
+import { lireAnnonce } from "@/server/mkt/annonces";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +52,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
     })),
   ]);
   // Questions du dernier message du directeur, s'il attend une réponse : épinglées au-dessus de la saisie.
-  const dernier = messages.at(-1);
+  const dernier = messages.filter((m) => m.auteur !== "systeme").at(-1);
   const questionsEnAttente = dernier && dernier.auteur === "directeur" && !travaille
     ? String(dernier.contenu).split("\n").filter((l) => /^\s*(\d+\.|-)\s/.test(l)).map((l) => l.replace(/^\s*(\d+\.|-)\s*/, ""))
     : [];
@@ -93,6 +94,20 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
           )}
           {messages.map((m) => {
             const moi = m.auteur === "proprietaire";
+            if (m.auteur === "systeme") {
+              // Annonce écrite par la plateforme : une décision vous revient, avec le bouton qui y mène.
+              const a = lireAnnonce(String(m.contenu));
+              return (
+                <div key={m.id} className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft/30 px-4 py-3 text-sm">
+                  <Hand size={16} className="mt-0.5 shrink-0 text-warning" />
+                  <div className="min-w-0 flex-1">
+                    <div className="leading-relaxed">{a.texte}</div>
+                    <div className="mt-1 text-[11px] text-muted-foreground">Plateforme · {heure(m.cree_le)}</div>
+                  </div>
+                  {a.lien && <Button asChild size="sm" variant="outline" className="shrink-0"><Link href={a.lien}>{a.libelle} <ArrowRight /></Link></Button>}
+                </div>
+              );
+            }
             return (
               <div key={m.id} className={`flex ${moi ? "justify-end" : "justify-start"}`}>
                 <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${moi ? "rounded-br-sm bg-primary-soft" : "rounded-bl-sm border border-border bg-card"}`}>
@@ -116,7 +131,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
         <div className="sticky bottom-4 mt-6 space-y-2">
           {/* Toujours sous les yeux, même en bas de la conversation : ce qui est en cours, ou ce qui vous attend. */}
           {messages.length > 0 && !travaille && questionsEnAttente.length === 0 && (
-            <div className="rounded-lg bg-background/95 shadow-lg backdrop-blur"><AVous etapes={etapes.etapes} actions={etapes.actions.filter((a) => a.libelle !== "Répondre")} travailleurs={travailleurs} /></div>
+            <div className="rounded-lg bg-background/95 shadow-lg backdrop-blur"><AVous etapes={etapes.etapes} actions={etapes.actions.filter((a) => a.libelle !== "Répondre")} travailleurs={travailleurs} compact /></div>
           )}
           {questionsEnAttente.length > 0 && (
             <div className="max-h-44 overflow-y-auto rounded-xl border border-warning/40 bg-elevated/95 px-4 py-3 text-sm shadow-lg backdrop-blur">
