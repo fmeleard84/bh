@@ -206,9 +206,10 @@ describe.skipIf(!ADMIN_URL)("mkt : pilotage (leads jusqu'au client, analyse, ré
     await b.sql`update hub.lignes set sequence_modele = ${b.sql.json({ j14: { consigne: "Court", exemple: "Mon exemple à moi." } } as never)} where code = 'iso_test'`;
     const ids = await b.sql`insert into mkt.contenus (departement_id, mission_id, canal, format, titre, texte) values
       (${dep}, ${m.id}, 'Email', 'Prospection directe', 'A', 'Bonjour [Prénom], Premier message type.'),
-      (${dep}, ${m.id}, 'Email', 'Prospection directe', 'B', 'Bonjour, Relance type.'),
+      (${dep}, ${m.id}, 'Email', 'Prospection directe', 'B', 'Bonjour, relance type.'),
       (${dep}, ${m.id}, 'Email', 'Prospection directe', 'C', 'Bonjour, Dernier type.'),
-      (${dep}, ${m.id}, 'LinkedIn', 'Message de prospection (InMail)', 'D', 'Bonjour [Prénom], Note type.') returning id`;
+      (${dep}, ${m.id}, 'Prospection Directe', 'LinkedIn', 'D', 'Bonjour [Prénom], Note type.'),
+      (${dep}, ${m.id}, 'LinkedIn Ads', 'Annonce sponsorisée', 'E', 'Annonce qui ne doit pas servir.') returning id`;
     for (const x of ids) await deciderContenu({ id: admin }, x.id, "valide", "", b.sql);
     let [l] = await b.sql`select sequence_modele as s from hub.lignes where code = 'iso_test'`;
     expect(l.s.j0).toMatchObject({ exemple: "Premier message type.", origine: "copywriter" });

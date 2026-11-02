@@ -214,9 +214,13 @@ export async function relierMessagesAuxSequences(sql: Sql, dep: string): Promise
                            where pc.departement_id = ${dep} and pc.statut = 'creee'`;
   if (!lignes.length) return 0;
   const valides = await sql`select canal, format, texte from mkt.contenus where departement_id = ${dep} and statut = 'valide' order by cree_le`;
-  const propre = (t: string) => sansSalutation(String(t).replace(/\[(pr[ée]nom|nom|entreprise|soci[ée]t[ée])\]/gi, "").replace(/[ \t]{2,}/g, " "));
-  const emails = valides.filter((c) => /e-?mail/i.test(`${c.canal} ${c.format}`)).map((c) => propre(c.texte));
-  const linkedin = valides.filter((c) => /linkedin/i.test(c.canal) && !/annonce|ads|sponsor/i.test(c.format ?? "")).map((c) => propre(c.texte));
+  const propre = (t: string) => {
+    const x = sansSalutation(String(t).replace(/\[(pr[ée]nom|nom|entreprise|soci[ée]t[ée])\]/gi, "").replace(/[ \t]{2,}/g, " "));
+    return x.charAt(0).toUpperCase() + x.slice(1); // « Bonjour, lorsqu'un… » → « Lorsqu'un… »
+  };
+  const emails = valides.filter((c) => /e-?mail/i.test(`${c.canal} ${c.format}`) && !/linkedin/i.test(`${c.canal} ${c.format}`)).map((c) => propre(c.texte));
+  // Canal et format varient selon le Copywriter (« LinkedIn / InMail », « Prospection directe / LinkedIn ») ; les annonces sont exclues.
+  const linkedin = valides.filter((c) => /linkedin/i.test(`${c.canal} ${c.format}`) && !/annonce|ads|sponsor|publicit/i.test(`${c.canal} ${c.format}`)).map((c) => propre(c.texte));
   const exemples: Partial<Record<CleEtape, string>> = { j0: emails[0], j7: emails[1], j14: emails[2], linkedin_note: linkedin[0] };
   let n = 0;
   for (const l of lignes) {
