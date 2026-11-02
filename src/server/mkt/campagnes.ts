@@ -14,6 +14,8 @@ import { graineDe } from "./simulateur-linkedin";
 import { estQualifie, leadSimule, plateforme, type IdPlateforme, type PlanGenerique, type ReglesArret } from "./plateformes";
 import { connexionLive, lienSuivi } from "./connexions-regies";
 import * as li from "./regie-linkedin";
+import * as g from "./regie-google";
+import { jetonValide } from "./jetons-regies";
 
 /**
  * Campagnes (lots L9 à L11), communes à toutes les régies (LinkedIn Ads, Google Ads, publicité
@@ -76,7 +78,7 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
   const p = await plafondCanal(sql, dep, idPlateforme);
   const plans = (l.donnees?.campagnes as PlanGenerique[] | undefined) ?? [];
   // Compte réel connecté et actif : la campagne sera créée sur la vraie régie. Sinon, simulateur.
-  const live = idPlateforme === "linkedin_ads" ? await connexionLive(sql, dep, idPlateforme) : null;
+  const live = REELLES.includes(idPlateforme) ? await connexionLive(sql, dep, idPlateforme) : null;
   const reel = live?.statut === "active";
   await sql.begin(async (tx) => {
     const [cx] = reel ? [{ id: live!.id }]
@@ -100,7 +102,7 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
                                           budget_quotidien_cents, duree_jours, audience_estimee, simulation, objectif_regie)
                values (${dep}, ${cx.id}, ${m.id}, ${a.id}, ${idPlateforme}, ${c.nom}, ${c.objectif}, ${tx.json(ciblage as never)}, ${tx.json(c.creations as never)},
                        ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${P.audience(c)}, ${!reel},
-                       ${reel ? "WEBSITE_VISIT" : null})`;
+                       ${reel ? OBJECTIF_REEL[idPlateforme] : null})`;
     }
     await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length, plateforme: idPlateforme, mode } });
   });
@@ -156,10 +158,10 @@ export async function basculerEnReel(user: Pick<SessionUser, "id">, campagneId: 
     const [c] = await tx`select * from mkt.campagnes where id = ${campagneId} for update`;
     if (!c) throw new ErreurMetier("campagne introuvable");
     if (!(await peutGerer(user.id, c.departement_id, tx))) throw new ErreurDroit("droit insuffisant");
-    if (c.statut !== "proposee" || !c.simulation || c.plateforme !== "linkedin_ads") throw new ErreurMetier("seule une campagne LinkedIn simulée, encore à approuver, peut passer sur le compte réel");
-    const live = await connexionLive(tx, c.departement_id);
-    if (live?.statut !== "active") throw new ErreurMetier("connectez d'abord le compte LinkedIn Ads réel");
-    await tx`update mkt.campagnes set simulation = false, connexion_id = ${live.id}, objectif_regie = 'WEBSITE_VISIT', maj_le = now() where id = ${campagneId}`;
+    if (c.statut !== "proposee" || !c.simulation || !REELLES.includes(c.plateforme)) throw new ErreurMetier("seule une campagne LinkedIn ou Google simulée, encore à approuver, peut passer sur le compte réel");
+    const live = await connexionLive(tx, c.departement_id, c.plateforme);
+    if (live?.statut !== "active") throw new ErreurMetier(`connectez d'abord le compte ${plateforme(c.plateforme).nom} réel`);
+    await tx`update mkt.campagnes set simulation = false, connexion_id = ${live.id}, objectif_regie = ${OBJECTIF_REEL[c.plateforme as IdPlateforme]}, maj_le = now() where id = ${campagneId}`;
     await tx`update mkt.approbations set perimetre = perimetre || ${tx.json({ mode: "live", compte: live.compte_externe } as never)} where id = ${c.approbation_id}`;
     await journaliser(tx, { departementId: c.departement_id, acteurType: "utilisateur", acteurId: user.id, action: "campagne.passee_en_reel", cibleType: "campagne", cibleId: campagneId });
   });
@@ -206,7 +208,7 @@ async function executerCampagne(ctx: Contexte): Promise<Issue> {
   const P = plateforme(c.plateforme);
   const plafond = await plafondCanal(sql, dep, P.id);
   const montant = Number(c.budget_quotidien_cents) * Math.min(c.duree_jours, 30);
-  if (!c.simulation) return executerReelle(ctx, c, montant, plafond?.canal ?? P.nom);
+  if (!c.simulation) return P.id === "google_ads" ? executerReelleGoogle(ctx, c, montant, plafond?.canal ?? P.nom) : executerReelle(ctx, c, montant, plafond?.canal ?? P.nom);
 
   await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
     try {
@@ -261,12 +263,16 @@ function planDe(c: postgres.Row): PlanGenerique {
 }
 
 async function mettreEnPause(sql: Sql, id: string, motif: string, acteur: { type: "systeme" | "utilisateur"; id?: string }) {
-  const [c] = await sql`select c.departement_id, c.approbation_id, c.jour_simule, c.simulation, c.id_externe, c.connexion_id, x.compte_externe
+  const [c] = await sql`select c.departement_id, c.approbation_id, c.jour_simule, c.simulation, c.id_externe, c.connexion_id, c.plateforme, x.compte_externe
                         from mkt.campagnes c left join mkt.connexions x on x.id = c.connexion_id where c.id = ${id}`;
   await actionExterne(sql, { dep: c.departement_id, campagneId: id, approbationId: c.approbation_id, capacite: "mettre_en_pause", cle: `${id}:pause:${c.jour_simule}:${c.simulation ? "s" : Date.now()}`,
     requete: { motif }, mode: c.simulation ? "simulation" : "live" }, async (tx) => {
     // Campagne réelle : la pause est d'abord demandée à LinkedIn ; si LinkedIn refuse, rien n'est marqué en pause.
-    if (!c.simulation && c.id_externe) await li.statutCampagne(await li.jetonValide(tx, c.connexion_id), c.compte_externe, c.id_externe, "PAUSED");
+    if (!c.simulation && c.id_externe) {
+      const jeton = await jetonValide(tx, c.connexion_id);
+      if (c.plateforme === "google_ads") await g.statutCampagneGoogle(jeton, c.compte_externe, c.id_externe, "PAUSED");
+      else await li.statutCampagne(jeton, c.compte_externe, c.id_externe, "PAUSED");
+    }
     await tx`update mkt.campagnes set statut = 'en_pause', motif_statut = ${motif}, prochain_jour_le = null, maj_le = now() where id = ${id}`;
     return { statut: "PAUSED" };
   });
@@ -429,6 +435,12 @@ export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; r
 
 // ─── Régie réelle (LinkedIn Ads) ───────────────────────────────────────────
 
+/** Régies branchables en réel, et l'objectif de campagne créé sur chacune. */
+const REELLES: string[] = ["linkedin_ads", "google_ads"];
+const OBJECTIF_REEL: Record<IdPlateforme, string | null> = { linkedin_ads: "WEBSITE_VISIT", google_ads: "SEARCH", chatgpt_ads: null };
+/** Fuseau du compte Google (relevé au choix du compte) ; Paris par défaut. */
+const fuseauDe = (c: postgres.Row) => ((c.comptes_disponibles ?? []) as { id: string; fuseau?: string }[]).find((x) => x.id === c.compte_externe)?.fuseau ?? "Europe/Paris";
+
 const MINUTES_LECTURE = () => Number(process.env.MKT_LECTURE_REGIE_MINUTES ?? 60);
 const JOUR_MS = 86_400_000;
 
@@ -468,7 +480,7 @@ async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, 
     const c = await relire();
     if (c.connexion_statut !== "active") throw new ErreurBloquante("le compte LinkedIn doit être reconnecté (page Campagnes) avant le lancement", "connexion");
     if (!c.organisation || !c.page_arrivee) throw new ErreurBloquante("compte LinkedIn incomplet : page entreprise ou page d'arrivée manquante", "connexion");
-    const jeton = await li.jetonValide(sql, c.connexion_id).catch(bloquante);
+    const jeton = await jetonValide(sql, c.connexion_id).catch(bloquante);
 
     const ciblage = await ctx.etape("ciblage", { type: "outil", nom: "linkedin.traduire_ciblage" }, async () => {
       const t = await li.traduireCiblage(jeton, planDe(c).ciblage as never).catch(bloquante);
@@ -558,23 +570,28 @@ async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, 
  * campagne arrêtée ou terminée est encore relue trois jours.
  */
 export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> {
-  const cs = await sql`select c.*, x.compte_externe, a.montant_cents as approuve_cents from mkt.campagnes c
+  const cs = await sql`select c.*, x.compte_externe, x.comptes_disponibles, a.montant_cents as approuve_cents from mkt.campagnes c
                        join mkt.connexions x on x.id = c.connexion_id left join mkt.approbations a on a.id = c.approbation_id
-                       where not c.simulation and c.plateforme = 'linkedin_ads' and c.id_externe is not null and c.debut_le is not null
+                       where not c.simulation and c.plateforme in ('linkedin_ads', 'google_ads') and c.id_externe is not null and c.debut_le is not null
                          and (c.statut = 'active' or (c.statut in ('en_pause', 'terminee') and c.maj_le > now() - interval '3 days'))
                          and (c.derniere_lecture_le is null or c.derniere_lecture_le < now() - make_interval(mins => ${MINUTES_LECTURE()}))
                        order by c.derniere_lecture_le nulls first limit 20`;
   for (const c of cs) {
     let jours: li.JourStat[];
     try {
-      jours = await li.statistiques(await li.jetonValide(sql, c.connexion_id), c.id_externe, new Date(c.debut_le));
+      const jeton = await jetonValide(sql, c.connexion_id);
+      jours = c.plateforme === "google_ads"
+        ? await g.statistiquesGoogle(jeton, c.compte_externe, c.id_externe, new Date(c.debut_le), fuseauDe(c))
+        : await li.statistiques(jeton, c.id_externe, new Date(c.debut_le));
     } catch (e) {
       await sql`update mkt.campagnes set derniere_lecture_le = now() where id = ${c.id}`;
-      if (e instanceof li.ErreurLinkedin && e.jetonInvalide) await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: "compte LinkedIn à reconnecter : statistiques illisibles" }, sql);
-      else console.error("statistiques LinkedIn", e);
+      if (e instanceof li.ErreurLinkedin && e.jetonInvalide) await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: `compte ${plateforme(c.plateforme).nom} à reconnecter : statistiques illisibles` }, sql);
+      else console.error("statistiques régie", e);
       continue;
     }
-    const debutJour = Date.UTC(new Date(c.debut_le).getUTCFullYear(), new Date(c.debut_le).getUTCMonth(), new Date(c.debut_le).getUTCDate());
+    // Jour 1 = jour du début, dans le calendrier de la régie (UTC chez LinkedIn, fuseau du compte chez Google).
+    const jourDebut = c.plateforme === "google_ads" ? g.dateGoogle(new Date(c.debut_le), fuseauDe(c)).slice(0, 10) : new Date(c.debut_le).toISOString().slice(0, 10);
+    const debutJour = Date.parse(`${jourDebut}T00:00:00Z`);
     let dernier = 0;
     for (const j of jours) {
       const n = Math.floor((Date.parse(`${j.date}T00:00:00Z`) - debutJour) / JOUR_MS) + 1;
@@ -590,7 +607,7 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
         const delta = j.depense_cents - (avant?.d ?? 0);
         if (delta > 0) {
           const ref = `campagne:${c.id}:j${n}:${Date.now()}`;
-          for (const [type, motif] of [["consommation", "dépense LinkedIn du jour"], ["liberation", "réservation consommée"]] as const) {
+          for (const [type, motif] of [["consommation", `dépense ${plateforme(c.plateforme).nom} du jour`], ["liberation", "réservation consommée"]] as const) {
             await tx`insert into mkt.budget_mouvements (departement_id, approbation_id, canal, type, montant_cents, mois, simulation, reference, motif)
                      select ${c.departement_id}, ${c.approbation_id}, canal, ${type}, ${delta}, to_char(now(), 'YYYY-MM'), false, ${ref}, ${motif}
                      from mkt.budget_mouvements where reference = ${`campagne:${c.id}`} and type = 'reservation' limit 1`;
@@ -603,13 +620,14 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
     const t = await totaux(sql, c.id);
     const j = Math.max(1, Math.ceil((Date.now() - new Date(c.debut_le).getTime()) / JOUR_MS));
     let motif = motifArret(t, c.regles_arret as ReglesArret, j, c.objectif_regie === "LEAD_GENERATION");
-    // Garde-fou : jamais au-delà du montant approuvé (LinkedIn plafonne aussi le groupe à ce montant).
+    // Garde-fou : jamais au-delà du montant approuvé (LinkedIn plafonne aussi le groupe à ce montant ;
+    // Google n'a pas de plafond total : c'est cette règle qui arrête la campagne).
     if (!motif && c.approuve_cents && t.depense_eur * 100 >= Number(c.approuve_cents)) motif = `budget approuvé atteint (${t.depense_eur} €)`;
     if (motif) {
       try { await mettreEnPause(sql, c.id, `règle d'arrêt : ${motif}`, { type: "systeme" }); }
       catch (e) {
         console.error("pause LinkedIn", e);
-        await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: `règle d'arrêt déclenchée (${motif}) mais la pause sur LinkedIn a échoué : arrêtez-la dans Campaign Manager` }, sql);
+        await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: `règle d'arrêt déclenchée (${motif}) mais la pause sur ${plateforme(c.plateforme).nom} a échoué : arrêtez-la dans l'interface de la régie` }, sql);
       }
       continue;
     }
@@ -619,4 +637,95 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
     }
   }
   return cs.length;
+}
+
+/**
+ * Lancement d'une campagne Google Ads réelle (réseau de recherche) : réservation unique, ciblage
+ * traduit (zones, langues ; valeur introuvable nommée, rien créé), puis budget, campagne EN PAUSE,
+ * critères, groupe, mots-clés et annonces responsives, chaque objet enregistré aussitôt ; relecture ;
+ * activation seulement si l'approbation couvre l'action, sans arrêt d'urgence, avec la déclaration
+ * « pas de publicité politique » confirmée. Google n'a pas de plafond total par campagne : la
+ * campagne a une date de fin et BH la met en pause dès que le montant approuvé est atteint.
+ */
+async function executerReelleGoogle(ctx: Contexte, c0: postgres.Row, montant: number, canal: string): Promise<Issue> {
+  const sql = connexion();
+  const id = c0.id as string;
+  const dep = c0.departement_id as string;
+  const relire = async () => (await sql`select c.*, x.compte_externe, x.comptes_disponibles, x.page_arrivee, x.statut as connexion_statut
+                                         from mkt.campagnes c join mkt.connexions x on x.id = c.connexion_id where c.id = ${id}`)[0];
+  try {
+    await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
+      try {
+        if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+      } catch (e) {
+        throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
+      }
+      return { sortie: { reserve_cents: montant } };
+    });
+    const c = await relire();
+    if (c.connexion_statut !== "active") throw new ErreurBloquante("le compte Google Ads doit être reconnecté (page Campagnes) avant le lancement", "connexion");
+    const jeton = await jetonValide(sql, c.connexion_id).catch(bloquante);
+    const plan = c.ciblage as { mots_cles?: { texte: string; correspondance: string }[]; mots_cles_negatifs?: string[]; zones?: string[]; langues?: string[] };
+
+    const ciblage = await ctx.etape("ciblage", { type: "outil", nom: "google.traduire_ciblage" }, async () => {
+      const t = await g.traduireCiblageGoogle(jeton, c.compte_externe, plan).catch(bloquante);
+      if (t.introuvables.length) throw new ErreurBloquante(`ciblage introuvable sur Google Ads : ${t.introuvables.join(", ")}`, "plateforme");
+      await sql`update mkt.campagnes set ciblage_regie = ${sql.json(t as never)}, maj_le = now() where id = ${id}`;
+      return { sortie: t };
+    });
+
+    await ctx.etape("creer", { type: "outil", nom: "google.creer_en_pause" }, async () => {
+      await sql.begin((tx) => couverte(tx, c.approbation_id, "creer"));
+      const [d] = await sql`update mkt.campagnes set debut_le = coalesce(debut_le, now() + interval '10 minutes'), fin_le = coalesce(fin_le, now() + make_interval(days => duree_jours))
+                            where id = ${id} returning debut_le, fin_le`;
+      const nom = `${c.nom} [BH ${id.slice(0, 8)}]`;
+      const page = c.page_arrivee as string | null;
+      const annonces = (c.creations as { titres?: string[]; descriptions?: string[]; url_finale?: string }[]).map((a) => {
+        const url = a.url_finale ?? page;
+        if (!url) throw new ErreurBloquante("annonce sans page d'arrivée : renseignez-la sur la page Campagnes", "plateforme");
+        return { titres: a.titres ?? [], descriptions: a.descriptions ?? [], url: lienSuivi(url, c.nom, "google") };
+      });
+      const deja = ((await relire()).creations_externes as g.ObjetsGoogle[])[0] ?? {};
+      let f: g.ObjetsGoogle = deja;
+      try {
+        f = await g.creerCampagneGoogle(jeton, { client: c.compte_externe, nom, quotidienCentimes: Number(c.budget_quotidien_cents), debut: new Date(d.debut_le), fin: new Date(d.fin_le),
+          fuseau: fuseauDe(c), ciblage, motsCles: plan.mots_cles ?? [], negatifs: plan.mots_cles_negatifs ?? [], annonces }, deja,
+          async (x) => { await sql`update mkt.campagnes set creations_externes = ${sql.json([x] as never)}, id_externe = ${x.campagne ?? null},
+                                   statut = case when ${Boolean(x.campagne)} then 'brouillon' else statut end, maj_le = now() where id = ${id}`; });
+      } catch (e) { bloquante(e); }
+      await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
+                values (${dep}, ${id}, ${c.approbation_id}, 'creer_brouillon', 'live', ${`${id}:creer`}, ${sql.json({ nom, ciblage: ciblage.libelles, liens: annonces.map((a) => a.url) } as never)},
+                        ${sql.json(f as never)}, 'confirmee') on conflict (cle_idempotence) do nothing`;
+      return { sortie: f };
+    });
+
+    await ctx.etape("relire-brouillon", { type: "controle", nom: "relecture de la campagne sur Google Ads" }, async () => {
+      const x = await relire();
+      const r = await g.lireCampagneGoogle(jeton, x.compte_externe, x.id_externe).catch(bloquante);
+      if (!["PAUSED", "ENABLED"].includes(r.status)) throw new ErreurBloquante(`campagne Google Ads dans un état inattendu : ${r.status}`, "plateforme");
+      return { sortie: { statut: r.status } };
+    });
+
+    await ctx.etape("activer", { type: "outil", nom: "google.activer" }, async () => {
+      const x = await relire();
+      await sql.begin(async (tx) => {
+        await couverte(tx, x.approbation_id, "activer");
+        const [arret] = await tx`select mkt.arret_effectif(${dep}) as a`;
+        if (arret.a) throw new ErreurBloquante("arrêt d'urgence ou direction suspendue", "arret");
+      });
+      if (!x.non_politique_confirme) throw new ErreurBloquante("confirmation « pas de publicité politique » absente", "approbation");
+      await g.statutCampagneGoogle(jeton, x.compte_externe, x.id_externe, "ENABLED").catch(bloquante);
+      await sql`update mkt.campagnes set statut = 'active', jour_simule = 0, prochain_jour_le = null, derniere_lecture_le = null, maj_le = now() where id = ${id}`;
+      await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
+                values (${dep}, ${id}, ${x.approbation_id}, 'activer', 'live', ${`${id}:activer`}, ${sql.json({ campagne: x.id_externe } as never)}, ${sql.json({ statut: "ENABLED" } as never)}, 'confirmee')
+                on conflict (cle_idempotence) do nothing`;
+      return { sortie: { statut: "ENABLED" } };
+    });
+  } catch (e) {
+    if (e instanceof ErreurBloquante) await sql`update mkt.campagnes set statut = 'erreur', motif_statut = ${e.message.slice(0, 500)}, maj_le = now() where id = ${id} and statut in ('approuvee', 'brouillon')`;
+    throw e;
+  }
+  await journaliser(sql, { departementId: dep, acteurType: "systeme", action: "campagne.activee", cibleType: "campagne", cibleId: id, autorisationRef: c0.approbation_id, metadonnees: { mode: "live", regie: "google_ads" } });
+  await signaler(dep, "campagne_active", { campagne_id: id, nom: c0.nom, reel: true }, sql);
+  return { statut: "succeeded", resultat: { campagne: id, statut: "active", reel: true } };
 }

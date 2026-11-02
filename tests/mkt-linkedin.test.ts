@@ -7,7 +7,8 @@ import { brancherReveil, traiter } from "../src/server/mkt/orchestrateur";
 import { brancherConnexionCampagnes, approuverCampagne, arreterCampagne, basculerEnReel, libererReliquat, proposerCampagnes, synchroniserReelles, totaux } from "../src/server/mkt/campagnes";
 import { chiffrer, dechiffrer } from "../src/server/mkt/coffre";
 import { choisirCompte, deconnecter, demarrerConnexion, lienSuivi, terminerConnexion } from "../src/server/mkt/connexions-regies";
-import { jetonValide, traduireCiblage } from "../src/server/mkt/regie-linkedin";
+import { traduireCiblage } from "../src/server/mkt/regie-linkedin";
+import { jetonValide } from "../src/server/mkt/jetons-regies";
 import "../src/server/mkt/executeurs";
 
 /**

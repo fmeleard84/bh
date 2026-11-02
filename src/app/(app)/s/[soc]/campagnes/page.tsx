@@ -11,9 +11,8 @@ import { Chiffre } from "@/components/ui/chiffre";
 import { EtatVide } from "@/components/ui/etat-vide";
 import { DecisionCampagne } from "@/components/mkt/decision-campagne";
 import { Rafraichir } from "@/components/mkt/rafraichir";
-import { CompteLinkedin, type ConnexionVue } from "@/components/mkt/compte-linkedin";
-import { connexionLive } from "@/server/mkt/connexions-regies";
-import { linkedinConfigure } from "@/server/mkt/regie-linkedin";
+import { CompteRegie, type ConnexionVue } from "@/components/mkt/compte-regie";
+import { connexionLive, regieConfiguree, type EtatConnexion } from "@/server/mkt/connexions-regies";
 
 export const dynamic = "force-dynamic";
 
@@ -36,9 +35,9 @@ function lisible(v: unknown): string {
 const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
 
 /** Campagnes : propositions à approuver (dépense à périmètre), puis suivi jour par jour. */
-export default async function Campagnes({ params, searchParams }: { params: Promise<{ soc: string }>; searchParams: Promise<{ linkedin?: string }> }) {
+export default async function Campagnes({ params, searchParams }: { params: Promise<{ soc: string }>; searchParams: Promise<{ regie?: string }> }) {
   const { soc } = await params;
-  const { linkedin: messageLinkedin } = await searchParams;
+  const { regie: messageRegie } = await searchParams;
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
@@ -59,13 +58,15 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
       })));
     }),
   ]);
-  const cx = await asUser(user.id, (sql) => connexionLive(sql, d.id));
-  const connexion: ConnexionVue | null = cx ? {
+  const [cxLi, cxGo] = await asUser(user.id, (sql) => Promise.all([connexionLive(sql, d.id, "linkedin_ads"), connexionLive(sql, d.id, "google_ads")]));
+  const vue = (cx: EtatConnexion | null): ConnexionVue | null => cx ? {
     statut: cx.statut, libelle: cx.libelle, devise: cx.devise, page_arrivee: cx.page_arrivee, erreur: cx.derniere_erreur,
     renouvellement: cx.renouvellement_expire_le ? new Date(cx.renouvellement_expire_le).toLocaleDateString("fr-FR") : null,
     comptes: cx.comptes_disponibles.map((x) => ({ id: x.id, nom: x.nom, devise: x.devise, statut: x.statut, organisation: x.organisation })),
   } : null;
-  const reelPret = cx?.statut === "active";
+  const reelPret: Record<string, boolean> = { linkedin_ads: cxLi?.statut === "active", google_ads: cxGo?.statut === "active" };
+  // Le message de retour (connexion) concerne la régie dont la connexion vient de changer : la plus récente.
+  const dernier = [cxLi, cxGo].filter(Boolean).sort((a, b) => new Date(b!.maj_le).getTime() - new Date(a!.maj_le).getTime())[0]?.fournisseur ?? "linkedin_ads";
   const actif = prepa.length > 0 || campagnes.some((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
   return (
     <div className="space-y-6">
@@ -74,7 +75,10 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
         <h1 className="text-3xl font-semibold tracking-tight">Campagnes</h1>
         <p className="mt-1 text-text-2">Proposées par les experts des régies (LinkedIn Ads, Google Ads, publicité ChatGPT), selon les moyens retenus par la stratégie. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
       </header>
-      {gerer && <CompteLinkedin soc={soc} departement={d.id} configure={linkedinConfigure()} connexion={connexion} message={messageLinkedin} />}
+      {gerer && <div className="grid gap-4 lg:grid-cols-2">
+        <CompteRegie fournisseur="linkedin_ads" soc={soc} departement={d.id} configure={regieConfiguree("linkedin_ads")} connexion={vue(cxLi)} message={dernier === "linkedin_ads" ? messageRegie : undefined} />
+        <CompteRegie fournisseur="google_ads" soc={soc} departement={d.id} configure={regieConfiguree("google_ads")} connexion={vue(cxGo)} message={dernier === "google_ads" ? messageRegie : undefined} />
+      </div>}
       {campagnes.length === 0 && (prepa.length
         ? <EtatVide icone={<Megaphone />} titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} prépare sa proposition. Elle apparaîtra ici avec son ciblage, ses textes et son budget : vous n'aurez qu'à approuver ou refuser la dépense. Rien ne sera dépensé sans votre accord.`} />
         : <EtatVide icone={<Megaphone />} titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />)}
@@ -99,14 +103,16 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
             </CardHeader>
             <CardContent className="space-y-4 text-sm">
               {gerer && ["proposee", "active"].includes(c.statut) && <DecisionCampagne campagneId={c.id} statut={c.statut} total={eur(total)} reel={!c.simulation}
-                basculable={c.simulation && c.plateforme === "linkedin_ads" && reelPret} />}
+                regie={c.plateforme} basculable={c.simulation && Boolean(reelPret[c.plateforme])} />}
               {!c.simulation && c.id_externe && c.compte_externe && (
-                <p className="text-xs text-muted-foreground">Sur LinkedIn : <a className="underline" target="_blank" rel="noreferrer" href={`https://www.linkedin.com/campaignmanager/accounts/${c.compte_externe}/campaigns/${c.id_externe}/details`}>campagne {c.id_externe} dans Campaign Manager</a>
+                <p className="text-xs text-muted-foreground">{c.plateforme === "google_ads"
+                  ? <>Sur Google Ads : <a className="underline" target="_blank" rel="noreferrer" href={`https://ads.google.com/aw/campaigns?campaignId=${String(c.id_externe).split("/").pop()}&__c=${c.compte_externe}`}>campagne {String(c.id_externe).split("/").pop()}</a></>
+                  : <>Sur LinkedIn : <a className="underline" target="_blank" rel="noreferrer" href={`https://www.linkedin.com/campaignmanager/accounts/${c.compte_externe}/campaigns/${c.id_externe}/details`}>campagne {c.id_externe} dans Campaign Manager</a></>}
                   {c.debut_le ? ` · du ${new Date(c.debut_le).toLocaleDateString("fr-FR")} au ${new Date(c.fin_le).toLocaleDateString("fr-FR")}` : ""}
                   {c.derniere_lecture_le ? ` · chiffres lus le ${new Date(c.derniere_lecture_le).toLocaleString("fr-FR")}` : ""}</p>
               )}
               {!c.simulation && c.ciblage_regie && (
-                <p className="text-xs text-muted-foreground">Ciblage traduit chez LinkedIn : {Object.entries((c.ciblage_regie as { libelles: Record<string, string[]> }).libelles).map(([k, v]) => `${LIBELLE[k] ?? k} : ${v.join(", ")}`).join(" · ")}</p>
+                <p className="text-xs text-muted-foreground">Ciblage traduit chez {REGIE[c.plateforme] ?? "la régie"} : {Object.entries((c.ciblage_regie as { libelles: Record<string, string[]> }).libelles).map(([k, v]) => `${LIBELLE[k] ?? k} : ${v.join(", ")}`).join(" · ")}</p>
               )}
               <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
                 {Object.entries(cib).map(([k, v]) => <div key={k}><span className="text-xs text-muted-foreground">{LIBELLE[k] ?? k} : </span>{lisible(v)}</div>)}

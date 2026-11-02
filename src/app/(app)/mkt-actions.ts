@@ -209,15 +209,16 @@ export async function deciderAnalyseAction(_: EtatFormulaire, f: FormData): Prom
   return { envoye: Date.now() };
 }
 
-/** Compte LinkedIn Ads réel : choix du compte publicitaire, page d'arrivée, déconnexion. */
-export async function connexionLinkedinAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+/** Compte publicitaire réel (LinkedIn Ads, Google Ads) : choix du compte, page d'arrivée, déconnexion. */
+export async function connexionRegieAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
   const user = await requireUser();
   const dep = texte(f, "departement");
   try {
     const quoi = texte(f, "action");
-    if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"));
-    else if (quoi === "page") await reglerPageArrivee(user, dep, texte(f, "page"));
-    else if (quoi === "deconnecter") await deconnecter(user, dep);
+    const regie = texte(f, "fournisseur") === "google_ads" ? "google_ads" : "linkedin_ads";
+    if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"), undefined, regie);
+    else if (quoi === "page") await reglerPageArrivee(user, dep, texte(f, "page"), undefined, regie);
+    else if (quoi === "deconnecter") await deconnecter(user, dep, undefined, regie);
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;

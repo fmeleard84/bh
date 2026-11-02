@@ -1,6 +1,5 @@
-import type postgres from "postgres";
 import { randomBytes } from "node:crypto";
-import { chiffrer, dechiffrer } from "./coffre";
+import { ErreurRegie as ErreurLinkedin, type Jetons, type JourStat } from "./regie-commun";
 
 /**
  * LinkedIn Marketing API (versionnée, rest.li 2.0) : ce dont la direction marketing a besoin et rien
@@ -11,7 +10,6 @@ import { chiffrer, dechiffrer } from "./coffre";
  * Les adresses sont réglables (LINKEDIN_API_URL, LINKEDIN_OAUTH_URL) : les essais tournent contre
  * un faux LinkedIn local, jamais contre le vrai.
  */
-type Sql = postgres.Sql | postgres.TransactionSql;
 
 const API = () => process.env.LINKEDIN_API_URL ?? "https://api.linkedin.com";
 const OAUTH = () => process.env.LINKEDIN_OAUTH_URL ?? "https://www.linkedin.com";
@@ -20,11 +18,7 @@ export const SCOPES = () => process.env.LINKEDIN_SCOPES ?? "r_ads rw_ads r_ads_r
 export const redirection = () => process.env.LINKEDIN_REDIRECT_URI ?? "https://bh.vaya.rip/api/mkt/linkedin/retour";
 export const linkedinConfigure = () => Boolean(process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET);
 
-export class ErreurLinkedin extends Error {
-  constructor(public statut: number, message: string, public code?: string) { super(message); }
-  /** Jeton refusé : il faut reconnecter le compte. */
-  get jetonInvalide() { return this.statut === 401 || /invalid_grant|expired|revoked/i.test(`${this.code} ${this.message}`); }
-}
+export { ErreurRegie as ErreurLinkedin } from "./regie-commun";
 
 // ─── OAuth ────────────────────────────────────────────────────────────────
 
@@ -39,7 +33,6 @@ export function urlAutorisation(etat: string): string {
 }
 export const nouvelEtat = () => randomBytes(24).toString("base64url");
 
-export interface Jetons { access_token: string; expires_in: number; refresh_token?: string; refresh_token_expires_in?: number; scope?: string }
 
 async function demanderJetons(params: Record<string, string>): Promise<Jetons> {
   const r = await fetch(new URL("/oauth/v2/accessToken", OAUTH()), {
@@ -79,48 +72,6 @@ export async function appel<T = Record<string, unknown>>(jeton: string, chemin: 
     throw new ErreurLinkedin(r.status, `LinkedIn ${r.status} sur ${chemin.split("?")[0]} : ${d.message ?? "erreur"}${detail}`, d.code);
   }
   return { donnees: donnees as T, id: r.headers.get("x-restli-id"), statut: r.status };
-}
-
-// ─── Jeton d'une connexion : déchiffré, renouvelé avant expiration ───────
-
-/** Enregistre de nouveaux jetons (chiffrés) sur une connexion. */
-export async function garderJetons(sql: Sql, connexionId: string, j: Jetons, anciens?: { refresh_token?: string; renouvellement_expire_le?: Date | null }) {
-  const refresh = j.refresh_token ?? anciens?.refresh_token;
-  const finRenouvellement = j.refresh_token_expires_in ? new Date(Date.now() + j.refresh_token_expires_in * 1000) : anciens?.renouvellement_expire_le ?? null;
-  await sql`update mkt.connexions set jetons_chiffres = ${chiffrer(JSON.stringify({ access_token: j.access_token, refresh_token: refresh }))},
-              jeton_expire_le = ${new Date(Date.now() + j.expires_in * 1000)}, renouvellement_expire_le = ${finRenouvellement},
-              derniere_erreur = null, maj_le = now() where id = ${connexionId}`;
-}
-
-/**
- * Jeton d'accès valable de la connexion. Renouvelé quand il expire dans moins de 7 jours ; si
- * LinkedIn refuse le renouvellement, la connexion passe « à reconnecter » (le propriétaire est
- * prévenu sur la page Campagnes) et l'erreur remonte.
- */
-export async function jetonValide(sql: Sql, connexionId: string): Promise<string> {
-  const [c] = await sql`select jetons_chiffres, jeton_expire_le, renouvellement_expire_le, statut from mkt.connexions where id = ${connexionId}`;
-  if (!c?.jetons_chiffres) throw new ErreurLinkedin(401, "compte LinkedIn non connecté");
-  if (c.statut === "a_reconnecter" || c.statut === "revoquee") throw new ErreurLinkedin(401, "compte LinkedIn à reconnecter");
-  const j = JSON.parse(dechiffrer(c.jetons_chiffres)) as { access_token: string; refresh_token?: string };
-  const restant = new Date(c.jeton_expire_le).getTime() - Date.now();
-  if (restant > 7 * 86400_000) return j.access_token;
-  if (!j.refresh_token) {
-    if (restant > 0) return j.access_token;
-    await marquerAReconnecter(sql, connexionId, "jeton expiré, sans renouvellement possible");
-    throw new ErreurLinkedin(401, "jeton LinkedIn expiré");
-  }
-  try {
-    const n = await renouveler(j.refresh_token);
-    await garderJetons(sql, connexionId, n, { refresh_token: j.refresh_token, renouvellement_expire_le: c.renouvellement_expire_le });
-    return n.access_token;
-  } catch (e) {
-    if (e instanceof ErreurLinkedin && (e.statut === 400 || e.jetonInvalide)) await marquerAReconnecter(sql, connexionId, e.message);
-    throw e;
-  }
-}
-
-export async function marquerAReconnecter(sql: Sql, connexionId: string, motif: string) {
-  await sql`update mkt.connexions set statut = 'a_reconnecter', derniere_erreur = ${motif}, maj_le = now() where id = ${connexionId} and statut <> 'revoquee'`;
 }
 
 // ─── Comptes publicitaires ────────────────────────────────────────────────
@@ -317,7 +268,7 @@ export async function lireCampagne(jeton: string, compte: string, campagne: stri
   return (await appel<{ status: string; servingStatuses?: string[]; name: string; runSchedule?: { start: number; end?: number } }>(jeton, `/adAccounts/${compte}/adCampaigns/${campagne}`)).donnees;
 }
 
-export interface JourStat { date: string; impressions: number; clics: number; depense_cents: number; leads: number }
+export type { JourStat };
 
 /** Statistiques quotidiennes d'une campagne depuis son début (dates UTC, dépense en devise du compte). */
 export async function statistiques(jeton: string, campagne: string, debut: Date): Promise<JourStat[]> {
