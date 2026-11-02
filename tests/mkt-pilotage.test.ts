@@ -171,6 +171,19 @@ describe.skipIf(!ADMIN_URL)("mkt : pilotage (leads jusqu'au client, analyse, ré
     expect(x.visuels[0].images[0].url).toMatch(/^https:\/\//);
   });
 
+  it("visuels rendus sans image : recommandés une fois sous une nouvelle clé, puis plus", async () => {
+    const [cx] = await b.sql`select id from mkt.connexions where departement_id = ${dep} and fournisseur = 'linkedin_ads' limit 1`;
+    const [c] = await b.sql`insert into mkt.campagnes (departement_id, connexion_id, plateforme, nom, objectif, ciblage, creations, regles_arret, budget_quotidien_cents, duree_jours, visuels_cle, visuels_statut)
+                            values (${dep}, ${cx.id}, 'linkedin_ads', 'Relance', 'génération de leads', '{}', ${b.sql.json([{ titre: "Vos prix vus par l'IA", texte: "Ce que les assistants répondent.", appel_action: "Tester" }] as never)}, '{}', 1000, 10, 'ancienne', 'erreur') returning id`;
+    await synchroniserVisuels(b.sql);
+    let [x] = await b.sql`select visuels_statut, visuels_cle from mkt.campagnes where id = ${c.id}`;
+    expect(x).toMatchObject({ visuels_statut: "commandes", visuels_cle: `bh-visuel-${c.id}-r2` });
+    await b.sql`update mkt.campagnes set visuels_statut = 'erreur' where id = ${c.id}`;
+    await synchroniserVisuels(b.sql);
+    [x] = await b.sql`select visuels_statut, visuels_cle from mkt.campagnes where id = ${c.id}`;
+    expect(x).toMatchObject({ visuels_statut: "erreur", visuels_cle: `bh-visuel-${c.id}-r2` });
+  });
+
   it("vues d'un article publié retrouvées par la mesure du site (titre de page) quand la Rédaction ne les a pas", async () => {
     const [cx] = await b.sql`select id from mkt.connexions where departement_id = ${dep} and fournisseur = 'redaction'`;
     await b.sql`update hub.societes set site = 'isoligne.com' where code = 'isoligne'`;

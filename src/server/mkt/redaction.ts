@@ -340,13 +340,15 @@ export async function synchroniserRedaction(sql: Sql = sysSql()): Promise<{ envo
  * Google et ChatGPT sont des annonces texte : pas de visuel.
  */
 export async function synchroniserVisuels(sql: Sql, client: ClientRedaction = clientRedaction()): Promise<number> {
-  const aCommander = await sql`select c.id, c.departement_id, c.creations from mkt.campagnes c
-                               where c.plateforme = 'linkedin_ads' and c.visuels_cle is null and c.statut in ('proposee', 'approuvee', 'brouillon', 'active') limit 10`;
+  // Un échec (visuel rendu sans image) est recommandé une fois, sous une nouvelle clé.
+  const aCommander = await sql`select c.id, c.departement_id, c.creations, c.visuels_cle from mkt.campagnes c
+                               where c.plateforme = 'linkedin_ads' and c.statut in ('proposee', 'approuvee', 'brouillon', 'active')
+                                 and (c.visuels_cle is null or (c.visuels_statut = 'erreur' and c.visuels_cle not like '%-r2')) limit 10`;
   for (const c of aCommander) {
     const cr = ((c.creations as { titre?: string; texte?: string; appel_action?: string }[]) ?? [])[0];
     if (!cr?.titre || !cr?.texte) continue;
     const cx = await connexionRedaction(sql, c.departement_id);
-    const cle = `bh-visuel-${c.id}`;
+    const cle = c.visuels_cle ? `bh-visuel-${c.id}-r2` : `bh-visuel-${c.id}`;
     try {
       await client.commanderVisuels(cx.media, { cle, titre: cr.titre, texte: cr.texte, appel_action: cr.appel_action, formats: /\d/.test(`${cr.titre} ${cr.texte}`) ? ["linkedin-post", "key-figure"] : ["linkedin-post"] });
       await sql`update mkt.campagnes set visuels_cle = ${cle}, visuels_statut = 'commandes', maj_le = now() where id = ${c.id}`;
