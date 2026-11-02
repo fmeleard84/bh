@@ -159,7 +159,7 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
   });
   // La salutation est écrite par le code, jamais par le modèle (le gabarit générique la massacrait).
   for (const k of ["j0", "j7", "j14"] as const) data[k].corps = `${salutation(gabarit, contact as { prenom: string | null; nom: string })}\n\n${sansSalutation(data[k].corps)}`;
-  const ctx = { prenom: gabarit === "generique" ? null : prenomUsuel(contact.prenom), constats, autres: `${l.offre_entree ?? ""} ${JSON.stringify(l.gabarit)}`,
+  const ctx = { prenom: gabarit === "generique" ? null : prenomUsuel(contact.prenom), constats, autres: `${l.offre_entree ?? ""} ${JSON.stringify(l.gabarit)} ${compte.entreprise ?? ""} ${l.marque ?? ""}`, // le nom de la société (« L4 LOGISTICS ») n'est pas un chiffre inventé
                 sansSite: compte.source_constats !== "site" };
   const controles: Record<string, Controle> = {
     j0: controler("j0", data.j0, ctx),
