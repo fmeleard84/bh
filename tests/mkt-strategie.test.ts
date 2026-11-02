@@ -13,8 +13,8 @@ import "../src/server/mkt/executeurs";
 
 const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategie["entonnoir"]> = {}): DonneesStrategie => ({
   segments_prioritaires: [{ segment: "Grandes PME", pourquoi: "budget" }], positionnement: "p", propositions_valeur: ["v"],
-  canaux_retenus: [{ canal: "Prospection directe", pourquoi: "cible étroite", moyens: ["prospection_directe", "messages"], budget_mensuel_eur: 300, indicateur: "rendez-vous", objectif_mensuel: 6 },
-    { canal: "LinkedIn", pourquoi: "décideurs", moyens: ["linkedin_ads"], budget_mensuel_eur: 200, indicateur: "démos", objectif_mensuel: 2 }],
+  canaux_retenus: [{ canal: "Prospection directe", pourquoi: "cible étroite", moyens: ["prospection_directe", "messages"], budget_mensuel_eur: 300, indicateur: "rendez-vous", objectif_mensuel: 8 },
+    { canal: "LinkedIn", pourquoi: "décideurs", moyens: ["linkedin_ads"], budget_mensuel_eur: 200, indicateur: "démos", objectif_mensuel: 4 }],
   canaux_ecartes: [{ canal: "Meta", pourquoi: "B2C" }],
   entonnoir: { objectif_clients: 5, echeance: new Date(Date.now() + 8 * 7 * 86_400_000).toISOString().slice(0, 10), taux_contact_demo: 0.1, taux_demo_client: 0.25,
     cout_par_contact_eur: 4, demos_par_semaine_max: 4, taille_marche_cible: 800, bases: ["hypothèse"], ...e },
@@ -32,6 +32,13 @@ describe("entonnoir calculé par le code", () => {
     expect(k.atteignable).toBe(false);
     expect(k.raisons.join(" ")).toMatch(/capacité/);
     expect(k.raisons.join(" ")).toMatch(/moitié du marché/);
+  });
+  it("dit quand les objectifs des canaux ne produisent pas les démos nécessaires", () => {
+    const d = strategie();
+    d.canaux_retenus = d.canaux_retenus.map((c) => ({ ...c, objectif_mensuel: c.objectif_mensuel / 4 }));
+    const k = calculerEntonnoir(d);
+    expect(k.atteignable).toBe(false);
+    expect(k.raisons.join(" ")).toMatch(/objectifs des canaux \(3 démos par mois\) donnent \d+ démos d'ici l'échéance, il en faut 20/);
   });
   it("lit une échéance écrite en ISO, en JJ/MM/AAAA ou en français", () => {
     const ref = new Date("2026-11-01T00:00:00Z");

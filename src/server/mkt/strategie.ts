@@ -37,6 +37,8 @@ export interface DonneesStrategie {
 export interface Entonnoir {
   semaines: number; mois: number; clients: number; demos_necessaires: number; contacts_necessaires: number;
   capacite_demos: number; budget_necessaire_eur: number; budget_disponible_eur: number; saturation_marche: number | null;
+  /** Démos que les objectifs mensuels des canaux produisent d'ici l'échéance (null : aucun canal ne vise des démos). */
+  demos_prevues?: number | null;
   atteignable: boolean; raisons: string[];
 }
 
@@ -83,11 +85,20 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   if (demos > capacite) raisons.push(`${Number.isFinite(demos) ? demos : "∞"} démos nécessaires pour ${clients} clients, capacité de ${capacite} démos d'ici l'échéance`);
   if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contacts} contacts, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
   if (saturation !== null && saturation > 0.5) raisons.push(`${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
+  // Le plan lui-même : les objectifs mensuels des canaux qui visent des rendez-vous ou des démos
+  // doivent produire, d'ici l'échéance, les démos que l'entonnoir exige.
+  const canauxDemos = (d.canaux_retenus ?? []).filter((c) => /rendez|d[ée]mo|rdv/i.test(c.indicateur ?? ""));
+  const rythme = canauxDemos.reduce((a, c) => a + Math.max(0, Number(c.objectif_mensuel) || 0), 0);
+  const prevues = canauxDemos.length ? Math.floor(rythme * mois) : null;
+  if (prevues !== null && Number.isFinite(demos) && prevues < demos * 0.9) {
+    raisons.push(`les objectifs des canaux (${rythme} démos par mois) donnent ${prevues} démos d'ici l'échéance, il en faut ${demos}`);
+  }
   return {
     semaines: Math.round(semaines * 10) / 10, mois: Math.round(mois * 10) / 10, clients,
     demos_necessaires: demos, contacts_necessaires: contacts, capacite_demos: capacite,
     budget_necessaire_eur: Math.round(budgetNecessaire), budget_disponible_eur: Math.round(budgetDisponible),
     saturation_marche: saturation === null ? null : Math.round(saturation * 1000) / 1000,
+    demos_prevues: prevues,
     atteignable: raisons.length === 0, raisons,
   };
 }

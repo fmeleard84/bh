@@ -147,11 +147,19 @@ export async function controlerCible(l: Livrable): Promise<{ problemes: string[]
   const c = l.donnees?.cible as CibleProposee | undefined;
   if (!c?.nom) return { problemes: ["Aucune cible proposée."], proposition: null, volume: null, notes: [] };
   const naf = choisirNaf(c.naf ?? []);
-  const p = nettoyer({ cible_existante: "", nom: c.nom, description: c.description, naf: naf.codes, departements: c.departements ?? [],
+  // Une longue liste de départements est presque toujours « toute la France » tronquée (01 à 2A,
+  // sans Paris ni Lyon) : on la remplace par toute la France, ce que dit une liste vide.
+  const depts = (c.departements ?? []).filter(Boolean);
+  const touteLaFrance = depts.length >= 15;
+  const p = nettoyer({ cible_existante: "", nom: c.nom, description: c.description, naf: naf.codes, departements: touteLaFrance ? [] : depts,
     effectif_min: c.effectif_min ?? "", effectif_max: c.effectif_max ?? "", classes: [], indices_metier: c.indices_metier ?? [],
     constat_type: c.constat_type ?? "", offre_entree: c.offre_entree ?? "", grille: [], sequence: {} });
-  const notes = [...naf.notes, ...(p.ecartes ?? [])];
+  const notes = [...naf.notes, ...(p.ecartes ?? []), ...(touteLaFrance ? [`${depts.length} départements listés : cible étendue à toute la France`] : [])];
   const problemes: string[] = [];
+  const rang = (t: string) => ["00", "01", "02", "03", "11", "12", "21", "22", "31", "32", "41", "42", "51", "52", "53"].indexOf(String(t ?? "").trim());
+  if (rang(p.effectif_min) >= 0 && rang(p.effectif_max) >= 0 && rang(p.effectif_min) <= 2 && rang(p.effectif_max) >= 12) {
+    problemes.push(`Tranches d'effectif ${p.effectif_min} à ${p.effectif_max} : de la très petite entreprise au grand groupe, ce n'est pas une cible. Choisis les tranches qui correspondent aux segments de la stratégie.`);
+  }
   if (!p.naf.length) problemes.push(`Aucun code NAF valide pour cette cible (${notes.join(" ; ") || "codes absents"}). Donne des codes réels avec l'activité en clair.`);
   const n = p.naf.length ? await volume(p) : null;
   if (n === 0) problemes.push("La cible ne compte aucune entreprise active dans SIRENE : élargis zones, tailles ou activités.");
