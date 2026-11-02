@@ -12,7 +12,6 @@ const STYLE = {
 
 /** Où en est la direction, et ce qui vous attend : la première chose à lire en arrivant. */
 export function Parcours({ etapes, actions }: { etapes: Etape[]; actions: ActionProprietaire[] }) {
-  const [premiere, ...autres] = actions;
   return (
     <section className="space-y-4">
       <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -31,7 +30,22 @@ export function Parcours({ etapes, actions }: { etapes: Etape[]; actions: Action
           );
         })}
       </ol>
-      {premiere ? (
+      <AVous etapes={etapes} actions={actions} />
+    </section>
+  );
+}
+
+/**
+ * Ce qui vous attend, sinon ce qui est en cours : affiché sur la vue d'ensemble et en tête de la
+ * conversation, pour qu'on sache toujours si le directeur travaille et s'il faut faire quelque chose.
+ */
+export function AVous({ etapes, actions, travailleurs = [] }: { etapes: Etape[]; actions: ActionProprietaire[]; travailleurs?: string[] }) {
+  // Une action facultative (relire un profil enrichi) ne masque pas le travail en cours.
+  const [premiere, ...autres] = actions.some((a) => !a.facultatif) ? [...actions.filter((a) => !a.facultatif), ...actions.filter((a) => a.facultatif)] : [];
+  const facultatives = actions.some((a) => !a.facultatif) ? [] : actions;
+  // Étapes de mise en place : le travail en cours se compte en minutes et mérite d'être montré.
+  const enCours = etapes.find((e) => e.etat === "en_cours" && ["profil", "audit", "strategie", "equipe"].includes(e.cle));
+  return premiere ? (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning-soft/40 px-4 py-3">
           <Hand size={18} className="shrink-0 text-warning" />
           <div className="min-w-0 flex-1">
@@ -45,9 +59,23 @@ export function Parcours({ etapes, actions }: { etapes: Etape[]; actions: Action
             </ul>
           )}
         </div>
+      ) : enCours ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-primary-soft/30 px-4 py-3">
+          <Loader2 size={18} className="shrink-0 animate-spin text-primary" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium">En cours : {enCours.titre.toLowerCase()} ({enCours.detail})</div>
+            <div className="text-xs text-text-2">
+              {travailleurs.length ? `${travailleurs.join(", ")} ${travailleurs.length > 1 ? "travaillent" : "travaille"} dessus. ` : ""}
+              Rien à faire de votre côté<span className="hidden sm:inline"> : comptez quelques minutes, ce bandeau vous dira quand une décision vous revient</span>.
+            </div>
+            {facultatives.map((a) => <Link key={a.quoi} href={a.lien} className="mt-1 block text-xs text-text-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Link>)}
+          </div>
+          <Button asChild size="sm" variant="outline"><Link href={enCours.lien}>Suivre <ArrowRight /></Link></Button>
+        </div>
       ) : (
-        <p className="text-sm text-muted-foreground">Rien ne vous attend : le directeur et son équipe avancent.</p>
-      )}
-    </section>
-  );
+        <p className="text-sm text-muted-foreground">
+          Rien ne vous attend : le directeur et son équipe avancent.
+          {facultatives.map((a) => <Link key={a.quoi} href={a.lien} className="ml-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Link>)}
+        </p>
+      );
 }

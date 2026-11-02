@@ -91,6 +91,11 @@ export function rectifier(l: Livrable, lues: string[]): { livrable: Livrable; re
  * Retire les références internes de sources (« livrable:strategie-v2-1 », « faits:… ») des textes
  * montrés au propriétaire : elles servent aux contrôles, pas à la lecture.
  */
+/** Marqueurs de méthode recopiés par le modèle depuis les audits (« [fait] », « [hypothèse] »…) : pas pour le propriétaire. */
+export function sansMarqueur(t: string): string {
+  return String(t).replace(/\[(?:faits?|hypoth[eè]ses?|inconnues?|source|citation)\]\s*/gi, "").trim();
+}
+
 export function sansReferencesInternes<T>(x: T): T {
   if (typeof x === "string") {
     return x.replace(/\s*\((?:sources?\s*:\s*)?(?:livrable|faits|redaction):[^)]*\)/gi, "").replace(/\b(?:livrable|faits|redaction):[a-z0-9:_.-]+/gi, "").replace(/\s{2,}/g, " ").trim() as T;

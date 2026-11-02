@@ -10,7 +10,8 @@ import { poster, type Brief } from "./runtime-agent";
 import { assurerMissionStrategie } from "./strategie";
 import { assurerEquipe } from "./equipe";
 import { texteRapport, totaux } from "./campagnes";
-import { chiffresEditoriaux } from "./redaction";
+import { chiffresEditoriaux, proximite } from "./redaction";
+import { sansMarqueur } from "./controles";
 import { inventaireMoyens, texteMoyens } from "./moyens";
 import { mesureDuSite, texteMesure } from "./umami";
 import { entonnoirReel, texteEntonnoir } from "./leads";
@@ -245,7 +246,7 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     // ── Profil ──
     const pm = tour.profil_maj;
     const champs: Record<string, unknown> = {};
-    const garder = (l: string[]) => l.map((x) => x.trim()).filter(utile);
+    const garder = (l: string[]) => l.map((x) => sansMarqueur(x)).filter(utile);
     // Les listes s'enrichissent : ce qui était acquis (offre et prix établis par un audit…) n'est
     // pas perdu quand le directeur ajoute un élément. Les questions ouvertes, elles, sont remplacées.
     const actuel = (c.p ?? {}) as Record<string, unknown>;
@@ -255,7 +256,7 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
       champs[col] = col === "questions_ouvertes" ? l : fusionnerListes(liste(actuel[col]), l);
     }
     for (const k of ["modele_economique", "cycle_vente", "valeur_client", "capacite_commerciale", "objectifs", "budget"] as const) {
-      if (utile(pm[k])) champs[k] = { texte: pm[k].trim() };
+      if (utile(pm[k])) champs[k] = { texte: sansMarqueur(pm[k]) };
     }
     if (Object.keys(champs).length) {
       const p = c.p as Record<string, unknown> | undefined;
@@ -302,7 +303,14 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
       const [r] = await tx`select chiffres from mkt.rapports where id = ${(evRapport.charge as { rapport_id: string }).rapport_id}`;
       if (r) rapport = texteRapport(r.chiffres as Record<string, unknown>);
     }
-    const corps = [tour.message_proprietaire.trim(), rapport, questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", validation].filter(Boolean).join("\n\n");
+    // Deux tours rapprochés (ex. validation du profil et fin d'audit à quelques secondes) voient le même
+    // état : le second ne répète pas au propriétaire ce que le premier vient de lui dire.
+    let annonce = tour.message_proprietaire.trim();
+    if (annonce.split(/\s+/).length >= 8) { // un accusé de réception court peut légitimement se répéter
+      const [dernier] = await tx`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' and cree_le > now() - interval '15 minutes' order by cree_le desc limit 1`;
+      if (dernier && proximite(annonce, String(dernier.contenu)) >= 0.6) annonce = "";
+    }
+    const corps = [annonce, rapport, questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", validation].filter(Boolean).join("\n\n");
     if (corps) {
       await tx`insert into mkt.messages (departement_id, auteur, auteur_id, contenu) values (${dep}, 'directeur', ${tourId}, ${corps})`;
     }

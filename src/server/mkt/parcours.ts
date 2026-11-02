@@ -8,7 +8,7 @@ type Sql = postgres.Sql | postgres.TransactionSql;
 
 export type EtatEtape = "fait" | "en_cours" | "a_vous" | "a_venir";
 export interface Etape { cle: string; titre: string; detail: string; etat: EtatEtape; lien: string }
-export interface ActionProprietaire { quoi: string; pourquoi: string; lien: string; libelle: string }
+export interface ActionProprietaire { quoi: string; pourquoi: string; lien: string; libelle: string; facultatif?: boolean }
 
 export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ etapes: Etape[]; actions: ActionProprietaire[] }> {
   const b = `/s/${soc}`;
@@ -44,7 +44,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Copywriter.", lien: `${b}/contenus`, libelle: "Valider" });
   if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible" });
   if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider" });
-  if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction`, libelle: "Relire" });
+  if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction`, libelle: "Relire", facultatif: true });
   if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour" });
 
   const e = (cle: string, titre: string, detail: string, etat: EtatEtape, lien: string): Etape => ({ cle, titre, detail, etat, lien });

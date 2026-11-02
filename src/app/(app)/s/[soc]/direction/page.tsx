@@ -15,11 +15,14 @@ import { validerProfilAction } from "../../../mkt-actions";
 import { ActiviteEnDirect } from "@/components/mkt/activite";
 import { activite } from "@/server/mkt/activite";
 import { DefilerEnBas } from "@/components/mkt/defiler-en-bas";
+import { AVous } from "@/components/mkt/parcours";
+import { parcours } from "@/server/mkt/parcours";
+import { sansMarqueur } from "@/server/mkt/controles";
 
 export const dynamic = "force-dynamic";
 
-const texte = (x: unknown) => (x && typeof x === "object" && "texte" in x ? String((x as { texte: string }).texte) : "");
-const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(String) : []);
+const texte = (x: unknown) => (x && typeof x === "object" && "texte" in x ? sansMarqueur(String((x as { texte: string }).texte)) : "");
+const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map((y) => sansMarqueur(String(y))) : []);
 
 /**
  * Conversation avec le directeur marketing. Chaque message déclenche un tour du directeur ;
@@ -33,7 +36,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
 
-  const [gerer, { messages, profil, travaille, enAttente, act }] = await Promise.all([
+  const [gerer, { messages, profil, travaille, enAttente, act, etapes, travailleurs }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       messages: await sql`select m.id, m.auteur, m.contenu, m.mission_id, m.cree_le, x.statut as mission_statut, x.titre as mission_titre
@@ -43,6 +46,8 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
       travaille: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and type = 'tour_directeur' and statut in ('queued', 'running')`)[0].n > 0,
       enAttente: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and type = 'agent' and statut in ('queued', 'running')`)[0].n,
       act: await activite(sql, d.id),
+      etapes: await parcours(sql, d.id, soc),
+      travailleurs: (await sql`select distinct contexte->>'agent_nom' as nom from mkt.missions where departement_id = ${d.id} and type = 'agent' and statut in ('queued', 'running', 'waiting') and contexte->>'agent_nom' is not null`).map((x) => String(x.nom)),
     })),
   ]);
   // Questions du dernier message du directeur, s'il attend une réponse : épinglées au-dessus de la saisie.
@@ -69,7 +74,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
             <h1 className="text-xl font-semibold">Directeur marketing · {s.nom}</h1>
             <p className="text-sm text-muted-foreground">
               {travaille ? <span className="inline-flex items-center gap-1.5 text-primary"><Loader2 size={13} className="animate-spin" /> réfléchit…</span>
-                : enAttente ? `${enAttente} mission${enAttente > 1 ? "s" : ""} de ses spécialistes en cours` : "Disponible"}
+                : enAttente ? `Son équipe travaille : ${travailleurs.join(", ") || `${enAttente} mission${enAttente > 1 ? "s" : ""}`}` : "Disponible"}
             </p>
           </div>
         </header>
@@ -109,6 +114,10 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
         </div>
 
         <div className="sticky bottom-4 mt-6 space-y-2">
+          {/* Toujours sous les yeux, même en bas de la conversation : ce qui est en cours, ou ce qui vous attend. */}
+          {messages.length > 0 && !travaille && questionsEnAttente.length === 0 && (
+            <div className="rounded-lg bg-background/95 shadow-lg backdrop-blur"><AVous etapes={etapes.etapes} actions={etapes.actions.filter((a) => a.libelle !== "Répondre")} travailleurs={travailleurs} /></div>
+          )}
           {questionsEnAttente.length > 0 && (
             <div className="max-h-44 overflow-y-auto rounded-xl border border-warning/40 bg-elevated/95 px-4 py-3 text-sm shadow-lg backdrop-blur">
               <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-warning"><CircleHelp size={13} /> Les questions du directeur, auxquelles vous répondez</div>
