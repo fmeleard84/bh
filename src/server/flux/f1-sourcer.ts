@@ -62,6 +62,12 @@ export async function sourcer(ligneCode: string) {
   }
 }
 
+/** Année lue dans ce que rend le registre (« 1970 », « 1970-05 »…), sinon rien : jamais NaN en base. */
+export function annee(x: unknown): number | null {
+  const m = String(x ?? "").match(/\b(19|20)\d{2}\b/);
+  return m ? Number(m[0]) : null;
+}
+
 /** Écrit la société, son ciblage et ses dirigeants. Rend true si le ciblage est nouveau. */
 async function enregistrer(r: Resultat, ligneCode: string): Promise<boolean> {
   const sql = sysSql();
@@ -75,7 +81,7 @@ async function enregistrer(r: Resultat, ligneCode: string): Promise<boolean> {
       values (${r.siren}, ${r.nom_raison_sociale ?? r.nom_complet}, ${r.nature_juridique}, ${r.activite_principale}, ${r.date_creation},
         ${r.tranche_effectif_salarie}, ${r.categorie_entreprise}, ${r.etat_administratif}, ${s.adresse}, ${s.code_postal},
         ${s.libelle_commune}, ${s.departement}, ${s.latitude ? Number(s.latitude) : null}, ${s.longitude ? Number(s.longitude) : null},
-        ${r.nombre_etablissements_ouverts}, ${enseignes}, ${SOURCE}, ${maintenant})
+        ${Number.isFinite(Number(r.nombre_etablissements_ouverts)) ? Number(r.nombre_etablissements_ouverts) : null}, ${enseignes}, ${SOURCE}, ${maintenant})
       on conflict (siren) do update set nom = excluded.nom, nature_juridique = excluded.nature_juridique, naf = excluded.naf,
         tranche_effectif = excluded.tranche_effectif, categorie = excluded.categorie, etat_administratif = excluded.etat_administratif,
         adresse = excluded.adresse, cp = excluded.cp, commune = excluded.commune, departement = excluded.departement,
@@ -86,7 +92,7 @@ async function enregistrer(r: Resultat, ligneCode: string): Promise<boolean> {
       await tx`
         insert into hub.contacts (siren, prenom, nom, qualite, annee_naissance, role_cible, source, collecte_le)
         values (${r.siren}, ${premierPrenom(d.prenoms)}, ${nomPropre(d.nom)}, ${d.qualite ?? null},
-          ${d.annee_de_naissance ? Number(d.annee_de_naissance) : null}, true, ${SOURCE}, ${maintenant})
+          ${annee(d.annee_de_naissance)}, true, ${SOURCE}, ${maintenant})
         on conflict (siren, lower(nom), lower(coalesce(prenom, ''))) do update set qualite = excluded.qualite, maj_le = now()`;
     }
 

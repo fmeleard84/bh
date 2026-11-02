@@ -87,3 +87,14 @@ describe("toute la France et tranches d'effectif", () => {
     expect(tranchesEntre("51", "")).toEqual(["51", "52", "53"]);
   });
 });
+
+describe("année de naissance lue dans le registre", () => {
+  it("ne rend jamais NaN", async () => {
+    const { annee } = await import("../src/server/flux/f1-sourcer");
+    expect(annee("1970")).toBe(1970);
+    expect(annee("1970-05")).toBe(1970);
+    expect(annee("05/1970")).toBe(1970);
+    expect(annee("N/A")).toBeNull();
+    expect(annee(undefined)).toBeNull();
+  });
+});
