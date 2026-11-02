@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MODELE_DEFAUT, modele, nettoyer, type Proposition } from "../src/server/cibles";
+import { MODELE_DEFAUT, modele, nettoyer, type Proposition, DEPARTEMENTS_FRANCE, tranchesEntre } from "../src/server/cibles";
 import { versCode } from "../src/server/societe";
 import { etat } from "../src/server/suivi";
 
@@ -72,5 +72,18 @@ describe("codes NAF du conseiller", () => {
     expect(r.notes.at(-1)).toBe("01.21Z retiré : son libellé officiel (« Culture de la vigne ») ne correspond pas à « viticulture »");
     expect(r.notes[0]).toContain("46.37Z retiré");
     expect(r.notes[0]).toContain("46.34Z");
+  });
+});
+
+describe("toute la France et tranches d'effectif", () => {
+  it("liste les 101 départements, Corse et outre-mer compris, sans « 20 »", () => {
+    expect(DEPARTEMENTS_FRANCE).toHaveLength(101);
+    expect(DEPARTEMENTS_FRANCE).toEqual(expect.arrayContaining(["01", "75", "69", "13", "2A", "2B", "95", "971", "976"]));
+    expect(DEPARTEMENTS_FRANCE).not.toContain("20");
+  });
+  it("donne les tranches comprises entre deux bornes", () => {
+    expect(tranchesEntre("22", "42")).toEqual(["22", "31", "32", "41", "42"]);
+    expect(tranchesEntre("", "")).toEqual([]);
+    expect(tranchesEntre("51", "")).toEqual(["51", "52", "53"]);
   });
 });

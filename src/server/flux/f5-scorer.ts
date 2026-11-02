@@ -44,7 +44,7 @@ export async function scorer(siren: string, ligneCode: string) {
 
   // ─── Fit : règles fixes, lisibles par un humain ─────────────────────────
   const fit = { cible: 0, nom: 0, site: 0, dirigeant: 0, joignable: 0 };
-  if ((l.naf as string[]).includes(e.naf) && (l.departements as string[]).includes(e.departement)) fit.cible = 40;
+  if ((l.naf as string[]).includes(e.naf) && (!(l.departements as string[]).length || (l.departements as string[]).includes(e.departement))) fit.cible = 40; // aucun département : toute la France
   const metier = indices(l.indices_metier);
   if (metier?.test(normaliser(`${e.nom} ${e.enseignes.join(" ")}`))) fit.nom = 10;
   if (e.site_verifie) fit.site = 20;

@@ -3,6 +3,7 @@ import { enqueue } from "../queue";
 import { chercher, type Resultat } from "../sources/recherche-entreprises";
 import { nomPropre, premierPrenom, trancheDansBornes } from "../texte";
 import { Run } from "./runs";
+import { DEPARTEMENTS_FRANCE, tranchesEntre } from "../cibles";
 
 /**
  * F1 — Sourcer. Pour chaque NAF × département de la ligne : toutes les sociétés
@@ -19,16 +20,20 @@ const SOURCE = "api:recherche-entreprises";
 export async function sourcer(ligneCode: string) {
   const [ligne] = await sysSql()`select * from hub.lignes where code = ${ligneCode}`;
   if (!ligne) throw new Error(`ligne inconnue : ${ligneCode}`);
-  if (!ligne.naf.length || !ligne.departements.length) throw new Error(`ligne ${ligneCode} : sourcing par NAF × département non configuré`);
+  if (!ligne.naf.length) throw new Error(`ligne ${ligneCode} : sourcing par NAF non configuré`);
+  // Aucun département : toute la France, parcourue département par département (limites de l'API).
+  const departements = (ligne.departements as string[]).length ? (ligne.departements as string[]) : DEPARTEMENTS_FRANCE;
+  // Les tranches d'effectif sont filtrées par l'API (bien moins d'appels), puis revérifiées ici.
+  const tranches = tranchesEntre(ligne.effectif_min, ligne.effectif_max);
 
   const run = await Run.debut("F1", ligneCode, { naf: ligne.naf, departements: ligne.departements });
   const ecarts = { opposition: 0, effectif: 0, inactive: 0, etranger: 0 };
   let nouveaux = 0;
   try {
     for (const naf of ligne.naf as string[]) {
-      for (const dep of ligne.departements as string[]) {
+      for (const dep of departements) {
         for (let page = 1; ; page++) {
-          const p = await chercher({ activite_principale: naf, departement: dep, etat_administratif: "A", per_page: 25, page });
+          const p = await chercher({ activite_principale: naf, departement: dep, etat_administratif: "A", per_page: 25, page, ...(tranches.length ? { tranche_effectif_salarie: tranches.join(",") } : {}) });
           for (const r of p.results) {
             run.lus++;
             if (r.etat_administratif !== "A") { ecarts.inactive++; continue; }

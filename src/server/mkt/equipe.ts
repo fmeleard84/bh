@@ -156,10 +156,14 @@ export async function controlerCible(l: Livrable): Promise<{ problemes: string[]
   // sans Paris ni Lyon) : on la remplace par toute la France, ce que dit une liste vide.
   const depts = (c.departements ?? []).filter(Boolean);
   const touteLaFrance = depts.length >= 15;
+  // Indices métier : des mots qu'on lit dans un nom ou sur un site (« logiciel* », « transport* »), pas des phrases.
+  const indices = (c.indices_metier ?? []).map((x) => String(x).trim()).filter((x) => x.length >= 3 && x.split(/\s+/).length <= 3 && x.length <= 30 && !/[\/]$/.test(x));
+  const indicesEcartes = (c.indices_metier ?? []).length - indices.length;
   const p = nettoyer({ cible_existante: "", nom: c.nom, description: c.description, naf: naf.codes, departements: touteLaFrance ? [] : depts,
-    effectif_min: c.effectif_min ?? "", effectif_max: c.effectif_max ?? "", classes: [], indices_metier: c.indices_metier ?? [],
+    effectif_min: c.effectif_min ?? "", effectif_max: c.effectif_max ?? "", classes: [], indices_metier: indices,
     constat_type: c.constat_type ?? "", offre_entree: c.offre_entree ?? "", grille: [], sequence: {} });
-  const notes = [...naf.notes, ...(p.ecartes ?? []), ...(touteLaFrance ? [`${depts.length} départements listés : cible étendue à toute la France`] : [])];
+  const notes = [...naf.notes, ...(p.ecartes ?? []), ...(touteLaFrance ? [`${depts.length} départements listés : cible étendue à toute la France`] : []),
+    ...(indicesEcartes ? [`${indicesEcartes} indice(s) métier écarté(s) : des mots, pas des phrases`] : [])];
   const problemes: string[] = [];
   const rang = (t: string) => ["00", "01", "02", "03", "11", "12", "21", "22", "31", "32", "41", "42", "51", "52", "53"].indexOf(String(t ?? "").trim());
   if (rang(p.effectif_min) >= 0 && rang(p.effectif_max) >= 0 && rang(p.effectif_min) <= 2 && rang(p.effectif_max) >= 12) {

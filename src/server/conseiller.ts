@@ -3,7 +3,7 @@ import { normaliser } from "./texte";
 import { json, prompt } from "./ia";
 import { chercher } from "./sources/recherche-entreprises";
 import { lire } from "./sources/web";
-import { ETAPES_MODELE, TRANCHES, nettoyer, type Proposition } from "./cibles";
+import { ETAPES_MODELE, TRANCHES, nettoyer, tranchesEntre, type Proposition } from "./cibles";
 import { candidats, libelle, normaliserCode } from "./naf";
 
 /**
@@ -94,10 +94,7 @@ export async function lireSite(url: string): Promise<{ url: string; texte: strin
 /** Nombre d'entreprises actives qui correspondent, d'après l'API Recherche d'entreprises. */
 export async function volume(p: Pick<Proposition, "naf" | "departements" | "effectif_min" | "effectif_max">): Promise<number | null> {
   if (!p.naf.length) return null;
-  const codes = TRANCHES.map(([c]) => c).filter((c) => c !== "NN");
-  const i = p.effectif_min ? codes.indexOf(p.effectif_min) : -1;
-  const j = p.effectif_max ? codes.indexOf(p.effectif_max) : -1;
-  const tranches = i >= 0 || j >= 0 ? codes.slice(Math.max(0, i), j >= 0 ? j + 1 : undefined) : [];
+  const tranches = tranchesEntre(p.effectif_min, p.effectif_max);
   try {
     const r = await chercher({
       activite_principale: p.naf.join(","), etat_administratif: "A", per_page: 1,

@@ -41,6 +41,19 @@ const GRILLE_DEFAUT = [
 ];
 
 /** Tranches d'effectif INSEE, dans l'ordre. */
+/** Départements de France (métropole, Corse, outre-mer) : ce que veut dire une liste vide. */
+export const DEPARTEMENTS_FRANCE: string[] = [
+  ...Array.from({ length: 95 }, (_, i) => String(i + 1).padStart(2, "0")).filter((d) => d !== "20"), "2A", "2B", "971", "972", "973", "974", "976",
+];
+
+/** Tranches d'effectif INSEE comprises entre deux bornes (vide : pas de borne). */
+export function tranchesEntre(min: string | null, max: string | null): string[] {
+  const codes = TRANCHES.map(([c]) => c).filter((c) => c !== "NN");
+  const i = min ? codes.indexOf(min) : -1;
+  const j = max ? codes.indexOf(max) : -1;
+  return i >= 0 || j >= 0 ? codes.slice(Math.max(0, i), j >= 0 ? j + 1 : undefined) : [];
+}
+
 export const TRANCHES: [string, string][] = [
   ["NN", "non renseigné"], ["00", "0 salarié"], ["01", "1-2"], ["02", "3-5"], ["03", "6-9"], ["11", "10-19"], ["12", "20-49"],
   ["21", "50-99"], ["22", "100-199"], ["31", "200-249"], ["32", "250-499"], ["41", "500-999"], ["42", "1 000-1 999"],
