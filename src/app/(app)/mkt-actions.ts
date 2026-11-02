@@ -10,7 +10,7 @@ import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, basculerEnReel, refuserCampagne } from "@/server/mkt/campagnes";
-import { choisirCompte, deconnecter, reglerPageArrivee } from "@/server/mkt/connexions-regies";
+import { choisirCompte, connecterCle, deconnecter, reglerPageArrivee, type Fournisseur } from "@/server/mkt/connexions-regies";
 import { deciderSujets } from "@/server/mkt/redaction";
 import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
 import { appliquerReallocations, demanderAnalyse, refuserReallocations } from "@/server/mkt/analyse";
@@ -215,8 +215,9 @@ export async function connexionRegieAction(_: EtatFormulaire, f: FormData): Prom
   const dep = texte(f, "departement");
   try {
     const quoi = texte(f, "action");
-    const regie = texte(f, "fournisseur") === "google_ads" ? "google_ads" : "linkedin_ads";
-    if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"), undefined, regie);
+    const regie: Fournisseur = (["google_ads", "chatgpt_ads"] as const).find((x) => x === texte(f, "fournisseur")) ?? "linkedin_ads";
+    if (quoi === "cle") await connecterCle(user, dep, String(f.get("cle") ?? ""));
+    else if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"), undefined, regie);
     else if (quoi === "page") await reglerPageArrivee(user, dep, texte(f, "page"), undefined, regie);
     else if (quoi === "deconnecter") await deconnecter(user, dep, undefined, regie);
   } catch (e) {

@@ -14,6 +14,8 @@ type Sql = postgres.Sql | postgres.TransactionSql;
 const REGIES: Record<string, { renouveler: (r: string) => Promise<Jetons>; marge: number }> = {
   linkedin_ads: { renouveler: renouvelerLinkedin, marge: 7 * 86400_000 },
   google_ads: { renouveler: renouvelerGoogle, marge: 5 * 60_000 },
+  // Clé API d'un compte publicitaire : pas d'expiration ni de renouvellement ; si OpenAI la refuse, on en colle une nouvelle.
+  chatgpt_ads: { renouveler: async () => { throw new ErreurRegie(401, "clé API refusée : collez une nouvelle clé"); }, marge: 0 },
 };
 
 export async function garderJetons(sql: Sql, connexionId: string, j: Jetons, anciens?: { refresh_token?: string; renouvellement_expire_le?: Date | null }) {

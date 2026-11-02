@@ -6,6 +6,7 @@ import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { coffreDisponible } from "./coffre";
 import * as li from "./regie-linkedin";
 import * as g from "./regie-google";
+import * as o from "./regie-chatgpt";
 import { garderJetons, type Jetons } from "./jetons-regies";
 
 /**
@@ -14,7 +15,7 @@ import { garderJetons, type Jetons } from "./jetons-regies";
  * connexion réelle par direction et par régie ; tant qu'elle n'est pas active, la régie reste simulée.
  */
 type Sql = postgres.Sql | postgres.TransactionSql;
-export type Fournisseur = "linkedin_ads" | "google_ads";
+export type Fournisseur = "linkedin_ads" | "google_ads" | "chatgpt_ads";
 
 interface CompteRegie { id: string; nom: string; devise: string; organisation: string | null; statut: string; fuseau?: string }
 /** Ce qui change d'une régie à l'autre ; tout le reste (état, jetons, choix, déconnexion) est commun. */
@@ -22,6 +23,9 @@ const REGIES: Record<Fournisseur, { nom: string; configure: () => boolean; url: 
   echanger: (code: string) => Promise<Jetons>; comptes: (jeton: string) => Promise<CompteRegie[]>; page: boolean }> = {
   linkedin_ads: { nom: "LinkedIn Ads", configure: li.linkedinConfigure, url: li.urlAutorisation, echanger: li.echangerCode, comptes: li.comptes, page: true },
   google_ads: { nom: "Google Ads", configure: g.googleConfigure, url: g.urlAutorisationGoogle, echanger: g.echangerCodeGoogle, comptes: g.comptesGoogle, page: false },
+  // ChatGPT Ads : pas d'autorisation OAuth, une clé API par compte publicitaire (voir connecterCle).
+  chatgpt_ads: { nom: "ChatGPT Ads", configure: () => true, url: () => { throw new ErreurMetier("ChatGPT Ads se connecte par clé API"); },
+    echanger: () => { throw new ErreurMetier("ChatGPT Ads se connecte par clé API"); }, comptes: async () => [], page: false },
 };
 export const regieConfiguree = (f: Fournisseur) => REGIES[f].configure();
 
@@ -122,6 +126,34 @@ export async function deconnecter(user: Pick<SessionUser, "id">, dep: string, sq
   if (actives.n) throw new ErreurMetier("une campagne réelle est en cours : arrêtez-la avant de déconnecter le compte");
   await sql`update mkt.connexions set statut = 'revoquee', jetons_chiffres = null, maj_le = now() where id = ${cx.id}`;
   await journaliser(sql, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: `connexion.${f}.deconnectee` });
+}
+
+/**
+ * ChatGPT Ads : la clé API du compte publicitaire de la marque est vérifiée aussitôt (lecture du
+ * compte, sans rien créer), puis gardée chiffrée sur la connexion de la direction. Elle n'est
+ * plus jamais affichée ; la remplacer reprend le même chemin.
+ */
+export async function connecterCle(user: Pick<SessionUser, "id">, dep: string, cle: string, sql: postgres.Sql = sysSql()): Promise<void> {
+  if (!(await peutGerer(user.id, dep, sql))) throw new ErreurDroit("droit insuffisant");
+  if (!coffreDisponible()) throw new ErreurMetier("la clé de chiffrement des jetons n'est pas configurée sur le serveur");
+  const k = cle.trim();
+  if (k.length < 20 || /\s/.test(k)) throw new ErreurMetier("clé API invalide (collez la clé complète, sans espace)");
+  let c: o.CompteChatgpt;
+  try { c = await o.compteChatgpt(k); } catch (e) { throw new ErreurMetier(`clé refusée par OpenAI : ${(e as Error).message}`); }
+  const [{ site }] = await sql`select s.site from mkt.departements d join hub.societes s on s.code = d.societe_code where d.id = ${dep}`;
+  const pageParDefaut = site ? `https://${String(site).replace(/^https?:\/\//, "").replace(/\/$/, "")}/` : null;
+  await sql.begin(async (tx) => {
+    const [deja] = await tx`select id from mkt.connexions where departement_id = ${dep} and fournisseur = 'chatgpt_ads' and mode = 'live' and statut <> 'revoquee' for update`;
+    const [x] = deja
+      ? await tx`update mkt.connexions set compte_externe = ${c.id}, libelle = ${`${c.nom} (ChatGPT Ads, compte ${c.id})`}, devise = ${c.devise}, statut = 'active',
+                   comptes_disponibles = ${tx.json([c] as never)}, connecte_par = ${user.id}, derniere_erreur = null, maj_le = now() where id = ${deja.id} returning id`
+      : await tx`insert into mkt.connexions (departement_id, fournisseur, mode, compte_externe, libelle, statut, devise, comptes_disponibles, connecte_par, page_arrivee)
+                 values (${dep}, 'chatgpt_ads', 'live', ${c.id}, ${`${c.nom} (ChatGPT Ads, compte ${c.id})`}, 'active', ${c.devise}, ${tx.json([c] as never)}, ${user.id}, ${pageParDefaut})
+                 returning id`;
+    // Une clé API n'expire pas : échéance lointaine, jamais renouvelée automatiquement.
+    await garderJetons(tx, x.id, { access_token: k, expires_in: 10 * 365 * 86400 });
+    await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "connexion.chatgpt_ads.cle", metadonnees: { compte: c.id, nom: c.nom, revue: c.revue } });
+  });
 }
 
 /** Ajoute les paramètres de suivi (UTM) à la page d'arrivée d'une campagne. */

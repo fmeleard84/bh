@@ -180,8 +180,8 @@ const chatgpt: Plateforme = {
     if (zinc.length) e.push(`zone inconnue : ${zinc.join(", ")}`);
     if (!p.creations?.length) e.push("aucune annonce");
     for (const [i, a] of (p.creations ?? []).entries()) {
-      if (!String(a.titre ?? "").trim() || String(a.titre).length > 60) e.push(`annonce ${i + 1} : titre vide ou de plus de 60 caractères`);
-      if (!String(a.texte ?? "").trim() || String(a.texte).length > 200) e.push(`annonce ${i + 1} : texte vide ou de plus de 200 caractères`);
+      if (String(a.titre ?? "").trim().length < 3 || String(a.titre).length > 50) e.push(`annonce ${i + 1} : titre de 3 à 50 caractères`);
+      if (!String(a.texte ?? "").trim() || String(a.texte).length > 100) e.push(`annonce ${i + 1} : texte vide ou de plus de 100 caractères`);
       if (!/^https:\/\//.test(String(a.url_finale ?? ""))) e.push(`annonce ${i + 1} : URL finale https manquante`);
     }
     e.push(...validerCible(p.cible_qualification));
@@ -206,7 +206,7 @@ const chatgpt: Plateforme = {
     return { impressions, clics, depense_cents: Math.round(Math.min(budget, (impressions * cpm) / 1000) * 100), leads: leadsDuJour(r, clics, conversion) };
   },
   qualification: (p) => p.cible_qualification ?? { secteurs: [], tailles: [], fonctions: [] },
-  regles: () => `Annonces contextuelles affichées sous les réponses de ChatGPT selon le sujet de la conversation, pour les utilisateurs des offres gratuite et Go (pas les offres Team ni Enterprise). Pas de ciblage par fonction ni par entreprise.\nCiblage : 1 à 10 sujets de conversation (formulés comme le ferait l'utilisateur), zones (orthographe exacte : ${ZONES.join(" | ")}), langues.\nAnnonces : titre de 60 caractères au plus, texte de 200 au plus, appel à l'action, URL finale https. Budget minimum 5 €/jour. Facturation à l'affichage, prix élevé.\nDonne la « cible_qualification » (secteurs, tailles, fonctions d'un lead qualifié), valeurs exactes :\n- secteurs : ${li.FACETTES.secteurs.join(" | ")}\n- tailles : ${li.FACETTES.tailles.join(" | ")}\n- fonctions : ${li.FACETTES.fonctions.join(" | ")}`,
+  regles: () => `Annonces contextuelles affichées sous les réponses de ChatGPT selon le sujet de la conversation, pour les utilisateurs des offres gratuite et Go (pas les offres Team ni Enterprise). Pas de ciblage par fonction ni par entreprise.\nCiblage : 1 à 10 sujets de conversation (formulés comme le ferait l'utilisateur), zones (orthographe exacte : ${ZONES.join(" | ")}), langues.\nAnnonces : titre de 3 à 50 caractères, texte de 100 au plus, URL finale https. Zones : des pays seulement (France). Budget minimum 5 €/jour. Facturation à l'affichage, prix élevé.\nDonne la « cible_qualification » (secteurs, tailles, fonctions d'un lead qualifié), valeurs exactes :\n- secteurs : ${li.FACETTES.secteurs.join(" | ")}\n- tailles : ${li.FACETTES.tailles.join(" | ")}\n- fonctions : ${li.FACETTES.fonctions.join(" | ")}`,
 };
 
 export const PLATEFORMES: Record<IdPlateforme, Plateforme> = { linkedin_ads: linkedin, google_ads: google, chatgpt_ads: chatgpt };

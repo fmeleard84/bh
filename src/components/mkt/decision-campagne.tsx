@@ -11,7 +11,7 @@ import { deciderCampagneAction, type EtatFormulaire } from "@/app/(app)/mkt-acti
  * discrimination est affiché, comme LinkedIn le demande aux outils qui ciblent.
  */
 export function DecisionCampagne({ campagneId, statut, total, reel = false, basculable = false, regie = "linkedin_ads" }: { campagneId: string; statut: string; total: string; reel?: boolean; basculable?: boolean; regie?: string }) {
-  const nomRegie = regie === "google_ads" ? "Google Ads" : "LinkedIn";
+  const nomRegie = regie === "google_ads" ? "Google Ads" : regie === "chatgpt_ads" ? "OpenAI" : "LinkedIn";
   const [etat, action, enCours] = useActionState<EtatFormulaire, FormData>(deciderCampagneAction, {});
   return (
     <form action={action} className="flex flex-wrap items-center gap-2">

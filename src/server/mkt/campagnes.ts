@@ -15,6 +15,7 @@ import { estQualifie, leadSimule, plateforme, type IdPlateforme, type PlanGeneri
 import { connexionLive, lienSuivi } from "./connexions-regies";
 import * as li from "./regie-linkedin";
 import * as g from "./regie-google";
+import * as o from "./regie-chatgpt";
 import { jetonValide } from "./jetons-regies";
 
 /**
@@ -208,7 +209,12 @@ async function executerCampagne(ctx: Contexte): Promise<Issue> {
   const P = plateforme(c.plateforme);
   const plafond = await plafondCanal(sql, dep, P.id);
   const montant = Number(c.budget_quotidien_cents) * Math.min(c.duree_jours, 30);
-  if (!c.simulation) return P.id === "google_ads" ? executerReelleGoogle(ctx, c, montant, plafond?.canal ?? P.nom) : executerReelle(ctx, c, montant, plafond?.canal ?? P.nom);
+  if (!c.simulation) {
+    const canal = plafond?.canal ?? P.nom;
+    if (P.id === "google_ads") return executerReelleGoogle(ctx, c, montant, canal);
+    if (P.id === "chatgpt_ads") return executerReelleChatgpt(ctx, c, montant, canal);
+    return executerReelle(ctx, c, montant, canal);
+  }
 
   await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
     try {
@@ -271,6 +277,7 @@ async function mettreEnPause(sql: Sql, id: string, motif: string, acteur: { type
     if (!c.simulation && c.id_externe) {
       const jeton = await jetonValide(tx, c.connexion_id);
       if (c.plateforme === "google_ads") await g.statutCampagneGoogle(jeton, c.compte_externe, c.id_externe, "PAUSED");
+      else if (c.plateforme === "chatgpt_ads") await o.pauseChatgpt(jeton, c.id_externe);
       else await li.statutCampagne(jeton, c.compte_externe, c.id_externe, "PAUSED");
     }
     await tx`update mkt.campagnes set statut = 'en_pause', motif_statut = ${motif}, prochain_jour_le = null, maj_le = now() where id = ${id}`;
@@ -436,8 +443,8 @@ export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; r
 // ─── Régie réelle (LinkedIn Ads) ───────────────────────────────────────────
 
 /** Régies branchables en réel, et l'objectif de campagne créé sur chacune. */
-const REELLES: string[] = ["linkedin_ads", "google_ads"];
-const OBJECTIF_REEL: Record<IdPlateforme, string | null> = { linkedin_ads: "WEBSITE_VISIT", google_ads: "SEARCH", chatgpt_ads: null };
+const REELLES: string[] = ["linkedin_ads", "google_ads", "chatgpt_ads"];
+const OBJECTIF_REEL: Record<IdPlateforme, string | null> = { linkedin_ads: "WEBSITE_VISIT", google_ads: "SEARCH", chatgpt_ads: "CLICKS" };
 /** Fuseau du compte Google (relevé au choix du compte) ; Paris par défaut. */
 const fuseauDe = (c: postgres.Row) => ((c.comptes_disponibles ?? []) as { id: string; fuseau?: string }[]).find((x) => x.id === c.compte_externe)?.fuseau ?? "Europe/Paris";
 
@@ -572,7 +579,7 @@ async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, 
 export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> {
   const cs = await sql`select c.*, x.compte_externe, x.comptes_disponibles, a.montant_cents as approuve_cents from mkt.campagnes c
                        join mkt.connexions x on x.id = c.connexion_id left join mkt.approbations a on a.id = c.approbation_id
-                       where not c.simulation and c.plateforme in ('linkedin_ads', 'google_ads') and c.id_externe is not null and c.debut_le is not null
+                       where not c.simulation and c.plateforme in ('linkedin_ads', 'google_ads', 'chatgpt_ads') and c.id_externe is not null and c.debut_le is not null
                          and (c.statut = 'active' or (c.statut in ('en_pause', 'terminee') and c.maj_le > now() - interval '3 days'))
                          and (c.derniere_lecture_le is null or c.derniere_lecture_le < now() - make_interval(mins => ${MINUTES_LECTURE()}))
                        order by c.derniere_lecture_le nulls first limit 20`;
@@ -580,8 +587,8 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
     let jours: li.JourStat[];
     try {
       const jeton = await jetonValide(sql, c.connexion_id);
-      jours = c.plateforme === "google_ads"
-        ? await g.statistiquesGoogle(jeton, c.compte_externe, c.id_externe, new Date(c.debut_le), fuseauDe(c))
+      jours = c.plateforme === "google_ads" ? await g.statistiquesGoogle(jeton, c.compte_externe, c.id_externe, new Date(c.debut_le), fuseauDe(c))
+        : c.plateforme === "chatgpt_ads" ? await o.statistiquesChatgpt(jeton, c.id_externe, new Date(c.debut_le))
         : await li.statistiques(jeton, c.id_externe, new Date(c.debut_le));
     } catch (e) {
       await sql`update mkt.campagnes set derniere_lecture_le = now() where id = ${c.id}`;
@@ -726,6 +733,92 @@ async function executerReelleGoogle(ctx: Contexte, c0: postgres.Row, montant: nu
     throw e;
   }
   await journaliser(sql, { departementId: dep, acteurType: "systeme", action: "campagne.activee", cibleType: "campagne", cibleId: id, autorisationRef: c0.approbation_id, metadonnees: { mode: "live", regie: "google_ads" } });
+  await signaler(dep, "campagne_active", { campagne_id: id, nom: c0.nom, reel: true }, sql);
+  return { statut: "succeeded", resultat: { campagne: id, statut: "active", reel: true } };
+}
+
+/**
+ * Lancement d'une campagne ChatGPT Ads réelle : réservation unique, pays ciblés (ChatGPT Ads ne
+ * cible que des pays ; une région est refusée et nommée), campagne au clic plafonnée à vie au
+ * montant approuvé, groupe avec les sujets de conversation et une enchère fixe prudente, annonces ;
+ * tout EN PAUSE, chaque objet enregistré aussitôt ; relecture ; activation après approbation (les
+ * annonces passent ensuite la revue d'OpenAI avant de diffuser).
+ */
+async function executerReelleChatgpt(ctx: Contexte, c0: postgres.Row, montant: number, canal: string): Promise<Issue> {
+  const sql = connexion();
+  const id = c0.id as string;
+  const dep = c0.departement_id as string;
+  const relire = async () => (await sql`select c.*, x.compte_externe, x.page_arrivee, x.statut as connexion_statut
+                                         from mkt.campagnes c join mkt.connexions x on x.id = c.connexion_id where c.id = ${id}`)[0];
+  try {
+    await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
+      try {
+        if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+      } catch (e) {
+        throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
+      }
+      return { sortie: { reserve_cents: montant } };
+    });
+    const c = await relire();
+    if (c.connexion_statut !== "active") throw new ErreurBloquante("la clé ChatGPT Ads doit être remplacée (page Campagnes) avant le lancement", "connexion");
+    const cle = await jetonValide(sql, c.connexion_id).catch(bloquante);
+    const plan = c.ciblage as { sujets?: string[]; zones?: string[] };
+    const zones = o.traduireZones(plan.zones ?? []);
+    if (zones.introuvables.length) throw new ErreurBloquante(`ciblage impossible sur ChatGPT Ads : ${zones.introuvables.join(", ")}`, "plateforme");
+    await sql`update mkt.campagnes set ciblage_regie = ${sql.json({ libelles: { zones: zones.pays, sujets: plan.sujets ?? [] } } as never)} where id = ${id}`;
+
+    await ctx.etape("creer", { type: "outil", nom: "chatgpt.creer_en_pause" }, async () => {
+      await sql.begin((tx) => couverte(tx, c.approbation_id, "creer"));
+      await sql`update mkt.campagnes set debut_le = coalesce(debut_le, now()), fin_le = coalesce(fin_le, now() + make_interval(days => duree_jours)) where id = ${id}`;
+      const nom = `${c.nom} [BH ${id.slice(0, 8)}]`;
+      const annonces = (c.creations as { titre?: string; texte?: string; url_finale?: string }[]).map((a) => {
+        const url = a.url_finale ?? c.page_arrivee;
+        if (!url) throw new ErreurBloquante("annonce sans page d'arrivée : renseignez-la sur la page Campagnes", "plateforme");
+        return { titre: String(a.titre ?? ""), texte: String(a.texte ?? ""), url };
+      });
+      const visuel = (c.visuels as { images?: { url: string }[] }[]).flatMap((v) => v.images ?? []).map((im) => im.url)[0] ?? null;
+      const utm = lienSuivi("https://x.invalid/", c.nom).split("utm_campaign=")[1];
+      const deja = ((await relire()).creations_externes as o.ObjetsChatgpt[])[0] ?? {};
+      let f: o.ObjetsChatgpt = deja;
+      try {
+        f = await o.creerCampagneChatgpt(cle, { nom, totalCentimes: Number(c.budget_quotidien_cents) * c.duree_jours, pays: zones.pays, sujets: plan.sujets ?? [],
+          cpcMaxCentimes: Math.round(o.CPC_MAX_EUR() * 100), utmCampagne: utm, annonces, visuel }, deja,
+          async (x) => { await sql`update mkt.campagnes set creations_externes = ${sql.json([x] as never)}, id_externe = ${x.campagne ?? null},
+                                   statut = case when ${Boolean(x.campagne)} then 'brouillon' else statut end, maj_le = now() where id = ${id}`; });
+      } catch (e) { bloquante(e); }
+      await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
+                values (${dep}, ${id}, ${c.approbation_id}, 'creer_brouillon', 'live', ${`${id}:creer`}, ${sql.json({ nom, pays: zones.pays, sujets: plan.sujets ?? [] } as never)},
+                        ${sql.json(f as never)}, 'confirmee') on conflict (cle_idempotence) do nothing`;
+      return { sortie: f };
+    });
+
+    await ctx.etape("relire-brouillon", { type: "controle", nom: "relecture de la campagne sur ChatGPT Ads" }, async () => {
+      const x = await relire();
+      const r = await o.lireCampagneChatgpt(cle, x.id_externe).catch(bloquante);
+      if (!["paused", "active"].includes(r.status)) throw new ErreurBloquante(`campagne ChatGPT Ads dans un état inattendu : ${r.status}`, "plateforme");
+      return { sortie: { statut: r.status } };
+    });
+
+    await ctx.etape("activer", { type: "outil", nom: "chatgpt.activer" }, async () => {
+      const x = await relire();
+      await sql.begin(async (tx) => {
+        await couverte(tx, x.approbation_id, "activer");
+        const [arret] = await tx`select mkt.arret_effectif(${dep}) as a`;
+        if (arret.a) throw new ErreurBloquante("arrêt d'urgence ou direction suspendue", "arret");
+      });
+      if (!x.non_politique_confirme) throw new ErreurBloquante("confirmation « pas de publicité politique » absente", "approbation");
+      await o.activerChatgpt(cle, (x.creations_externes as o.ObjetsChatgpt[])[0]).catch(bloquante);
+      await sql`update mkt.campagnes set statut = 'active', jour_simule = 0, prochain_jour_le = null, derniere_lecture_le = null, maj_le = now() where id = ${id}`;
+      await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
+                values (${dep}, ${id}, ${x.approbation_id}, 'activer', 'live', ${`${id}:activer`}, ${sql.json({ campagne: x.id_externe } as never)}, ${sql.json({ statut: "active" } as never)}, 'confirmee')
+                on conflict (cle_idempotence) do nothing`;
+      return { sortie: { statut: "active" } };
+    });
+  } catch (e) {
+    if (e instanceof ErreurBloquante) await sql`update mkt.campagnes set statut = 'erreur', motif_statut = ${e.message.slice(0, 500)}, maj_le = now() where id = ${id} and statut in ('approuvee', 'brouillon')`;
+    throw e;
+  }
+  await journaliser(sql, { departementId: dep, acteurType: "systeme", action: "campagne.activee", cibleType: "campagne", cibleId: id, autorisationRef: c0.approbation_id, metadonnees: { mode: "live", regie: "chatgpt_ads" } });
   await signaler(dep, "campagne_active", { campagne_id: id, nom: c0.nom, reel: true }, sql);
   return { statut: "succeeded", resultat: { campagne: id, statut: "active", reel: true } };
 }

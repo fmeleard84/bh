@@ -154,7 +154,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "chatgpt-ads-expert", version: "1.0.0", nom: "ChatGPT Ads Expert", categorie: "Publicité",
+    slug: "chatgpt-ads-expert", version: "1.1.0", nom: "ChatGPT Ads Expert", categorie: "Publicité",
     specialite: "Annonces contextuelles dans ChatGPT : sujets de conversation, annonces utiles, cible de qualification, test court et mesuré",
     competences: ["sujets de conversation", "annonces contextuelles", "qualification des leads", "règles d'arrêt"],
     outils: ["lire_page", "lire_site"],
