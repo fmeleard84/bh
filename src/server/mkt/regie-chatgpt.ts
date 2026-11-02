@@ -121,3 +121,17 @@ export async function statistiquesChatgpt(cle: string, campagne: string, debut: 
   } while (suite);
   return lignes.sort((a, b) => a.date.localeCompare(b.date));
 }
+
+/**
+ * Limite du compte sur un mois (fenêtre de dépense « BH AAAA-MM »), créée ou mise à jour. Réservé
+ * par OpenAI aux comptes payés sur facture : ailleurs, l'appel est refusé et BH applique seul.
+ */
+export async function plafondMoisChatgpt(cle: string, mois: string, centimes: number): Promise<void> {
+  const [a, m] = mois.split("-").map(Number);
+  const fin = `${m === 12 ? a + 1 : a}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
+  const nom = `BH ${mois}`;
+  const l = await appel<{ data?: { id: string; name?: string }[] }>(cle, "/ad_account/spend_limit_windows");
+  const w = (l.data ?? []).find((x) => x.name === nom);
+  const corps = { name: nom, start_date: `${mois}-01`, end_date: fin, amount_micros: micros(centimes) };
+  await appel(cle, w ? `/ad_account/spend_limit_windows/${w.id}` : "/ad_account/spend_limit_windows", { corps });
+}

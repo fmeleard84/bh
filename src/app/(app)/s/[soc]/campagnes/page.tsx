@@ -12,6 +12,8 @@ import { EtatVide } from "@/components/ui/etat-vide";
 import { DecisionCampagne } from "@/components/mkt/decision-campagne";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 import { CompteRegie, type ConnexionVue } from "@/components/mkt/compte-regie";
+import { PlafondsPub, type LignePlafond } from "@/components/mkt/plafonds-pub";
+import { depenseMois, engageMois, NOM_PORTEE, plafonds, PORTEES } from "@/server/mkt/plafonds-pub";
 import { connexionLive, regieConfiguree, type EtatConnexion } from "@/server/mkt/connexions-regies";
 
 export const dynamic = "force-dynamic";
@@ -64,6 +66,16 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
     renouvellement: cx.renouvellement_expire_le ? new Date(cx.renouvellement_expire_le).toLocaleDateString("fr-FR") : null,
     comptes: cx.comptes_disponibles.map((x) => ({ id: x.id, nom: x.nom, devise: x.devise, statut: x.statut, organisation: x.organisation })),
   } : null;
+  const lignesPlafonds: LignePlafond[] = await asUser(user.id, async (sql) => {
+    const ps = new Map((await plafonds(sql, d.id)).map((p) => [p.regie, p]));
+    return Promise.all(PORTEES.map(async (r) => {
+      const p = ps.get(r);
+      return { regie: r, nom: r === "toutes" ? "Toute la société" : NOM_PORTEE[r], maximum: p ? p.maximum_cents / 100 : null, courant: p ? p.courant_cents / 100 : null,
+        depense: (await depenseMois(sql, d.id, r)) / 100, engage: (await engageMois(sql, d.id, r)) / 100,
+        regle_par: p ? ({ utilisateur: "vous", directeur: "le directeur", agent: "l'expert de campagne" } as Record<string, string>)[p.regle_par_type] : null,
+        motif: p?.motif ?? null, chez_regie: Boolean(p?.applique_regie) };
+    }));
+  });
   const reelPret: Record<string, boolean> = { linkedin_ads: cxLi?.statut === "active", google_ads: cxGo?.statut === "active", chatgpt_ads: cxGpt?.statut === "active" };
   // Le message de retour (connexion) concerne la régie dont la connexion vient de changer : la plus récente.
   const dernier = [cxLi, cxGo, cxGpt].filter(Boolean).sort((a, b) => new Date(b!.maj_le).getTime() - new Date(a!.maj_le).getTime())[0]?.fournisseur ?? "linkedin_ads";
@@ -80,6 +92,7 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
         <CompteRegie fournisseur="google_ads" soc={soc} departement={d.id} configure={regieConfiguree("google_ads")} connexion={vue(cxGo)} message={dernier === "google_ads" ? messageRegie : undefined} />
         <CompteRegie fournisseur="chatgpt_ads" soc={soc} departement={d.id} configure connexion={vue(cxGpt)} />
       </div>}
+      {gerer && <PlafondsPub departement={d.id} lignes={lignesPlafonds} />}
       {campagnes.length === 0 && (prepa.length
         ? <EtatVide icone={<Megaphone />} titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} prépare sa proposition. Elle apparaîtra ici avec son ciblage, ses textes et son budget : vous n'aurez qu'à approuver ou refuser la dépense. Rien ne sera dépensé sans votre accord.`} />
         : <EtatVide icone={<Megaphone />} titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />)}

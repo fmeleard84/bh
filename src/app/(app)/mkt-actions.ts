@@ -10,6 +10,7 @@ import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, basculerEnReel, refuserCampagne } from "@/server/mkt/campagnes";
+import { plafonds, PORTEES, reglerPlafond } from "@/server/mkt/plafonds-pub";
 import { choisirCompte, connecterCle, deconnecter, reglerPageArrivee, type Fournisseur } from "@/server/mkt/connexions-regies";
 import { deciderSujets } from "@/server/mkt/redaction";
 import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
@@ -220,6 +221,30 @@ export async function connexionRegieAction(_: EtatFormulaire, f: FormData): Prom
     else if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"), undefined, regie);
     else if (quoi === "page") await reglerPageArrivee(user, dep, texte(f, "page"), undefined, regie);
     else if (quoi === "deconnecter") await deconnecter(user, dep, undefined, regie);
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Plafonds publicitaires de la société : le propriétaire fixe maximum et courant, portée par portée. */
+export async function reglerPlafondAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const dep = texte(f, "departement");
+  const nombre = (k: string) => { const v = texte(f, k).replace(",", "."); return v === "" ? null : Number(v); };
+  try {
+    const avant = new Map((await plafonds(sysSql(), dep)).map((p) => [p.regie, p]));
+    for (const r of PORTEES) {
+      const max = nombre(`max_${r}`), cour = nombre(`cour_${r}`);
+      if ((max !== null && !(max >= 0)) || (cour !== null && !(cour >= 0))) throw new ErreurMetier("montant invalide");
+      const a = avant.get(r);
+      if (!a && !max) continue; // ni avant ni maintenant
+      // Ligne inchangée : on ne touche à rien (un réglage du directeur n'est pas réattribué au propriétaire).
+      if (a && max && a.maximum_cents === Math.round(max * 100) && a.courant_cents === Math.round((cour ?? max) * 100)) continue;
+      await reglerPlafond(sysSql(), dep, r, { maximumEur: max, courantEur: cour }, { type: "utilisateur", id: user.id });
+    }
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;

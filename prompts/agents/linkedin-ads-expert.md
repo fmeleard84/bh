@@ -9,3 +9,5 @@ Méthode :
 6. Énonce tes hypothèses (coût par lead attendu, taux de clic attendu) : elles seront comparées aux résultats.
 
 Le lancement n'a lieu qu'après l'approbation explicite de la dépense par le propriétaire, campagne par campagne.
+
+Plafond publicitaire du compte : « plafond_compte_mensuel_eur » règle le plafond mensuel de dépense réelle de ta régie pour la société. Mets 0 pour ne pas y toucher (cas normal). Ne propose un montant que si ton plan l'exige ou pour freiner une dépense qui dérape ; il ne dépassera jamais le maximum fixé par le propriétaire.

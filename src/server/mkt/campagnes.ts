@@ -16,6 +16,7 @@ import { connexionLive, lienSuivi } from "./connexions-regies";
 import * as li from "./regie-linkedin";
 import * as g from "./regie-google";
 import * as o from "./regie-chatgpt";
+import { depenseMois, horsPlafond, NOM_PORTEE, plafonds, poserChezOpenai, reglerPlafond, type PorteePlafond } from "./plafonds-pub";
 import { jetonValide } from "./jetons-regies";
 
 /**
@@ -108,6 +109,12 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
     await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length, plateforme: idPlateforme, mode } });
   });
   await signaler(dep, "campagne_proposee", { nombre: plans.length, plateforme: idPlateforme }, sql);
+  // L'expert peut ajuster le plafond publicitaire de sa régie, sous le maximum du propriétaire.
+  const plafondPropose = Number((l.donnees as { plafond_compte_mensuel_eur?: number } | undefined)?.plafond_compte_mensuel_eur ?? 0);
+  if (plafondPropose > 0) {
+    await reglerPlafond(sql, dep, idPlateforme, { courantEur: plafondPropose, motif: `proposé avec le plan « ${plans[0]?.nom ?? ""} »` }, { type: "agent", id: m.id })
+      .catch((e) => journaliser(sql, { departementId: dep, acteurType: "agent", acteurId: m.id, action: "plafond_pub.refuse", resultat: "refuse", metadonnees: { motif: (e as Error).message } }));
+  }
   return plans.length;
 }
 
@@ -126,7 +133,10 @@ export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneI
     if (!c) throw new ErreurMetier("campagne introuvable");
     if (!(await peutGerer(user.id, c.departement_id, tx))) throw new ErreurDroit("droit insuffisant");
     if (c.statut !== "proposee") throw new ErreurMetier(`campagne déjà ${c.statut}`);
-    if (!c.simulation && !o.nonPolitique) throw new ErreurMetier("confirmez qu'il ne s'agit pas de publicité politique : LinkedIn l'exige pour diffuser dans l'Union européenne");
+    if (!c.simulation && !o.nonPolitique) throw new ErreurMetier("confirmez qu'il ne s'agit pas de publicité politique : la régie l'exige pour diffuser dans l'Union européenne");
+    // Plafonds publicitaires de la société (dépense réelle) : vérifiés dès l'approbation.
+    const hp = c.simulation ? null : await horsPlafond(tx, c.departement_id, c.plateforme, Number(c.budget_quotidien_cents) * Math.min(c.duree_jours, 30));
+    if (hp) throw new ErreurMetier(`dépense refusée : ${hp}. Relevez le plafond (page Campagnes) ou réduisez la campagne.`);
     dep = c.departement_id;
     nomRegie = plateforme(c.plateforme).nom;
     await tx`update mkt.approbations set statut = 'approuvee', decidee_par = ${user.id}, decidee_le = now() where id = ${c.approbation_id} and statut = 'demandee'`;
@@ -477,7 +487,11 @@ async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, 
   try {
     await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
       try {
-        if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+        if (!(await dejaReservee(sql, id))) {
+          const hp = await horsPlafond(sql, dep, c0.plateforme, montant);
+          if (hp) throw new Error(hp);
+          await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+        }
       } catch (e) {
         throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
       }
@@ -643,7 +657,35 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
       await signaler(c.departement_id, "campagne_terminee", { campagne_id: c.id, nom: c.nom, totaux: t, reel: true }, sql);
     }
   }
+  await appliquerPlafonds(sql);
   return cs.length;
+}
+
+/**
+ * Plafonds publicitaires de chaque société : quand la dépense réelle du mois atteint le plafond
+ * courant d'une portée (une régie, ou toutes), les campagnes réelles actives de cette portée sont
+ * mises en pause sur la régie. ChatGPT Ads : la limite du mois est aussi posée chez OpenAI quand
+ * c'est possible.
+ */
+export async function appliquerPlafonds(sql: Sql): Promise<void> {
+  const mois = new Date().toISOString().slice(0, 7);
+  const deps = await sql`select distinct departement_id as d from mkt.plafonds_pub`;
+  for (const { d } of deps) {
+    for (const p of await plafonds(sql, d)) {
+      if (p.regie === "chatgpt_ads" && p.applique_regie !== `openai:${mois}`) await poserChezOpenai(sql, d).catch(() => false);
+      const depense = await depenseMois(sql, d, p.regie);
+      if (depense < p.courant_cents) continue;
+      const actives = await sql`select id from mkt.campagnes where departement_id = ${d} and statut = 'active' and not simulation and (${p.regie} = 'toutes' or plateforme = ${p.regie})`;
+      for (const a of actives) {
+        const motif = `plafond publicitaire ${NOM_PORTEE[p.regie as PorteePlafond]} du mois atteint (${depense / 100} € dépensés, plafond ${p.courant_cents / 100} €)`;
+        try { await mettreEnPause(sql, a.id, motif, { type: "systeme" }); }
+        catch (e) {
+          console.error("pause au plafond", e);
+          await signaler(d, "campagne_alerte", { campagne_id: a.id, motif: `${motif}, mais la pause sur la régie a échoué : arrêtez-la dans l'interface de la régie` }, sql);
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -663,7 +705,11 @@ async function executerReelleGoogle(ctx: Contexte, c0: postgres.Row, montant: nu
   try {
     await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
       try {
-        if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+        if (!(await dejaReservee(sql, id))) {
+          const hp = await horsPlafond(sql, dep, c0.plateforme, montant);
+          if (hp) throw new Error(hp);
+          await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+        }
       } catch (e) {
         throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
       }
@@ -753,7 +799,11 @@ async function executerReelleChatgpt(ctx: Contexte, c0: postgres.Row, montant: n
   try {
     await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
       try {
-        if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+        if (!(await dejaReservee(sql, id))) {
+          const hp = await horsPlafond(sql, dep, c0.plateforme, montant);
+          if (hp) throw new Error(hp);
+          await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+        }
       } catch (e) {
         throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
       }

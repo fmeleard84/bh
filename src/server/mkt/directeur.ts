@@ -17,6 +17,7 @@ import { inventaireMoyens, texteMoyens } from "./moyens";
 import { mesureDuSite, texteMesure } from "./umami";
 import { entonnoirReel, texteEntonnoir } from "./leads";
 import { texteApprentissages } from "./analyse";
+import { PORTEES, reglerPlafond, textePlafonds, type PorteePlafond } from "./plafonds-pub";
 
 /**
  * Tour du directeur (PROJECT_ARCHITECTURE.md §5). Déclenché par les événements ; le modèle
@@ -39,6 +40,7 @@ export const SCHEMA_TOUR = obj({
     cle: S, agent: S, titre: S, objectif: S, perimetre: S, questions_cles: arr(S), criteres: arr(S), depend_de: arr(S), justification: S,
   })),
   reponses_agents: arr(obj({ mission_id: S, reponse: S })),
+  plafonds_pub: arr(obj({ regie: { type: "string", enum: ["toutes", "linkedin_ads", "google_ads", "chatgpt_ads"] }, montant_mensuel_eur: { type: "number" }, motif: S }), 4),
 });
 
 export interface Tour {
@@ -48,6 +50,7 @@ export interface Tour {
     capacite_commerciale: string; contraintes: string[]; objectifs: string; budget: string; questions_ouvertes: string[] };
   missions: { cle: string; agent: string; titre: string; objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; depend_de: string[]; justification: string }[];
   reponses_agents: { mission_id: string; reponse: string }[];
+  plafonds_pub?: { regie: PorteePlafond; montant_mensuel_eur: number; motif: string }[];
 }
 
 const DIRECTEUR = () => readFileSync(path.join(process.cwd(), "prompts", "directeur.md"), "utf8").trim();
@@ -199,6 +202,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `LEADS\n${texteEntonnoir(c.entonnoir)}\nLes rendez-vous, démos et clients sont mis à jour par le propriétaire dans l'onglet Leads.`,
       c.analyse ? `DERNIÈRE ANALYSE DE PERFORMANCE (${c.analyse.periode}, ${c.analyse.statut === "proposee" ? "réallocations à approuver par le propriétaire dans Résultats" : c.analyse.statut}) : ${(c.analyse.contenu as { resume?: string }).resume ?? ""}` : "",
       c.apprentissages,
+      `PLAFONDS PUBLICITAIRES DU MOIS (dépense réelle)\n${await textePlafonds(sql, dep)}\nplafonds_pub : seulement si un changement est utile (freiner une régie qui dérape, redistribuer vers celle qui convertit), avec le motif ; sinon liste vide.`,
       `MOYENS DE TON ÉQUIPE (ta boîte à outils : tu choisis, avec le stratège, ceux que la cible et la stratégie justifient ; un moyen non connecté se recommande au propriétaire, il ne s'utilise pas)\n${texteMoyens(c.moyens)}`,
       `ÉVÉNEMENTS NOUVEAUX\n${c.evenements.map((e) => `- ${e.type} ${JSON.stringify(e.charge)}`).join("\n") || "Aucun."}`,
       "Si le propriétaire n'a rien écrit depuis ton dernier message, ton message est un court point d'étape (ce qui a changé), sans répéter ce que tu as déjà dit. Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",
@@ -362,6 +366,17 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     await transition(sql, mission.id, "queued", directeur, "réponse transmise par le directeur", "waiting");
     await reveillerMission(mission.id);
     await decision(sql, "transmettre_reponse", r, "appliquee");
+  }
+
+  // ── Plafonds publicitaires : ajustés sous le maximum du propriétaire ──
+  for (const p of tour.plafonds_pub ?? []) {
+    if (!PORTEES.includes(p.regie)) continue;
+    try {
+      const r = await reglerPlafond(sql, dep, p.regie, { courantEur: p.montant_mensuel_eur, motif: p.motif }, directeur);
+      await decision(sql, "regler_plafond_pub", p, "appliquee", r, p.motif);
+    } catch (e) {
+      await decision(sql, "regler_plafond_pub", p, "refusee_politique", (e as Error).message, p.motif);
+    }
   }
 
   // ── Statut de la direction ──
