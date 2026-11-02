@@ -101,7 +101,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "lead-generation-expert", version: "1.1.0", nom: "Lead Generation Expert", categorie: "Prospection",
+    slug: "lead-generation-expert", version: "1.2.0", nom: "Lead Generation Expert", categorie: "Prospection",
     specialite: "Cible de prospection directe sourçable dans SIRENE, reliée à l'équipe prospection de BH",
     competences: ["ciblage NAF et effectifs", "dimensionnement SIRENE", "vérification au registre"],
     outils: ["compter_entreprises", "entreprise_registre", "recherche_web", "lire_page"],
