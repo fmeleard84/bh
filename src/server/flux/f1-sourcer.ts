@@ -28,12 +28,23 @@ export async function sourcer(ligneCode: string) {
 
   const run = await Run.debut("F1", ligneCode, { naf: ligne.naf, departements: ligne.departements });
   const ecarts = { opposition: 0, effectif: 0, inactive: 0, etranger: 0 };
+  const manques: string[] = [];
   let nouveaux = 0;
   try {
     for (const naf of ligne.naf as string[]) {
       for (const dep of departements) {
         for (let page = 1; ; page++) {
-          const p = await chercher({ activite_principale: naf, departement: dep, etat_administratif: "A", per_page: 25, page, ...(tranches.length ? { tranche_effectif_salarie: tranches.join(",") } : {}) });
+          // Une coupure passagère de l'API (après ses propres essais) ne doit pas perdre tout le parcours :
+          // la combinaison est notée, la recherche continue ; une relance la reprendra (idempotent).
+          let p: Awaited<ReturnType<typeof chercher>>;
+          try {
+            p = await chercher({ activite_principale: naf, departement: dep, etat_administratif: "A", per_page: 25, page, ...(tranches.length ? { tranche_effectif_salarie: tranches.join(",") } : {}) });
+          } catch (e) {
+            run.erreurs++;
+            manques.push(`${naf} × ${dep} p${page} : ${(e as Error).message}`);
+            if (manques.length > 40) throw new Error(`API du registre indisponible (${manques.length} échecs) : ${(e as Error).message}`);
+            break;
+          }
           for (const r of p.results) {
             run.lus++;
             if (r.etat_administratif !== "A") { ecarts.inactive++; continue; }
@@ -47,14 +58,14 @@ export async function sourcer(ligneCode: string) {
             }
             run.ecrits++;
           }
-          run.detail = { ...run.detail, ecarts, nouveaux, en_cours: `${naf} × ${dep} page ${page}/${p.total_pages}` };
+          run.detail = { ...run.detail, ecarts, nouveaux, ...(manques.length ? { manques: manques.slice(-10) } : {}), en_cours: `${naf} × ${dep} page ${page}/${p.total_pages}` };
           await run.point();
           if (page >= p.total_pages) break;
         }
       }
     }
     delete run.detail.en_cours;
-    await run.fin("ok");
+    await run.fin("ok", manques.length ? `${manques.length} combinaison(s) non lue(s), à relancer` : undefined);
   } catch (e) {
     run.erreurs++;
     await run.fin("erreur", (e as Error).message);
