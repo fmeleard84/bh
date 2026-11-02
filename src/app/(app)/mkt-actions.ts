@@ -9,7 +9,8 @@ import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
-import { approuverCampagne, arreterCampagne, refuserCampagne } from "@/server/mkt/campagnes";
+import { approuverCampagne, arreterCampagne, basculerEnReel, refuserCampagne } from "@/server/mkt/campagnes";
+import { choisirCompte, deconnecter, reglerPageArrivee } from "@/server/mkt/connexions-regies";
 import { deciderSujets } from "@/server/mkt/redaction";
 import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
 import { appliquerReallocations, demanderAnalyse, refuserReallocations } from "@/server/mkt/analyse";
@@ -125,9 +126,10 @@ export async function deciderCampagneAction(_: EtatFormulaire, f: FormData): Pro
   const id = texte(f, "campagne");
   try {
     const d = texte(f, "decision");
-    if (d === "approuver") await approuverCampagne(user, id);
+    if (d === "approuver") await approuverCampagne(user, id, undefined, { nonPolitique: f.get("non_politique") === "on" });
     else if (d === "refuser") await refuserCampagne(user, id, texte(f, "motif"));
     else if (d === "arreter") await arreterCampagne(user, id);
+    else if (d === "reel") await basculerEnReel(user, id);
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;
@@ -199,6 +201,23 @@ export async function deciderAnalyseAction(_: EtatFormulaire, f: FormData): Prom
   try {
     if (texte(f, "decision") === "appliquer") await appliquerReallocations(user, texte(f, "analyse"));
     else await refuserReallocations(user, texte(f, "analyse"));
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Compte LinkedIn Ads réel : choix du compte publicitaire, page d'arrivée, déconnexion. */
+export async function connexionLinkedinAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const dep = texte(f, "departement");
+  try {
+    const quoi = texte(f, "action");
+    if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"));
+    else if (quoi === "page") await reglerPageArrivee(user, dep, texte(f, "page"));
+    else if (quoi === "deconnecter") await deconnecter(user, dep);
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;

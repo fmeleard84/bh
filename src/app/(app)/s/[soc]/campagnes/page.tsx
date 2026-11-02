@@ -11,6 +11,9 @@ import { Chiffre } from "@/components/ui/chiffre";
 import { EtatVide } from "@/components/ui/etat-vide";
 import { DecisionCampagne } from "@/components/mkt/decision-campagne";
 import { Rafraichir } from "@/components/mkt/rafraichir";
+import { CompteLinkedin, type ConnexionVue } from "@/components/mkt/compte-linkedin";
+import { connexionLive } from "@/server/mkt/connexions-regies";
+import { linkedinConfigure } from "@/server/mkt/regie-linkedin";
 
 export const dynamic = "force-dynamic";
 
@@ -33,8 +36,9 @@ function lisible(v: unknown): string {
 const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
 
 /** Campagnes : propositions à approuver (dépense à périmètre), puis suivi jour par jour. */
-export default async function Campagnes({ params }: { params: Promise<{ soc: string }> }) {
+export default async function Campagnes({ params, searchParams }: { params: Promise<{ soc: string }>; searchParams: Promise<{ linkedin?: string }> }) {
   const { soc } = await params;
+  const { linkedin: messageLinkedin } = await searchParams;
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
@@ -42,9 +46,10 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
   const [gerer, campagnes] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => {
-      const cs = await sql`select c.*, a.perimetre, a.statut as approbation, cx.libelle as compte from mkt.campagnes c
+      const cs = await sql`select c.*, a.perimetre, a.statut as approbation, cx.libelle as compte, cx.compte_externe from mkt.campagnes c
                            left join mkt.approbations a on a.id = c.approbation_id left join mkt.connexions cx on cx.id = c.connexion_id
-                           where c.departement_id = ${d.id} order by c.cree_le desc`;
+                           where c.departement_id = ${d.id}
+                           order by case c.statut when 'proposee' then 0 when 'active' then 1 when 'approuvee' then 1 when 'brouillon' then 1 else 2 end, c.cree_le desc`;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return Promise.all(cs.map(async (c: any) => ({
         ...c,
@@ -54,6 +59,13 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
       })));
     }),
   ]);
+  const cx = await asUser(user.id, (sql) => connexionLive(sql, d.id));
+  const connexion: ConnexionVue | null = cx ? {
+    statut: cx.statut, libelle: cx.libelle, devise: cx.devise, page_arrivee: cx.page_arrivee, erreur: cx.derniere_erreur,
+    renouvellement: cx.renouvellement_expire_le ? new Date(cx.renouvellement_expire_le).toLocaleDateString("fr-FR") : null,
+    comptes: cx.comptes_disponibles.map((x) => ({ id: x.id, nom: x.nom, devise: x.devise, statut: x.statut, organisation: x.organisation })),
+  } : null;
+  const reelPret = cx?.statut === "active";
   const actif = prepa.length > 0 || campagnes.some((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
   return (
     <div className="space-y-6">
@@ -62,6 +74,7 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
         <h1 className="text-3xl font-semibold tracking-tight">Campagnes</h1>
         <p className="mt-1 text-text-2">Proposées par les experts des régies (LinkedIn Ads, Google Ads, publicité ChatGPT), selon les moyens retenus par la stratégie. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
       </header>
+      {gerer && <CompteLinkedin soc={soc} departement={d.id} configure={linkedinConfigure()} connexion={connexion} message={messageLinkedin} />}
       {campagnes.length === 0 && (prepa.length
         ? <EtatVide icone={<Megaphone />} titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} prépare sa proposition. Elle apparaîtra ici avec son ciblage, ses textes et son budget : vous n'aurez qu'à approuver ou refuser la dépense. Rien ne sera dépensé sans votre accord.`} />
         : <EtatVide icone={<Megaphone />} titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />)}
@@ -77,7 +90,7 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
             <CardHeader>
               <div className="flex flex-wrap items-center gap-2">
                 <CardTitle>{c.nom}</CardTitle><Badge variant="info">{REGIE[c.plateforme] ?? c.plateforme}</Badge><Badge variant={st.v}>{st.l}</Badge>
-                {c.simulation && <Badge variant="simulation">Simulation</Badge>}
+                {c.simulation ? <Badge variant="simulation">Simulation</Badge> : <Badge variant="succes">Réel</Badge>}
               </div>
               <CardDescription>
                 {sansReferencesInternes(String(c.objectif ?? ""))} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · {c.audience_estimee?.toLocaleString("fr-FR")} {AUDIENCE[c.plateforme] ?? "membres (audience estimée)"} · {c.compte}
@@ -85,7 +98,16 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 text-sm">
-              {gerer && ["proposee", "active"].includes(c.statut) && <DecisionCampagne campagneId={c.id} statut={c.statut} total={eur(total)} />}
+              {gerer && ["proposee", "active"].includes(c.statut) && <DecisionCampagne campagneId={c.id} statut={c.statut} total={eur(total)} reel={!c.simulation}
+                basculable={c.simulation && c.plateforme === "linkedin_ads" && reelPret} />}
+              {!c.simulation && c.id_externe && c.compte_externe && (
+                <p className="text-xs text-muted-foreground">Sur LinkedIn : <a className="underline" target="_blank" rel="noreferrer" href={`https://www.linkedin.com/campaignmanager/accounts/${c.compte_externe}/campaigns/${c.id_externe}/details`}>campagne {c.id_externe} dans Campaign Manager</a>
+                  {c.debut_le ? ` · du ${new Date(c.debut_le).toLocaleDateString("fr-FR")} au ${new Date(c.fin_le).toLocaleDateString("fr-FR")}` : ""}
+                  {c.derniere_lecture_le ? ` · chiffres lus le ${new Date(c.derniere_lecture_le).toLocaleString("fr-FR")}` : ""}</p>
+              )}
+              {!c.simulation && c.ciblage_regie && (
+                <p className="text-xs text-muted-foreground">Ciblage traduit chez LinkedIn : {Object.entries((c.ciblage_regie as { libelles: Record<string, string[]> }).libelles).map(([k, v]) => `${LIBELLE[k] ?? k} : ${v.join(", ")}`).join(" · ")}</p>
+              )}
               <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
                 {Object.entries(cib).map(([k, v]) => <div key={k}><span className="text-xs text-muted-foreground">{LIBELLE[k] ?? k} : </span>{lisible(v)}</div>)}
                 <div className="sm:col-span-2"><span className="text-xs text-muted-foreground">Règles d'arrêt : </span>coût par lead ≤ {regles.cout_par_lead_max_eur} €, dépense ≤ {regles.depense_max_eur} €, taux de clic ≥ {regles.ctr_min_pct} %</div>

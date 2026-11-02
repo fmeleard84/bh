@@ -12,6 +12,8 @@ import { creerMission, enregistrerExecuteur, ErreurBloquante, type Contexte, typ
 import { reserverBudget } from "./strategie";
 import { graineDe } from "./simulateur-linkedin";
 import { estQualifie, leadSimule, plateforme, type IdPlateforme, type PlanGenerique, type ReglesArret } from "./plateformes";
+import { connexionLive, lienSuivi } from "./connexions-regies";
+import * as li from "./regie-linkedin";
 
 /**
  * Campagnes (lots L9 à L11), communes à toutes les régies (LinkedIn Ads, Google Ads, publicité
@@ -73,15 +75,21 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
   if (deja) return 0;
   const p = await plafondCanal(sql, dep, idPlateforme);
   const plans = (l.donnees?.campagnes as PlanGenerique[] | undefined) ?? [];
+  // Compte réel connecté et actif : la campagne sera créée sur la vraie régie. Sinon, simulateur.
+  const live = idPlateforme === "linkedin_ads" ? await connexionLive(sql, dep, idPlateforme) : null;
+  const reel = live?.statut === "active";
   await sql.begin(async (tx) => {
-    const [cx] = await tx`insert into mkt.connexions (departement_id, fournisseur, mode, compte_externe, libelle)
-                          values (${dep}, ${idPlateforme}, 'simulation', ${`SIM-${dep.slice(0, 8)}`}, ${`Compte ${P.nom} (simulateur)`})
-                          on conflict (departement_id, fournisseur, compte_externe) do update set statut = 'active' returning id`;
+    const [cx] = reel ? [{ id: live!.id }]
+      : await tx`insert into mkt.connexions (departement_id, fournisseur, mode, compte_externe, libelle)
+                 values (${dep}, ${idPlateforme}, 'simulation', ${`SIM-${dep.slice(0, 8)}`}, ${`Compte ${P.nom} (simulateur)`})
+                 on conflict (departement_id, fournisseur, compte_externe) do update set statut = 'active' returning id`;
+    const mode = reel ? "live" : "simulation";
+    const compte = reel ? live!.compte_externe : `SIM-${dep.slice(0, 8)}`;
     for (const c of plans) {
       const total = c.budget_quotidien_eur * c.duree_jours;
       const [a] = await tx`insert into mkt.approbations (departement_id, type, objet_type, titre, perimetre, montant_cents, valide_du, valide_au, demandee_par_type, justification)
         values (${dep}, 'depense', 'campagne', ${`Campagne ${P.nom} « ${c.nom} »`},
-                ${tx.json({ plateforme: idPlateforme, mode: "simulation", compte: `SIM-${dep.slice(0, 8)}`, campagne: c.nom, canal: p?.canal ?? P.nom,
+                ${tx.json({ plateforme: idPlateforme, mode, compte, campagne: c.nom, canal: p?.canal ?? P.nom,
                             budget_quotidien_eur: c.budget_quotidien_eur, duree_jours: c.duree_jours, budget_total_eur: total,
                             actions: ["creer", "activer", "mettre_en_pause"], regles_arret: c.regles_arret } as never)},
                 ${Math.round(total * 100)}, now(), now() + make_interval(days => ${c.duree_jours + 14}), 'directeur', ${`Objectif : ${c.objectif}`})
@@ -89,11 +97,12 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
       // La cible de qualification (Google, ChatGPT) voyage avec le ciblage : c'est elle qui juge les leads.
       const ciblage = c.cible_qualification ? { ...c.ciblage, cible_qualification: c.cible_qualification } : c.ciblage;
       await tx`insert into mkt.campagnes (departement_id, connexion_id, mission_id, approbation_id, plateforme, nom, objectif, ciblage, creations, regles_arret,
-                                          budget_quotidien_cents, duree_jours, audience_estimee)
+                                          budget_quotidien_cents, duree_jours, audience_estimee, simulation, objectif_regie)
                values (${dep}, ${cx.id}, ${m.id}, ${a.id}, ${idPlateforme}, ${c.nom}, ${c.objectif}, ${tx.json(ciblage as never)}, ${tx.json(c.creations as never)},
-                       ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${P.audience(c)})`;
+                       ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${P.audience(c)}, ${!reel},
+                       ${reel ? "WEBSITE_VISIT" : null})`;
     }
-    await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length, plateforme: idPlateforme } });
+    await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length, plateforme: idPlateforme, mode } });
   });
   await signaler(dep, "campagne_proposee", { nombre: plans.length, plateforme: idPlateforme }, sql);
   return plans.length;
@@ -101,7 +110,12 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
 
 // ─── Décisions du propriétaire ─────────────────────────────────────────────
 
-export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneId: string, sql: Sql = sysSql()): Promise<string> {
+/**
+ * Approbation de la dépense. Pour une campagne réelle, LinkedIn exige que l'annonceur confirme qu'il
+ * ne s'agit pas de publicité politique (ciblage dans l'Union européenne) : la case est cochée par
+ * défaut dans l'interface et sa valeur voyage jusqu'à la régie.
+ */
+export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneId: string, sql: Sql = sysSql(), o: { nonPolitique?: boolean } = {}): Promise<string> {
   let dep = "";
   let nomRegie = "";
   await sql.begin(async (tx) => {
@@ -109,10 +123,11 @@ export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneI
     if (!c) throw new ErreurMetier("campagne introuvable");
     if (!(await peutGerer(user.id, c.departement_id, tx))) throw new ErreurDroit("droit insuffisant");
     if (c.statut !== "proposee") throw new ErreurMetier(`campagne déjà ${c.statut}`);
+    if (!c.simulation && !o.nonPolitique) throw new ErreurMetier("confirmez qu'il ne s'agit pas de publicité politique : LinkedIn l'exige pour diffuser dans l'Union européenne");
     dep = c.departement_id;
     nomRegie = plateforme(c.plateforme).nom;
     await tx`update mkt.approbations set statut = 'approuvee', decidee_par = ${user.id}, decidee_le = now() where id = ${c.approbation_id} and statut = 'demandee'`;
-    await tx`update mkt.campagnes set statut = 'approuvee', maj_le = now() where id = ${campagneId}`;
+    await tx`update mkt.campagnes set statut = 'approuvee', non_politique_confirme = ${c.simulation ? null : true}, maj_le = now() where id = ${campagneId}`;
     await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "depense.approuvee", cibleType: "campagne", cibleId: campagneId, autorisationRef: c.approbation_id });
   });
   return creerMission({ departementId: dep, type: "execution_campagne", titre: `Lancement de la campagne ${nomRegie}`, cle: `execution-${campagneId}`,
@@ -131,6 +146,25 @@ export async function refuserCampagne(user: Pick<SessionUser, "id">, campagneId:
   });
 }
 
+/**
+ * Campagne LinkedIn proposée en simulation avant la connexion du compte réel : le propriétaire peut
+ * la préparer sur le compte réel. Elle reste « dépense à approuver » ; seule la demande change de
+ * mode (le montant approuvé sera réel).
+ */
+export async function basculerEnReel(user: Pick<SessionUser, "id">, campagneId: string, sql: Sql = sysSql()): Promise<void> {
+  await sql.begin(async (tx) => {
+    const [c] = await tx`select * from mkt.campagnes where id = ${campagneId} for update`;
+    if (!c) throw new ErreurMetier("campagne introuvable");
+    if (!(await peutGerer(user.id, c.departement_id, tx))) throw new ErreurDroit("droit insuffisant");
+    if (c.statut !== "proposee" || !c.simulation || c.plateforme !== "linkedin_ads") throw new ErreurMetier("seule une campagne LinkedIn simulée, encore à approuver, peut passer sur le compte réel");
+    const live = await connexionLive(tx, c.departement_id);
+    if (live?.statut !== "active") throw new ErreurMetier("connectez d'abord le compte LinkedIn Ads réel");
+    await tx`update mkt.campagnes set simulation = false, connexion_id = ${live.id}, objectif_regie = 'WEBSITE_VISIT', maj_le = now() where id = ${campagneId}`;
+    await tx`update mkt.approbations set perimetre = perimetre || ${tx.json({ mode: "live", compte: live.compte_externe } as never)} where id = ${c.approbation_id}`;
+    await journaliser(tx, { departementId: c.departement_id, acteurType: "utilisateur", acteurId: user.id, action: "campagne.passee_en_reel", cibleType: "campagne", cibleId: campagneId });
+  });
+}
+
 /** Arrêt manuel par le propriétaire (toujours possible, sans approbation). */
 export async function arreterCampagne(user: Pick<SessionUser, "id">, campagneId: string, sql: Sql = sysSql()): Promise<void> {
   const [c] = await sql`select departement_id, statut from mkt.campagnes where id = ${campagneId}`;
@@ -142,14 +176,14 @@ export async function arreterCampagne(user: Pick<SessionUser, "id">, campagneId:
 
 // ─── Actions sur la régie : idempotentes, contrôlées au moment de l'action ─
 
-async function actionExterne<T>(sql: Sql, o: { dep: string; campagneId: string; approbationId: string | null; capacite: string; cle: string; requete: unknown },
+async function actionExterne<T>(sql: Sql, o: { dep: string; campagneId: string; approbationId: string | null; capacite: string; cle: string; requete: unknown; mode?: "simulation" | "live" },
   faire: (tx: Tx) => Promise<T>): Promise<T | null> {
   return sql.begin(async (tx) => {
     const [deja] = await tx`select reponse from mkt.actions_externes where cle_idempotence = ${o.cle} and statut = 'confirmee'`;
     if (deja) return deja.reponse as T; // une reprise ne rejoue jamais une action déjà confirmée
     const reponse = await faire(tx);
     await tx`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
-             values (${o.dep}, ${o.campagneId}, ${o.approbationId}, ${o.capacite}, 'simulation', ${o.cle}, ${tx.json(o.requete as never)}, ${tx.json((reponse ?? null) as never)}, 'confirmee')
+             values (${o.dep}, ${o.campagneId}, ${o.approbationId}, ${o.capacite}, ${o.mode ?? "simulation"}, ${o.cle}, ${tx.json(o.requete as never)}, ${tx.json((reponse ?? null) as never)}, 'confirmee')
              on conflict (cle_idempotence) do nothing`;
     return reponse;
   }) as Promise<T | null>;
@@ -172,10 +206,11 @@ async function executerCampagne(ctx: Contexte): Promise<Issue> {
   const P = plateforme(c.plateforme);
   const plafond = await plafondCanal(sql, dep, P.id);
   const montant = Number(c.budget_quotidien_cents) * Math.min(c.duree_jours, 30);
+  if (!c.simulation) return executerReelle(ctx, c, montant, plafond?.canal ?? P.nom);
 
   await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
     try {
-      await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal: plafond?.canal ?? P.nom, montantCents: montant, approbationId: c.approbation_id, reference: `campagne:${id}`, simulation: true }));
+      if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal: plafond?.canal ?? P.nom, montantCents: montant, approbationId: c.approbation_id, reference: `campagne:${id}`, simulation: true }));
     } catch (e) {
       throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
     }
@@ -226,8 +261,12 @@ function planDe(c: postgres.Row): PlanGenerique {
 }
 
 async function mettreEnPause(sql: Sql, id: string, motif: string, acteur: { type: "systeme" | "utilisateur"; id?: string }) {
-  const [c] = await sql`select departement_id, approbation_id, jour_simule from mkt.campagnes where id = ${id}`;
-  await actionExterne(sql, { dep: c.departement_id, campagneId: id, approbationId: c.approbation_id, capacite: "mettre_en_pause", cle: `${id}:pause:${c.jour_simule}`, requete: { motif } }, async (tx) => {
+  const [c] = await sql`select c.departement_id, c.approbation_id, c.jour_simule, c.simulation, c.id_externe, c.connexion_id, x.compte_externe
+                        from mkt.campagnes c left join mkt.connexions x on x.id = c.connexion_id where c.id = ${id}`;
+  await actionExterne(sql, { dep: c.departement_id, campagneId: id, approbationId: c.approbation_id, capacite: "mettre_en_pause", cle: `${id}:pause:${c.jour_simule}:${c.simulation ? "s" : Date.now()}`,
+    requete: { motif }, mode: c.simulation ? "simulation" : "live" }, async (tx) => {
+    // Campagne réelle : la pause est d'abord demandée à LinkedIn ; si LinkedIn refuse, rien n'est marqué en pause.
+    if (!c.simulation && c.id_externe) await li.statutCampagne(await li.jetonValide(tx, c.connexion_id), c.compte_externe, c.id_externe, "PAUSED");
     await tx`update mkt.campagnes set statut = 'en_pause', motif_statut = ${motif}, prochain_jour_le = null, maj_le = now() where id = ${id}`;
     return { statut: "PAUSED" };
   });
@@ -283,11 +322,7 @@ export async function avancerSimulations(sql: Sql = sysSql()): Promise<number> {
     });
     const t = await totaux(sql, c.id);
     // Règles d'arrêt : appliquées sans attendre personne (action couverte par l'approbation).
-    let motif = "";
-    if (regles?.depense_max_eur && t.depense_eur >= regles.depense_max_eur) motif = `dépense maximale atteinte (${t.depense_eur} € ≥ ${regles.depense_max_eur} €)`;
-    else if (j >= 3 && t.leads > 0 && regles?.cout_par_lead_max_eur && t.cout_par_lead_eur! > regles.cout_par_lead_max_eur) motif = `coût par lead de ${t.cout_par_lead_eur} € au-delà du maximum (${regles.cout_par_lead_max_eur} €)`;
-    else if (j >= 3 && t.leads === 0 && regles?.cout_par_lead_max_eur && t.depense_eur >= regles.cout_par_lead_max_eur) motif = `aucun lead pour ${t.depense_eur} € dépensés`;
-    else if (j >= 3 && regles?.ctr_min_pct && t.ctr_pct !== null && t.ctr_pct < regles.ctr_min_pct) motif = `taux de clic de ${t.ctr_pct} % sous le minimum (${regles.ctr_min_pct} %)`;
+    const motif = motifArret(t, regles, j, true);
     if (motif) { await mettreEnPause(sql, c.id, `règle d'arrêt : ${motif}`, { type: "systeme" }); continue; }
     if (j >= c.duree_jours) {
       await sql`update mkt.campagnes set statut = 'terminee', prochain_jour_le = null, maj_le = now() where id = ${c.id}`;
@@ -297,12 +332,31 @@ export async function avancerSimulations(sql: Sql = sysSql()): Promise<number> {
   return dues.length;
 }
 
+/**
+ * Règles d'arrêt d'une campagne, communes à la simulation et au réel. Les règles sur les leads ne
+ * s'appliquent qu'aux campagnes qui en produisent (formulaire de la régie) : une campagne de visites
+ * vers le site n'en compte pas sur la régie.
+ */
+export function motifArret(t: Totaux, regles: ReglesArret | null, j: number, compteLeads: boolean): string {
+  if (regles?.depense_max_eur && t.depense_eur >= regles.depense_max_eur) return `dépense maximale atteinte (${t.depense_eur} € ≥ ${regles.depense_max_eur} €)`;
+  if (compteLeads && j >= 3 && t.leads > 0 && regles?.cout_par_lead_max_eur && t.cout_par_lead_eur! > regles.cout_par_lead_max_eur) return `coût par lead de ${t.cout_par_lead_eur} € au-delà du maximum (${regles.cout_par_lead_max_eur} €)`;
+  if (compteLeads && j >= 3 && t.leads === 0 && regles?.cout_par_lead_max_eur && t.depense_eur >= regles.cout_par_lead_max_eur) return `aucun lead pour ${t.depense_eur} € dépensés`;
+  if (j >= 3 && regles?.ctr_min_pct && t.ctr_pct !== null && t.ctr_pct < regles.ctr_min_pct) return `taux de clic de ${t.ctr_pct} % sous le minimum (${regles.ctr_min_pct} %)`;
+  return "";
+}
+
+/** Une campagne ne réserve son budget qu'une fois, même si son lancement est repris. */
+async function dejaReservee(sql: Sql, campagneId: string): Promise<boolean> {
+  const [r] = await sql`select 1 from mkt.budget_mouvements where reference = ${`campagne:${campagneId}`} and type = 'reservation' limit 1`;
+  return Boolean(r);
+}
+
 /** Fin de campagne (terminée ou en pause) : la réservation non consommée est libérée. */
 export async function libererReliquat(sql: Sql, campagneId: string): Promise<void> {
   await sql`insert into mkt.budget_mouvements (departement_id, approbation_id, canal, type, montant_cents, mois, simulation, reference, motif)
             select r.departement_id, r.approbation_id, r.canal, 'liberation',
                    greatest(0, r.montant_cents - coalesce((select sum(montant_cents) from mkt.budget_mouvements x where x.reference like ${`campagne:${campagneId}:j%`} and x.type = 'liberation'), 0)),
-                   to_char(now(), 'YYYY-MM'), true, ${`campagne:${campagneId}:fin`}, 'réservation non consommée libérée'
+                   to_char(now(), 'YYYY-MM'), r.simulation, ${`campagne:${campagneId}:fin`}, 'réservation non consommée libérée'
             from mkt.budget_mouvements r where r.reference = ${`campagne:${campagneId}`} and r.type = 'reservation'
               and not exists (select 1 from mkt.budget_mouvements y where y.reference = ${`campagne:${campagneId}:fin`})`;
 }
@@ -345,6 +399,8 @@ export function texteRapport(c: Record<string, unknown>): string {
  */
 export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; rapports: number; editorial: { envoyees: number; suivies: number; publiees: number } }> {
   const journees = await avancerSimulations(sql);
+  // Campagnes réelles : statistiques lues sur la régie, règles d'arrêt, fin de campagne.
+  await synchroniserReelles(sql).catch((e) => console.error("régies réelles", e));
   // Pôle éditorial : commandes approuvées envoyées à la Rédaction, suivi de production et de publication.
   const editorial = await synchroniserRedaction(sql).catch((e) => { console.error("rédaction", e); return { envoyees: 0, suivies: 0, publiees: 0 }; });
   // Prospection → leads (réponses « intéressé »), puis analyse mensuelle des directions actives.
@@ -352,7 +408,8 @@ export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; r
   for (const d of await sql`select id from mkt.departements where statut = 'actif' and not suspendu`) {
     await assurerAnalyse(sql, d.id, { type: "systeme" }).catch((e) => console.error("analyse", e));
   }
-  for (const c of await sql`select id from mkt.campagnes where statut in ('terminee', 'en_pause') and not exists
+  // Campagne finie, arrêtée ou en erreur : ce qui reste réservé retourne au canal.
+  for (const c of await sql`select id from mkt.campagnes where statut in ('terminee', 'en_pause', 'erreur') and not exists
                               (select 1 from mkt.budget_mouvements y where y.reference = 'campagne:' || mkt.campagnes.id || ':fin')`) {
     await libererReliquat(sql, c.id);
   }
@@ -368,4 +425,198 @@ export async function agenda(sql: Sql = sysSql()): Promise<{ journees: number; r
     if (r) { await signaler(d.id, "rapport_hebdo", { rapport_id: r.id }, sql); rapports++; }
   }
   return { journees, rapports, editorial };
+}
+
+// ─── Régie réelle (LinkedIn Ads) ───────────────────────────────────────────
+
+const MINUTES_LECTURE = () => Number(process.env.MKT_LECTURE_REGIE_MINUTES ?? 60);
+const JOUR_MS = 86_400_000;
+
+/** Une erreur de LinkedIn sur une demande mal formée ou refusée ne se corrige pas en réessayant. */
+function bloquante(e: unknown): never {
+  if (e instanceof li.ErreurLinkedin && e.statut >= 400 && e.statut < 500 && e.statut !== 429) throw new ErreurBloquante(e.message, e.jetonInvalide ? "connexion" : "plateforme");
+  throw e;
+}
+
+/**
+ * Lancement d'une campagne réelle : réservation au grand livre, traduction du ciblage dans les
+ * référentiels LinkedIn, puis groupe (plafonné au budget total approuvé), campagne et créations,
+ * tous en brouillon ; relecture ; activation seulement si l'approbation couvre l'action, qu'aucun
+ * arrêt d'urgence n'est actif et que la confirmation « pas de publicité politique » a été donnée.
+ * Chaque objet créé est enregistré aussitôt : une reprise ne le recrée pas.
+ */
+async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, canal: string): Promise<Issue> {
+  const sql = connexion();
+  const id = c0.id as string;
+  const dep = c0.departement_id as string;
+  const relire = async () => (await sql`select c.*, x.compte_externe, x.devise, x.organisation, x.page_arrivee, x.statut as connexion_statut
+                                         from mkt.campagnes c join mkt.connexions x on x.id = c.connexion_id where c.id = ${id}`)[0];
+  const echec = async (e: unknown) => {
+    if (e instanceof ErreurBloquante) await sql`update mkt.campagnes set statut = 'erreur', motif_statut = ${e.message.slice(0, 500)}, maj_le = now() where id = ${id} and statut in ('approuvee', 'brouillon')`;
+    throw e;
+  };
+  try {
+    await ctx.etape("reservation", { type: "calcul", nom: "réservation au grand livre", entree: { montant_cents: montant } }, async () => {
+      try {
+        if (!(await dejaReservee(sql, id))) await sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal, montantCents: montant, approbationId: c0.approbation_id, reference: `campagne:${id}`, simulation: false }));
+      } catch (e) {
+        throw new ErreurBloquante(`réservation refusée : ${(e as Error).message}`, "budget");
+      }
+      return { sortie: { reserve_cents: montant } };
+    });
+
+    const c = await relire();
+    if (c.connexion_statut !== "active") throw new ErreurBloquante("le compte LinkedIn doit être reconnecté (page Campagnes) avant le lancement", "connexion");
+    if (!c.organisation || !c.page_arrivee) throw new ErreurBloquante("compte LinkedIn incomplet : page entreprise ou page d'arrivée manquante", "connexion");
+    const jeton = await li.jetonValide(sql, c.connexion_id).catch(bloquante);
+
+    const ciblage = await ctx.etape("ciblage", { type: "outil", nom: "linkedin.traduire_ciblage" }, async () => {
+      const t = await li.traduireCiblage(jeton, planDe(c).ciblage as never).catch(bloquante);
+      if (t.introuvables.length) throw new ErreurBloquante(`ciblage introuvable sur LinkedIn : ${t.introuvables.join(", ")}`, "plateforme");
+      await sql`update mkt.campagnes set ciblage_regie = ${sql.json(t as never)}, maj_le = now() where id = ${id}`;
+      return { sortie: t };
+    });
+
+    await ctx.etape("creer", { type: "outil", nom: "linkedin.creer_brouillon" }, async () => {
+      await sql.begin((tx) => couverte(tx, c.approbation_id, "creer"));
+      // Calendrier fixé une fois pour toutes : début maintenant, fin après la durée approuvée.
+      const [d] = await sql`update mkt.campagnes set debut_le = coalesce(debut_le, now()), fin_le = coalesce(fin_le, now() + make_interval(days => duree_jours))
+                            where id = ${id} returning debut_le, fin_le`;
+      const debut = new Date(d.debut_le), fin = new Date(d.fin_le);
+      const nom = `${c.nom} [BH ${id.slice(0, 8)}]`;
+      let x = await relire();
+      try {
+        if (!x.groupe_externe) {
+          const g = await li.creerGroupe(jeton, { compte: c.compte_externe, nom, debut, fin, totalCentimes: Number(c.budget_quotidien_cents) * c.duree_jours, devise: c.devise });
+          await sql`update mkt.campagnes set groupe_externe = ${g} where id = ${id}`;
+        }
+        x = await relire();
+        if (!x.id_externe) {
+          const k = await li.creerCampagne(jeton, { compte: c.compte_externe, groupe: x.groupe_externe, nom, objectif: c.objectif_regie ?? "WEBSITE_VISIT", ciblage: ciblage.criteres,
+            quotidienCentimes: Number(c.budget_quotidien_cents), devise: c.devise, debut, fin, organisation: c.organisation });
+          await sql`update mkt.campagnes set id_externe = ${k}, statut = 'brouillon', maj_le = now() where id = ${id}`;
+        }
+        x = await relire();
+        const lien = lienSuivi(c.page_arrivee, c.nom);
+        const visuel = (c.visuels as { format?: string; images?: { url: string }[] }[]).flatMap((v) => v.images ?? []).map((im) => im.url)[0] ?? null;
+        const faites = x.creations_externes as { index: number; id: string; vignette?: string | null }[];
+        let vignette = faites.find((f) => f.vignette)?.vignette ?? null;
+        for (const [i, cr] of (c.creations as { titre: string; texte: string; appel_action?: string }[]).entries()) {
+          if (faites.some((f) => f.index === i)) continue;
+          if (visuel && !vignette) vignette = await li.televerserImage(jeton, c.organisation, visuel).catch((e) => { console.error("visuel LinkedIn", e); return null; });
+          const cid = await li.creerCreation(jeton, { compte: c.compte_externe, campagne: x.id_externe, organisation: c.organisation, texte: cr.texte, titre: cr.titre,
+            description: cr.appel_action, lien, vignette });
+          faites.push({ index: i, id: cid, vignette });
+          await sql`update mkt.campagnes set creations_externes = ${sql.json(faites as never)} where id = ${id}`;
+        }
+      } catch (e) { bloquante(e); }
+      x = await relire();
+      await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
+                values (${dep}, ${id}, ${c.approbation_id}, 'creer_brouillon', 'live', ${`${id}:creer`}, ${sql.json({ nom, ciblage: ciblage.libelles, lien: lienSuivi(c.page_arrivee, c.nom) } as never)},
+                        ${sql.json({ groupe: x.groupe_externe, campagne: x.id_externe, creations: x.creations_externes } as never)}, 'confirmee')
+                on conflict (cle_idempotence) do nothing`;
+      return { sortie: { groupe: x.groupe_externe, campagne: x.id_externe } };
+    });
+
+    // Relecture : c'est LinkedIn qui dit où en est la campagne.
+    await ctx.etape("relire-brouillon", { type: "controle", nom: "relecture du brouillon sur LinkedIn" }, async () => {
+      const x = await relire();
+      const r = await li.lireCampagne(jeton, x.compte_externe, x.id_externe).catch(bloquante);
+      if (!["DRAFT", "ACTIVE", "PAUSED"].includes(r.status)) throw new ErreurBloquante(`campagne LinkedIn dans un état inattendu : ${r.status}`, "plateforme");
+      return { sortie: { statut: r.status } };
+    });
+
+    await ctx.etape("activer", { type: "outil", nom: "linkedin.activer" }, async () => {
+      const x = await relire();
+      await sql.begin(async (tx) => {
+        await couverte(tx, x.approbation_id, "activer");
+        const [arret] = await tx`select mkt.arret_effectif(${dep}) as a`;
+        if (arret.a) throw new ErreurBloquante("arrêt d'urgence ou direction suspendue", "arret");
+      });
+      if (!x.non_politique_confirme) throw new ErreurBloquante("confirmation « pas de publicité politique » absente", "approbation");
+      try {
+        for (const cr of x.creations_externes as { id: string }[]) await li.statutCreation(jeton, x.compte_externe, cr.id, "ACTIVE");
+        await li.statutGroupe(jeton, x.compte_externe, x.groupe_externe, "ACTIVE");
+        await li.statutCampagne(jeton, x.compte_externe, x.id_externe, "ACTIVE");
+      } catch (e) { bloquante(e); }
+      await sql`update mkt.campagnes set statut = 'active', jour_simule = 0, prochain_jour_le = null, derniere_lecture_le = null, maj_le = now() where id = ${id}`;
+      await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
+                values (${dep}, ${id}, ${x.approbation_id}, 'activer', 'live', ${`${id}:activer`}, ${sql.json({ campagne: x.id_externe } as never)}, ${sql.json({ statut: "ACTIVE" } as never)}, 'confirmee')
+                on conflict (cle_idempotence) do nothing`;
+      return { sortie: { statut: "ACTIVE" } };
+    });
+  } catch (e) { await echec(e); }
+  await journaliser(sql, { departementId: dep, acteurType: "systeme", action: "campagne.activee", cibleType: "campagne", cibleId: id, autorisationRef: c0.approbation_id, metadonnees: { mode: "live" } });
+  await signaler(dep, "campagne_active", { campagne_id: id, nom: c0.nom, reel: true }, sql);
+  return { statut: "succeeded", resultat: { campagne: id, statut: "active", reel: true } };
+}
+
+/**
+ * Suivi des campagnes réelles (agenda) : toutes les MKT_LECTURE_REGIE_MINUTES, les statistiques
+ * quotidiennes sont relues sur LinkedIn (elles se consolident pendant quelques jours), la dépense
+ * réelle passe au grand livre, puis les règles d'arrêt et la fin de campagne s'appliquent. Une
+ * campagne arrêtée ou terminée est encore relue trois jours.
+ */
+export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> {
+  const cs = await sql`select c.*, x.compte_externe, a.montant_cents as approuve_cents from mkt.campagnes c
+                       join mkt.connexions x on x.id = c.connexion_id left join mkt.approbations a on a.id = c.approbation_id
+                       where not c.simulation and c.plateforme = 'linkedin_ads' and c.id_externe is not null and c.debut_le is not null
+                         and (c.statut = 'active' or (c.statut in ('en_pause', 'terminee') and c.maj_le > now() - interval '3 days'))
+                         and (c.derniere_lecture_le is null or c.derniere_lecture_le < now() - make_interval(mins => ${MINUTES_LECTURE()}))
+                       order by c.derniere_lecture_le nulls first limit 20`;
+  for (const c of cs) {
+    let jours: li.JourStat[];
+    try {
+      jours = await li.statistiques(await li.jetonValide(sql, c.connexion_id), c.id_externe, new Date(c.debut_le));
+    } catch (e) {
+      await sql`update mkt.campagnes set derniere_lecture_le = now() where id = ${c.id}`;
+      if (e instanceof li.ErreurLinkedin && e.jetonInvalide) await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: "compte LinkedIn à reconnecter : statistiques illisibles" }, sql);
+      else console.error("statistiques LinkedIn", e);
+      continue;
+    }
+    const debutJour = Date.UTC(new Date(c.debut_le).getUTCFullYear(), new Date(c.debut_le).getUTCMonth(), new Date(c.debut_le).getUTCDate());
+    let dernier = 0;
+    for (const j of jours) {
+      const n = Math.floor((Date.parse(`${j.date}T00:00:00Z`) - debutJour) / JOUR_MS) + 1;
+      if (n < 1) continue;
+      dernier = Math.max(dernier, n);
+      await sql.begin(async (tx) => {
+        const [avant] = await tx`select depense_cents::int as d from mkt.metriques where campagne_id = ${c.id} and jour = ${n} for update`;
+        await tx`insert into mkt.metriques (departement_id, campagne_id, jour, impressions, clics, depense_cents, leads, simulation)
+                 values (${c.departement_id}, ${c.id}, ${n}, ${j.impressions}, ${j.clics}, ${j.depense_cents}, ${j.leads}, false)
+                 on conflict (campagne_id, jour) do update set impressions = excluded.impressions, clics = excluded.clics, depense_cents = excluded.depense_cents,
+                                                              leads = excluded.leads, collecte_le = now()`;
+        // Grand livre : seule la part nouvelle de la dépense est passée (les chiffres se consolident).
+        const delta = j.depense_cents - (avant?.d ?? 0);
+        if (delta > 0) {
+          const ref = `campagne:${c.id}:j${n}:${Date.now()}`;
+          for (const [type, motif] of [["consommation", "dépense LinkedIn du jour"], ["liberation", "réservation consommée"]] as const) {
+            await tx`insert into mkt.budget_mouvements (departement_id, approbation_id, canal, type, montant_cents, mois, simulation, reference, motif)
+                     select ${c.departement_id}, ${c.approbation_id}, canal, ${type}, ${delta}, to_char(now(), 'YYYY-MM'), false, ${ref}, ${motif}
+                     from mkt.budget_mouvements where reference = ${`campagne:${c.id}`} and type = 'reservation' limit 1`;
+          }
+        }
+      });
+    }
+    await sql`update mkt.campagnes set derniere_lecture_le = now(), jour_simule = greatest(jour_simule, ${dernier}) where id = ${c.id}`;
+    if (c.statut !== "active") continue;
+    const t = await totaux(sql, c.id);
+    const j = Math.max(1, Math.ceil((Date.now() - new Date(c.debut_le).getTime()) / JOUR_MS));
+    let motif = motifArret(t, c.regles_arret as ReglesArret, j, c.objectif_regie === "LEAD_GENERATION");
+    // Garde-fou : jamais au-delà du montant approuvé (LinkedIn plafonne aussi le groupe à ce montant).
+    if (!motif && c.approuve_cents && t.depense_eur * 100 >= Number(c.approuve_cents)) motif = `budget approuvé atteint (${t.depense_eur} €)`;
+    if (motif) {
+      try { await mettreEnPause(sql, c.id, `règle d'arrêt : ${motif}`, { type: "systeme" }); }
+      catch (e) {
+        console.error("pause LinkedIn", e);
+        await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: `règle d'arrêt déclenchée (${motif}) mais la pause sur LinkedIn a échoué : arrêtez-la dans Campaign Manager` }, sql);
+      }
+      continue;
+    }
+    if (c.fin_le && new Date(c.fin_le).getTime() <= Date.now()) {
+      await sql`update mkt.campagnes set statut = 'terminee', maj_le = now() where id = ${c.id} and statut = 'active'`;
+      await signaler(c.departement_id, "campagne_terminee", { campagne_id: c.id, nom: c.nom, totaux: t, reel: true }, sql);
+    }
+  }
+  return cs.length;
 }
