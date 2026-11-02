@@ -60,3 +60,12 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   ];
   return { etapes, actions };
 }
+
+/** Spécialistes de ces rôles qui préparent leur livrable (pour les onglets encore vides). */
+export async function enPreparation(sql: postgres.Sql | postgres.TransactionSql, dep: string, slugs: string[]): Promise<{ nom: string; etat: string }[]> {
+  const rows = await sql`select distinct on (contexte->>'agent_slug') contexte->>'agent_nom' as nom, statut from mkt.missions
+                         where departement_id = ${dep} and type = 'agent' and contexte->>'agent_slug' in ${sql(slugs)} and statut in ('planned', 'queued', 'running', 'waiting')
+                         order by contexte->>'agent_slug', cree_le desc`;
+  const etat: Record<string, string> = { planned: "prévu", queued: "en attente de son tour", running: "au travail", waiting: "attend une réponse" };
+  return rows.map((r) => ({ nom: String(r.nom), etat: etat[r.statut] ?? r.statut }));
+}

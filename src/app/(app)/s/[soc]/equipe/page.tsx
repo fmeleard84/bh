@@ -11,8 +11,6 @@ import { EtatVide } from "@/components/ui/etat-vide";
 import { StatutMission } from "@/components/mkt/missions";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 import { creerCibleAction } from "../../../mkt-actions";
-import { AVous } from "@/components/mkt/parcours";
-import { parcours } from "@/server/mkt/parcours";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +20,7 @@ export default async function Equipe({ params }: { params: Promise<{ soc: string
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, { agents, propositions, etapes, travailleurs }] = await Promise.all([
+  const [gerer, { agents, propositions }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       agents: await sql`
@@ -33,8 +31,6 @@ export default async function Equipe({ params }: { params: Promise<{ soc: string
         left join mkt.missions m on m.affectation_id = f.id
         where f.departement_id = ${d.id} group by a.slug, a.nom, a.specialite, v.version order by min(f.cree_le)`,
       propositions: await sql`select * from mkt.propositions_cibles where departement_id = ${d.id} order by cree_le desc`,
-      etapes: await parcours(sql, d.id, soc),
-      travailleurs: (await sql`select distinct contexte->>'agent_nom' as nom from mkt.missions where departement_id = ${d.id} and type = 'agent' and statut in ('queued', 'running', 'waiting') and contexte->>'agent_nom' is not null`).map((x) => String(x.nom)),
     })),
   ]);
   const actif = agents.some((a) => (a.missions as { statut: string }[]).some((m) => ["queued", "running", "waiting"].includes(m.statut)));
@@ -45,8 +41,6 @@ export default async function Equipe({ params }: { params: Promise<{ soc: string
         <h1 className="text-3xl font-semibold tracking-tight">Équipe</h1>
         <p className="mt-1 text-text-2">Les spécialistes que le directeur a recrutés dans le catalogue, et ce qu'il leur a confié.</p>
       </header>
-
-      <AVous etapes={etapes.etapes} actions={etapes.actions} travailleurs={travailleurs} />
 
       <p className="text-xs text-muted-foreground">
         Les spécialistes travaillent deux à la fois : <b>En attente de son tour</b> démarre dès qu&apos;un autre a fini, <b>Au travail</b> est en cours.

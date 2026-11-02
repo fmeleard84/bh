@@ -4,6 +4,10 @@ import { requireUser } from "@/server/auth";
 import { societes } from "@/server/societe";
 import { Coque, NavSection } from "../../coque";
 import { NavLien } from "../../nav-lien";
+import { asUser } from "@/server/db";
+import { parcours } from "@/server/mkt/parcours";
+import { AVous } from "@/components/mkt/parcours";
+import { BandeauOnglets } from "@/components/mkt/bandeau-onglets";
 
 /**
  * Dans une entreprise, tout ne concerne qu'elle : sa direction marketing, puis l'équipe
@@ -16,6 +20,11 @@ export default async function SocieteLayout({ children, params }: { children: Re
   const s = toutes.find((x) => x.code === soc);
   if (!s) notFound();
   const base = `/s/${s.code}`;
+  // Ce qui vous attend, ou ce qui est en cours : en tête de chaque onglet de la direction.
+  const etat = s.departement_id ? await asUser(user.id, async (sql) => ({
+    etapes: await parcours(sql, s.departement_id!, s.code),
+    travailleurs: (await sql`select distinct contexte->>'agent_nom' as nom from mkt.missions where departement_id = ${s.departement_id!} and type = 'agent' and statut in ('queued', 'running', 'waiting') and contexte->>'agent_nom' is not null`).map((x) => String(x.nom)),
+  })) : null;
   return (
     <Coque user={user} societes={toutes} courante={s.code} accent={s.accent} nav={<>
       <NavSection titre="Direction marketing">
@@ -41,6 +50,7 @@ export default async function SocieteLayout({ children, params }: { children: Re
         <NavLien href={`${base}/comptes`} prefixe><Building2 /> Comptes</NavLien>
       </NavSection>
     </>}>
+      {etat && <BandeauOnglets base={base}><AVous etapes={etat.etapes.etapes} actions={etat.etapes.actions} travailleurs={etat.travailleurs} /></BandeauOnglets>}
       {children}
     </Coque>
   );

@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { Megaphone } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
+import { enPreparation } from "@/server/mkt/parcours";
+import { sansReferencesInternes } from "@/server/mkt/controles";
 import { departementParSociete, peutGerer } from "@/server/mkt/departements";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +38,7 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
+  const prepa = await asUser(user.id, (sql) => enPreparation(sql, d.id, ["linkedin-ads-expert", "google-ads-expert", "chatgpt-ads-expert"]));
   const [gerer, campagnes] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => {
@@ -51,7 +54,7 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
       })));
     }),
   ]);
-  const actif = campagnes.some((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
+  const actif = prepa.length > 0 || campagnes.some((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
   return (
     <div className="space-y-6">
       <Rafraichir actif={actif} intervalle={5000} />
@@ -59,7 +62,9 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
         <h1 className="text-3xl font-semibold tracking-tight">Campagnes</h1>
         <p className="mt-1 text-text-2">Proposées par les experts des régies (LinkedIn Ads, Google Ads, publicité ChatGPT), selon les moyens retenus par la stratégie. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
       </header>
-      {campagnes.length === 0 && <EtatVide icone={<Megaphone />} titre="Pas encore de campagne" texte="Si la stratégie validée retient une régie publicitaire, le directeur recrute son expert, qui propose ses campagnes ici." />}
+      {campagnes.length === 0 && (prepa.length
+        ? <EtatVide icone={<Megaphone />} titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} prépare sa proposition. Elle apparaîtra ici avec son ciblage, ses textes et son budget : vous n'aurez qu'à approuver ou refuser la dépense. Rien ne sera dépensé sans votre accord.`} />
+        : <EtatVide icone={<Megaphone />} titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />)}
       {campagnes.map((c) => {
         const st = STATUT[c.statut] ?? { l: c.statut, v: "neutre" as const };
         const jours = c.jours as Jour[];
@@ -75,7 +80,7 @@ export default async function Campagnes({ params }: { params: Promise<{ soc: str
                 {c.simulation && <Badge variant="simulation">Simulation</Badge>}
               </div>
               <CardDescription>
-                {c.objectif} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · {c.audience_estimee?.toLocaleString("fr-FR")} {AUDIENCE[c.plateforme] ?? "membres (audience estimée)"} · {c.compte}
+                {sansReferencesInternes(String(c.objectif ?? ""))} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · {c.audience_estimee?.toLocaleString("fr-FR")} {AUDIENCE[c.plateforme] ?? "membres (audience estimée)"} · {c.compte}
                 {c.motif_statut ? ` · ${c.motif_statut}` : ""}
               </CardDescription>
             </CardHeader>

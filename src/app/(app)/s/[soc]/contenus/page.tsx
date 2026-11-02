@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { CalendarDays, Check, FileText, X } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
+import { enPreparation } from "@/server/mkt/parcours";
 import { departementParSociete, peutGerer } from "@/server/mkt/departements";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,7 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, contenus, sujets, connexion] = await Promise.all([
+  const [gerer, contenus, sujets, connexion, prepa] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, (sql) => sql`select * from mkt.contenus where departement_id = ${d.id} order by statut = 'a_valider' desc, canal, cree_le`),
     asUser(user.id, (sql) => sql`select * from mkt.commandes_editoriales where departement_id = ${d.id} and statut <> 'refusee' order by semaine, cree_le`),
@@ -27,6 +28,7 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
           where m.departement_id = ${d.id} and m.contexte->>'agent_slug' = 'editorial-manager' and l.statut = 'accepte' order by l.cree_le desc limit 1) as a_activer,
         (select m.contexte->'redaction'->'etat'->'formats_actifs' from mkt.missions m where m.departement_id = ${d.id} and m.contexte->>'agent_slug' = 'editorial-manager' order by m.cree_le desc limit 1) as formats
       from mkt.connexions x where x.departement_id = ${d.id} and x.fournisseur = 'redaction' limit 1`)[0]),
+    asUser(user.id, (sql) => enPreparation(sql, d.id, ["copywriter", "editorial-manager"])),
   ]);
   const formatsActifs = (connexion?.formats as { format: string; autonomie?: string }[] | null) ?? [];
   const autoPublication = formatsActifs.some((f) => f.format === "article" && f.autonomie === "auto");
@@ -54,13 +56,13 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
                 <ul className="mt-1 list-disc pl-5 text-text-2">{aActiver.map((x) => <li key={x.format}><span className="font-medium">{x.format}</span> : {x.raison}</li>)}</ul>
               </div>
             )}
-            {sujets.length === 0 ? <p className="text-sm text-muted-foreground">Le Responsable éditorial prépare le calendrier.</p>
+            {sujets.length === 0 ? <p className="text-sm text-muted-foreground">{(() => { const r = prepa.find((x) => x.nom === "Responsable éditorial"); return r ? `Le Responsable éditorial prépare le calendrier (${r.etat}). Il apparaîtra ici : vous cocherez les sujets à commander à la Rédaction.` : "Pas de calendrier éditorial pour l'instant."; })()}</p>
               : <CalendrierEditorial sujets={sujets as unknown as Sujet[]} gerer={gerer} autoPublication={autoPublication} />}
           </CardContent>
         </Card>
       )}
       {contenus.length === 0 ? (
-        <EtatVide icone={<FileText />} titre="Pas encore de contenu" texte="Le Copywriter rédige les messages et contenus dès que la stratégie est validée." />
+        <EtatVide icone={<FileText />} titre={prepa.some((x) => x.nom === "Copywriter") ? "Messages en préparation" : "Pas de message à valider"} texte={(() => { const c = prepa.find((x) => x.nom === "Copywriter"); return c ? `Le Copywriter rédige les messages de la stratégie (${c.etat}). Ils apparaîtront ici : vous les validerez ou les refuserez un par un. Valider ne publie rien.` : "Aucun message n'attend votre validation."; })()} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {contenus.map((c) => (
