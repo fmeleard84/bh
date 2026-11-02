@@ -141,7 +141,9 @@ export async function creerCible(societeCode: string, p: Partial<Proposition> & 
   const sql = sysSql();
   const [s] = await sql`select * from hub.societes where code = ${societeCode}`;
   if (!s) throw new Error("Société inconnue.");
-  const [soeur] = await sql`select gabarit, domaines_envoi, quotas, canaux_autorises from hub.lignes where societe_code = ${societeCode} order by maj_le desc limit 1`;
+  // Ce qui tient à la société et à son offre se reprend de sa cible la plus récente : voix, envoi, et ce
+  // que le moteur relève sur les sites (faits propres à l'offre, scan technique).
+  const [soeur] = await sql`select gabarit, domaines_envoi, quotas, canaux_autorises, faits, scan_technique from hub.lignes where societe_code = ${societeCode} order by (faits is not null and faits::text <> '{}') desc, maj_le desc limit 1`;
   const base = `${societeCode}_${versCode(p.nom)}`.slice(0, 40);
   const pris = new Set((await sql`select code from hub.lignes where code like ${base + "%"}`).map((r) => r.code as string));
   let code = base;
@@ -156,6 +158,7 @@ export async function creerCible(societeCode: string, p: Partial<Proposition> & 
       domaines_envoi: soeur?.domaines_envoi ?? [], canaux_autorises: soeur?.canaux_autorises ?? ["email"],
       quotas: tx.json((soeur?.quotas ?? { nouvelles_sequences_jour: 10, emails_jour: 0, invitations_linkedin_jour_par_compte: 15 }) as never),
       proprietaire_id: userId,
+      ...(soeur?.faits && Object.keys(soeur.faits).length ? { faits: tx.json(soeur.faits as never), scan_technique: soeur.scan_technique ?? false } : {}),
     } as never)}`;
     if (Object.keys(x).length) await tx`update hub.lignes set ${tx(json(tx, x) as never)} where code = ${code}`;
     if (!superAdmin) await tx`insert into hub.acces_lignes (utilisateur_id, ligne_code, role) values (${userId}, ${code}, 'responsable')`;
