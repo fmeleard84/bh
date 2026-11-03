@@ -15,6 +15,7 @@ import { queue } from "../src/server/queue";
 import { enqueue } from "../src/server/queue";
 import { identifiantWorker, reconcilier, traiter } from "../src/server/mkt/orchestrateur";
 import { agenda, synchroniserCatalogue } from "../src/server/mkt/executeurs";
+import { reveillerReexamens } from "../src/server/mkt/strategie";
 
 // Directions marketing : l'état des missions est en base ; un travail BullMQ n'est qu'un réveil.
 const WORKER_MKT = identifiantWorker();
@@ -148,6 +149,9 @@ const timer = setInterval(() => battement().catch((e) => console.error("battemen
 // Catalogue des spécialistes : publie les nouvelles versions (une version publiée ne change jamais).
 await synchroniserCatalogue().then((v) => v.length && console.log(`catalogue : ${v.join(", ")} publiés`))
   .catch((e) => console.error(`catalogue non synchronisé : ${(e as Error).message}`));
+
+// Stratégies proposées qui retiennent une régie payante sans mesure : leur directeur les refait.
+await reveillerReexamens().then((n) => n && console.log(`stratégies à réexaminer : ${n}`)).catch((e) => console.error(`réexamen des stratégies : ${(e as Error).message}`));
 
 // Un flux interrompu par un redémarrage reste lisible comme tel au tableau de bord.
 await sysSql()`update hub.runs set statut = 'interrompu', fin_le = now() where statut = 'en_cours'`;

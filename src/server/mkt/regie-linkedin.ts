@@ -126,6 +126,8 @@ const SECTEURS: Record<string, string[]> = {
   "Agences marketing et communication": ["Advertising Services"],
 };
 const ZONES: Record<string, string[]> = { "Antilles-Guyane": ["Guadeloupe", "Martinique", "Guyane"] };
+/** Valeurs de ciblage reconnues d'office (d'autres valeurs sont cherchées telles quelles dans les référentiels LinkedIn). */
+export const VOCABULAIRE_LINKEDIN = () => ({ fonctions: [...Object.keys(FONCTIONS), "Direction générale"], seniorites: Object.keys(SENIORITES), secteurs: Object.keys(SECTEURS), tailles: Object.keys(TAILLES) });
 const TAILLES: Record<string, string> = {
   "1-10": "(2,10)", "11-50": "(11,50)", "51-200": "(51,200)", "201-500": "(201,500)", "501-1000": "(501,1000)",
   "1001-5000": "(1001,5000)", "5001-10000": "(5001,10000)", "10001+": "(10001,",
@@ -313,4 +315,39 @@ export async function statistiques(jeton: string, campagne: string, debut: Date)
     impressions: e.impressions ?? 0, clics: e.clicks ?? 0, depense_cents: Math.round(Number(e.costInLocalCurrency ?? 0) * 100),
     leads: (e.oneClickLeads ?? 0) + (e.externalWebsiteConversions ?? 0),
   })).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+
+// ─── Audience et prix (mesure avant campagne) ─────────────────────────────
+
+/** Valeur Rest.li 2.0 d'un paramètre de requête (objets, listes, URN encodées). */
+export function restli(v: unknown): string {
+  const e = (s: string) => encodeURIComponent(s).replace(/[()',!*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  if (Array.isArray(v)) return `List(${v.map(restli).join(",")})`;
+  if (v && typeof v === "object") return `(${Object.entries(v).map(([k, x]) => `${e(k)}:${restli(x)}`).join(",")})`;
+  return e(String(v));
+}
+
+/** Membres LinkedIn correspondant au ciblage : total (0 sous 300, par discrétion) et actifs. */
+export async function audienceLinkedin(jeton: string, criteres: Record<string, unknown>): Promise<{ total: number; actifs: number }> {
+  const { donnees } = await appel<{ elements?: { total?: number; active?: number }[] }>(jeton, `/audienceCounts?q=targetingCriteriaV2&targetingCriteria=${restli(criteres)}`);
+  const x = donnees.elements?.[0] ?? {};
+  return { total: Number(x.total ?? 0), actifs: Number(x.active ?? 0) };
+}
+
+export interface PrixLinkedin { suggere: number; min: number; max: number; plancher: number | null; devise: string }
+type Montant = { amount?: string; currencyCode?: string };
+
+/** Enchère suggérée par LinkedIn pour ce ciblage (au clic ou aux mille affichages), pour un budget quotidien. */
+export async function prixLinkedin(jeton: string, o: { compte: string; criteres: Record<string, unknown>; objectif: string; enchere: "CPC" | "CPM"; quotidienCentimes: number; devise: string }): Promise<PrixLinkedin | null> {
+  const q = [
+    `account=${restli(urnCompte(o.compte))}`, `bidType=${o.enchere}`, "campaignType=SPONSORED_UPDATES", "matchType=EXACT", "q=criteriaV2",
+    `objectiveType=${o.objectif}`, `optimizationTargetType=${o.enchere === "CPC" ? "NONE" : o.objectif === "LEAD_GENERATION" ? "MAX_LEAD" : "MAX_CLICK"}`,
+    `currency=${o.devise}`, `targetingCriteria=${restli(o.criteres)}`, `dailyBudget=(amount:${(o.quotidienCentimes / 100).toFixed(2)},currencyCode:${o.devise})`,
+  ].join("&");
+  const { donnees } = await appel<{ elements?: { suggestedBid?: { default?: Montant; min?: Montant; max?: Montant }; bidLimits?: { min?: Montant } }[] }>(jeton, `/adBudgetPricing?${q}`);
+  const x = donnees.elements?.[0];
+  if (!x?.suggestedBid?.default?.amount) return null;
+  const n = (m?: Montant) => (m?.amount != null ? Number(m.amount) : null);
+  return { suggere: n(x.suggestedBid.default)!, min: n(x.suggestedBid.min) ?? n(x.suggestedBid.default)!, max: n(x.suggestedBid.max) ?? n(x.suggestedBid.default)!, plancher: n(x.bidLimits?.min), devise: x.suggestedBid.default.currencyCode ?? o.devise };
 }

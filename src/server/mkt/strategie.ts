@@ -8,6 +8,8 @@ import { versionPubliee } from "./catalogue";
 import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
+import type { ValidationCanal } from "./controles-mesures";
+import { annoncer } from "./annonces";
 import { creerMission } from "./orchestrateur";
 
 /**
@@ -28,6 +30,7 @@ export interface DonneesStrategie {
   entonnoir: { objectif_clients: number; echeance: string; taux_contact_demo: number; taux_demo_client: number; cout_par_contact_eur: number;
     demos_par_semaine_max: number; taille_marche_cible: number; bases: string[] };
   budget_mensuel_total_eur: number;
+  validation_canaux_payants?: ValidationCanal[];
   faisabilite: { atteignable: boolean; explication: string };
   plan_tests: { hypothese: string; test: string; critere_succes: string; duree_semaines: number }[];
   planning: { periode: string; actions: string[] }[];
@@ -148,9 +151,42 @@ function annexe(cle: string, contenu: Record<string, unknown>): string {
  * Lance (une fois) la mission de stratégie quand le profil est validé et que l'audit est fini,
  * ou une nouvelle version quand le propriétaire demande des modifications. Appelée par le directeur.
  */
+/** Régies payantes et la mesure qui les justifie. */
+const MESURE_DE: Record<string, { type: string; nom: string }> = { google_ads: { type: "volumes_google", nom: "Google Ads" }, linkedin_ads: { type: "audience_linkedin", nom: "LinkedIn Ads" } };
+
+/** Régies payantes retenues par une stratégie sans mesure de la demande ni jugement (validation_canaux_payants). */
+export async function regiesNonMesurees(sql: Sql | postgres.TransactionSql, s: { contenu: Record<string, unknown>; mission_id: string | null }): Promise<string[]> {
+  const c = s.contenu as { canaux_retenus?: { moyens?: string[] }[]; validation_canaux_payants?: { moyen: string }[] };
+  const payants = [...new Set((c.canaux_retenus ?? []).flatMap((x) => x.moyens ?? []).filter((m) => MESURE_DE[m]))];
+  if (!payants.length) return [];
+  const faites = s.mission_id ? (await sql`select distinct type from mkt.mesures where mission_id = ${s.mission_id}`).map((r) => r.type as string) : [];
+  return payants.filter((m) => !faites.includes(MESURE_DE[m].type) || !(c.validation_canaux_payants ?? []).some((v) => v.moyen === m));
+}
+
+/**
+ * Stratégie proposée (pas encore décidée) qui retient une régie payante sans en avoir mesuré la
+ * demande : le directeur la refait lui-même, avec les mesures, plutôt que de la laisser décider sur
+ * des suppositions. La version reste consultable (« à réexaminer ») ; le propriétaire est prévenu.
+ */
+export async function reexaminerSiNonMesuree(sql: Sql, dep: string): Promise<boolean> {
+  const [s] = await sql`select id, version, contenu, mission_id from mkt.strategies where departement_id = ${dep} and statut = 'proposee' order by version desc limit 1`;
+  if (!s) return false;
+  const manque = await regiesNonMesurees(sql, s as never);
+  if (!manque.length) return false;
+  const noms = manque.map((m) => MESURE_DE[m].nom).join(" et ");
+  await sql.begin(async (tx) => {
+    await tx`update mkt.strategies set statut = 'a_reexaminer' where id = ${s.id} and statut = 'proposee'`;
+    await tx`update mkt.approbations set statut = 'expiree' where objet_id = ${s.id} and type = 'strategie' and statut = 'demandee'`;
+    await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "strategie.a_reexaminer", cibleType: "strategie", cibleId: s.id, metadonnees: { version: s.version, regies: manque } });
+  });
+  await annoncer(sql, dep, `Je refais la stratégie v${s.version} : elle retenait ${noms} sans avoir mesuré la demande. Mes spécialistes mesurent maintenant les volumes de recherche et l'audience réelle, jugent si chaque canal payant est pertinent et suffit pour l'objectif, et proposent d'autres actions sinon. Vous n'avez rien à faire : la nouvelle version vous sera présentée.`, "strategie", "Voir la stratégie");
+  return true;
+}
+
 export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte: string, acteur: { type: "directeur"; id: string }): Promise<string | null> {
   const [p] = await sql`select valide_le from mkt.profils where departement_id = ${dep} and valide_le is not null order by version desc limit 1`;
   if (!p) return null;
+  await reexaminerSiNonMesuree(sql, dep);
   const [actif] = await sql`select 1 from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (actif) return null;
   const [auditEnCours] = await sql`select 1 from mkt.missions where departement_id = ${dep} and type = 'agent' and statut in ('planned', 'queued', 'running', 'waiting')`;
@@ -196,6 +232,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
       `MOYENS À DISPOSITION DE L'ÉQUIPE (identifiants à reprendre dans « moyens ») :\n${texteMoyens(moyens)}`,
       await texteApprentissages(sql, dep),
       derniere?.statut === "modifications_demandees" && derniere.commentaire_proprietaire ? `DEMANDE DU PROPRIÉTAIRE sur la version ${derniere.version} : ${derniere.commentaire_proprietaire}` : "",
+      derniere?.statut === "a_reexaminer" ? `RÉEXAMEN DE LA VERSION ${derniere.version} (décidé par le directeur) : elle retenait une régie payante sans mesure de la demande. Mesure chaque régie payante envisagée (volumes_recherche, audience_linkedin), juge-la dans « validation_canaux_payants », écarte celles qui ne touchent pas les acheteurs, et refais l'entonnoir et les canaux sur ces chiffres.` : "",
       ...audits.map((a) => annexe(a.cle, a.contenu)),
     ].filter(Boolean).join("\n\n"),
   };
@@ -314,4 +351,17 @@ export async function reserverBudget(tx: postgres.TransactionSql, o: { departeme
   }
   await tx`insert into mkt.budget_mouvements (departement_id, approbation_id, canal, type, montant_cents, mois, simulation, reference, motif)
            values (${o.departementId}, ${o.approbationId}, ${o.canal}, 'reservation', ${o.montantCents}, ${mois}, ${o.simulation}, ${o.reference}, 'réservation avant dépense')`;
+}
+
+/** Au démarrage : chaque direction dont la stratégie proposée retient une régie payante non mesurée est réveillée (son directeur la refait). */
+export async function reveillerReexamens(sql: Sql = sysSql()): Promise<number> {
+  const ss = await sql`select s.departement_id, s.contenu, s.mission_id from mkt.strategies s
+                       where s.statut = 'proposee' and s.version = (select max(version) from mkt.strategies x where x.departement_id = s.departement_id)`;
+  let n = 0;
+  for (const s of ss) {
+    if (!(await regiesNonMesurees(sql, s as never)).length) continue;
+    await signaler(s.departement_id as string, "regles_canaux_payants", {}, sql);
+    n++;
+  }
+  return n;
 }

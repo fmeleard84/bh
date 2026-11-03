@@ -131,6 +131,13 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
               <CardDescription>
                 {sansReferencesInternes(String(c.objectif ?? ""))} · {eur(Number(c.budget_quotidien_cents))}/jour × {c.duree_jours} jours = {eur(total)} · {c.audience_estimee?.toLocaleString("fr-FR")} {AUDIENCE[c.plateforme] ?? "membres (audience estimée)"} · {c.compte}
                 {c.motif_statut ? ` · ${c.motif_statut}` : ""}
+                {c.estimation && (
+                  <span className="mt-1 block text-xs">
+                    Estimation mesurée : {c.estimation.recherches_mois != null ? `${Number(c.estimation.recherches_mois).toLocaleString("fr-FR")} recherches/mois` : c.estimation.audience ? `${Number(c.estimation.audience).toLocaleString("fr-FR")} membres` : ""}
+                    {(c.estimation.cpc_moyen_eur ?? c.estimation.cpc_eur) ? ` · clic ≈ ${Number(c.estimation.cpc_moyen_eur ?? c.estimation.cpc_eur).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : ""}
+                    {c.estimation.clics_mois != null ? ` · ${c.estimation.clics_mois} clics et ${c.estimation.leads_mois} leads attendus par mois` : ""}
+                  </span>
+                )}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 text-sm">

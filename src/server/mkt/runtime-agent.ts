@@ -10,6 +10,7 @@ import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
+import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
 import { controlerStrategie, montantMensuel, proposerStrategie, type DonneesStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondCanal, proposerCampagnes } from "./campagnes";
@@ -160,10 +161,14 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       // (sauf vérification faite par le runtime lui-même).
       if ((!systeme && !accordes.includes(nom)) || !outil(nom)) return { sortie: `Erreur : outil « ${nom} » non autorisé pour cette mission.` };
       try {
-        const r = await outil(nom)!.executer(args);
-        if (r.sources?.length) {
+        const r = await outil(nom)!.executer(args, { departementId: m.departement_id, missionId: m.id });
+        if (r.sources?.length || r.mesure) {
           await accesAgent(m.departement_id, async (tx) => {
-            for (const s of r.sources!) {
+            if (r.mesure) {
+              await tx`insert into mkt.mesures (departement_id, mission_id, type, statut, entree, resultat)
+                       values (${m.departement_id}, ${m.id}, ${r.mesure.type}, ${r.mesure.statut}, ${tx.json(r.mesure.entree as never)}, ${tx.json(r.mesure.resultat as never)})`;
+            }
+            for (const s of r.sources ?? []) {
               await tx`insert into mkt.sources (departement_id, mission_id, url, titre, outil, texte, empreinte)
                        values (${m.departement_id}, ${m.id}, ${s.url}, ${s.titre ?? null}, ${nom}, ${s.texte.slice(0, 20000)},
                                ${createHash("sha256").update(s.texte).digest("hex")})`;
@@ -208,6 +213,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const internes = ((m.contexte.sources_internes as string[] | undefined) ?? []);
   const sourcesLues = async () => [...internes, ...(await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string)];
   let lues = await sourcesLues();
+  // Mesures de marché faites par les outils pendant la mission : preuves vérifiées par les contrôles.
+  const mesures = (await sql`select type, statut, entree, resultat from mkt.mesures where mission_id = ${m.id} order by cree_le`) as unknown as MesureEnregistree[];
   // Contrôles communs, plus ceux propres à l'agent (stratégie : entonnoir recalculé par le code).
   const budgetAnnonce = montantMensuel((profil?.budget as { texte?: string } | undefined)?.texte);
   // Corpus des sources (pages lues, sources internes, profil) : un chiffre d'un contenu doit s'y trouver.
@@ -222,7 +229,9 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const controlerTout = (l: Livrable, ls: string[]): ResultatControle => {
     const c = controler(l, ls);
     if (regie) {
-      const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null, regie)];
+      const plans = (l.donnees?.campagnes as never[] | undefined) ?? [];
+      const mesurees = regie === "google_ads" ? controlerPlanGoogle(plans, mesures) : regie === "linkedin_ads" ? controlerPlanLinkedin(plans, mesures) : [];
+      const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null, regie), ...mesurees];
       return { ...c, ok: problemes.length === 0, problemes };
     }
     if (v.slug === "performance-analyst") {
@@ -242,7 +251,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     if (v.slug !== "marketing-strategist") return c;
     const st = controlerStrategie(l, budgetAnnonce);
     const moyens = (m.contexte as { moyens?: Moyen[] }).moyens;
-    const problemes = [...c.problemes, ...st.problemes, ...(moyens ? controlerMoyens((l.donnees as unknown as DonneesStrategie).canaux_retenus ?? [], moyens) : [])];
+    const problemes = [...c.problemes, ...st.problemes, ...(moyens ? controlerMoyens((l.donnees as unknown as DonneesStrategie).canaux_retenus ?? [], moyens) : []),
+      ...controlerValidationCanaux(l.donnees as never, mesures)];
     return { ...c, ok: problemes.length === 0, problemes, calculs: st.calculs };
   };
   const annexes: string[] = [];

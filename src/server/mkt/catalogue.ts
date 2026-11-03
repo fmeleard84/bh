@@ -42,10 +42,10 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "market-researcher", version: "1.3.0", nom: "Market Researcher", categorie: "Audit",
+    slug: "market-researcher", version: "1.4.0", nom: "Market Researcher", categorie: "Audit",
     specialite: "Taille et structure du marché, segments, tendances, facteurs d'achat",
     competences: ["dimensionnement SIRENE", "demande Google mesurée", "veille sectorielle sourcée", "segmentation"],
-    outils: ["compter_entreprises", "volumes_recherche", "recherche_web", "lire_page"],
+    outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
     donnees: obj({
       segments: arr(obj({ nom: T(120), description: S, taille: T(120), base_taille: S }), 6),
       tendances: arr(S), facteurs_achat: arr(S),
@@ -66,10 +66,10 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.4.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.5.0", nom: "Marketing Strategist", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
-    outils: ["volumes_recherche", "recherche_web", "lire_page"],
+    outils: ["volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
     donnees: obj({
       segments_prioritaires: arr(obj({ segment: T(160), pourquoi: S }), 4),
       positionnement: T(600),
@@ -81,12 +81,18 @@ export const CATALOGUE: DefinitionAgent[] = [
         demos_par_semaine_max: N, taille_marche_cible: N, bases: arr(S, 6),
       }),
       budget_mensuel_total_eur: N,
+      // Chaque régie payante envisagée (retenue ou écartée) : mesurée, puis jugée.
+      validation_canaux_payants: arr(obj({
+        moyen: { type: "string", enum: ["google_ads", "linkedin_ads", "chatgpt_ads"] },
+        mesure: T(400), demande_mesuree: N, pertinent: { type: "boolean" }, suffit_objectif: { type: "boolean" },
+        resultats_attendus_mois: obj({ leads: N, rendez_vous: N, cout_par_lead_eur: N }), verdict: T(600),
+      }), 3),
       faisabilite: obj({ atteignable: { type: "boolean" }, explication: T(600) }),
       plan_tests: arr(obj({ hypothese: S, test: S, critere_succes: S, duree_semaines: N }), 4),
       planning: arr(obj({ periode: T(60), actions: arr(S, 4) }), 4),
       risques: arr(S, 5),
     }),
-    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 4, min_lectures: 0 },
+    plafonds: { pas: 50, jetons: 350_000, duree_s: 2100, tours_outils: 7, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
   {
@@ -117,10 +123,10 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "linkedin-ads-expert", version: "1.1.0", nom: "LinkedIn Ads Expert", categorie: "Publicité",
+    slug: "linkedin-ads-expert", version: "1.2.0", nom: "LinkedIn Ads Expert", categorie: "Publicité",
     specialite: "Campagnes LinkedIn Ads : ciblage par facettes, créations, budget dans le plafond du canal, règles d'arrêt",
     competences: ["ciblage B2B", "génération de leads", "règles d'arrêt", "tests de créations"],
-    outils: ["lire_page"],
+    outils: ["audience_linkedin", "lire_page"],
     donnees: obj({
       campagnes: arr(obj({
         nom: T(80), objectif: T(60),
@@ -128,15 +134,16 @@ export const CATALOGUE: DefinitionAgent[] = [
         budget_quotidien_eur: N, duree_jours: N,
         creations: arr(obj({ titre: T(120), texte: T(500), appel_action: T(60) }), 3),
         regles_arret: obj({ cout_par_lead_max_eur: N, depense_max_eur: N, ctr_min_pct: N }),
+        estimation: obj({ audience: N, cpc_eur: N, clics_mois: N, leads_mois: N }),
       }), 2),
       hypotheses: arr(S, 5),
       plafond_compte_mensuel_eur: N,
     }),
-    plafonds: { pas: 30, jetons: 250_000, duree_s: 1500, tours_outils: 2, min_lectures: 0 },
+    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 6, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "google-ads-expert", version: "1.2.0", nom: "Google Ads Expert", categorie: "Publicité",
+    slug: "google-ads-expert", version: "1.3.0", nom: "Google Ads Expert", categorie: "Publicité",
     specialite: "Campagnes Google Ads sur le réseau de recherche : intention, mots-clés et négatifs, annonces responsives, plafond du canal, règles d'arrêt",
     competences: ["mots-clés d'intention", "annonces responsives", "qualification des leads", "règles d'arrêt"],
     outils: ["volumes_recherche", "lire_page", "lire_site"],
@@ -148,11 +155,12 @@ export const CATALOGUE: DefinitionAgent[] = [
         creations: arr(obj({ titres: arr(T(30), 15), descriptions: arr(T(90), 4), url_finale: T(200) }), 2),
         cible_qualification: obj({ secteurs: arr(T(60), 6), tailles: arr(T(12), 6), fonctions: arr(T(40), 6) }),
         regles_arret: obj({ cout_par_lead_max_eur: N, depense_max_eur: N, ctr_min_pct: N }),
+        estimation: obj({ recherches_mois: N, cpc_moyen_eur: N, clics_mois: N, leads_mois: N }),
       }), 2),
       hypotheses: arr(S, 5),
       plafond_compte_mensuel_eur: N,
     }),
-    plafonds: { pas: 30, jetons: 250_000, duree_s: 1500, tours_outils: 3, min_lectures: 0 },
+    plafonds: { pas: 40, jetons: 300_000, duree_s: 1800, tours_outils: 6, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
   {

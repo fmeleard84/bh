@@ -1,3 +1,4 @@
+import { brancherMesuresFactices, outilsMesurant } from "./mesures-factices";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
 import { creerDepartement } from "../src/server/mkt/departements";
@@ -63,7 +64,7 @@ describe.skipIf(!ADMIN_URL)("mkt : campagne LinkedIn de bout en bout, en simulat
       else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 1, modele: "faux" };
     },
-    async outils() { return { message: { role: "assistant", content: "Fini." }, jetons: 1, modele: "faux" }; },
+    outils: outilsMesurant((n) => (n === "audience_linkedin" ? { ...plan().ciblage, budget_mensuel_eur: 300 } : null)),
   };
   const vider = async () => { for (let i = 0; i < 40 && (await traiter("w", b.sql)); i++); };
 
@@ -72,6 +73,7 @@ describe.skipIf(!ADMIN_URL)("mkt : campagne LinkedIn de bout en bout, en simulat
     process.env.MKT_RAPPORT_HEURES = "1";
     brancherReveil(async () => {});
     brancherLLM(fauxLLM);
+    brancherMesuresFactices();
     b = await creerBaseTest();
     brancherConnexions({ proprietaire: () => b.sql, agent: (d, fn) => b.commeAgent(d, fn) });
     brancherConnexionDirecteur(() => b.sql);

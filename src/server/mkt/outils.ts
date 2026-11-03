@@ -7,6 +7,9 @@ import { libelle } from "../naf";
 import { ErreurDefinitive } from "./orchestrateur";
 import type { DefOutil } from "./llm";
 import { mesurerVolumes, texteMesure } from "./volumes-recherche";
+import { mesurerAudienceLinkedin, texteMesureLinkedin } from "./audiences-linkedin";
+import { VOCABULAIRE_LINKEDIN } from "./regie-linkedin";
+import { sysSql } from "../db";
 
 /**
  * Outils réels des agents (Tool Registry). Chaque outil déclare son schéma ; le runtime
@@ -15,12 +18,16 @@ import { mesurerVolumes, texteMesure } from "./volumes-recherche";
  * sont que des pistes à lire.
  */
 export interface PageSource { url: string; titre?: string; texte: string }
-export interface ResultatOutil { texte: string; sources?: PageSource[] }
+/** Mesure de marché rendue par un outil : gardée par mission (preuve vérifiée par les contrôles). */
+export interface MesureOutil { type: "volumes_google" | "audience_linkedin"; statut: string; entree: Record<string, unknown>; resultat: unknown }
+export interface ResultatOutil { texte: string; sources?: PageSource[]; mesure?: MesureOutil }
+/** Contexte d'exécution : la direction et la mission qui appellent l'outil. */
+export interface ContexteOutil { departementId?: string; missionId?: string }
 export interface Outil {
   nom: string;
   description: string;
   parametres: object;
-  executer(args: Record<string, unknown>): Promise<ResultatOutil>;
+  executer(args: Record<string, unknown>, ctx?: ContexteOutil): Promise<ResultatOutil>;
 }
 
 const S = { type: "string" };
@@ -117,12 +124,32 @@ const OUTILS: Outil[] = [
     nom: "volumes_recherche",
     description: "Mesure, par zone, combien de personnes cherchent chaque mot-clé sur Google chaque mois (planificateur de mots clés Google, 12 derniers mois), le prix d'un clic, des idées de mots voisins, puis l'entonnoir mensuel pour le budget donné : clics, leads, rendez-vous, clients, coût par lead. Sert à décider si Google Ads vaut la peine avant d'y mettre de l'argent. Mots-clés en français, tels que les clients les tapent ; zones : France, Guadeloupe, Martinique, La Réunion…",
     parametres: obj({ mots: { type: "array", items: S, maxItems: 30 }, zones: { type: "array", items: S, maxItems: 5 }, budget_mensuel_eur: { type: "number" } }),
-    async executer(a) {
-      const m = await mesurerVolumes({ mots: (a.mots as string[]) ?? [], zones: (a.zones as string[]) ?? [], budget_mensuel_eur: Number(a.budget_mensuel_eur) || 0 });
+    async executer(a, ctx) {
+      const entree = { mots: (a.mots as string[]) ?? [], zones: (a.zones as string[]) ?? [], budget_mensuel_eur: Number(a.budget_mensuel_eur) || 0 };
+      const m = await mesurerVolumes(entree, sysSql(), ctx?.departementId);
       const texte = texteMesure(m);
-      if (m.statut !== "mesure") return { texte };
+      const mesure: MesureOutil = { type: "volumes_google", statut: m.statut, entree, resultat: m };
+      if (m.statut !== "mesure") return { texte, mesure };
       const url = "https://ads.google.com/aw/keywordplanner/home";
-      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: [{ url, titre: `Planificateur de mots clés Google (${m.le}) : ${m.zones.map((z) => z.zone).join(", ")}`, texte }] };
+      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: [{ url, titre: `Planificateur de mots clés Google (${m.le}) : ${m.zones.map((z) => z.zone).join(", ")}`, texte }], mesure };
+    },
+  },
+  {
+    nom: "audience_linkedin",
+    description: `Mesure chez LinkedIn, pour un ciblage, combien de membres correspondent (moins de 300 : LinkedIn refuse de diffuser), le prix suggéré du clic et des mille affichages, puis l'entonnoir mensuel pour le budget donné : affichages, clics, leads, rendez-vous, clients, coût par lead. Sert à décider si LinkedIn vaut la peine et à régler le ciblage avant d'y mettre de l'argent. Valeurs reconnues : fonctions ${VOCABULAIRE_LINKEDIN().fonctions.join(", ")} ; séniorités ${VOCABULAIRE_LINKEDIN().seniorites.join(", ")} ; secteurs ${VOCABULAIRE_LINKEDIN().secteurs.join(", ")} (ou le nom anglais d'un secteur LinkedIn) ; tailles ${VOCABULAIRE_LINKEDIN().tailles.join(", ")} ; zones France, Guadeloupe, Martinique, La Réunion, une région… Objectif : WEBSITE_VISIT (visites du site) ou LEAD_GENERATION (formulaire LinkedIn).`,
+    parametres: obj({
+      zones: { type: "array", items: S, maxItems: 6 }, fonctions: { type: "array", items: S, maxItems: 8 }, seniorites: { type: "array", items: S, maxItems: 6 },
+      secteurs: { type: "array", items: S, maxItems: 8 }, tailles: { type: "array", items: S, maxItems: 8 }, objectif: { type: "string", enum: ["WEBSITE_VISIT", "LEAD_GENERATION"] }, budget_mensuel_eur: { type: "number" },
+    }, ["zones", "budget_mensuel_eur"]),
+    async executer(a, ctx) {
+      const l = (k: string) => ((a[k] as string[] | undefined) ?? []).map(String).filter(Boolean);
+      const entree = { ciblage: { zones: l("zones"), fonctions: l("fonctions"), seniorites: l("seniorites"), secteurs: l("secteurs"), tailles: l("tailles") }, objectif: String(a.objectif ?? "WEBSITE_VISIT"), budget_mensuel_eur: Number(a.budget_mensuel_eur) || 0 };
+      const m = await mesurerAudienceLinkedin(entree, sysSql(), ctx?.departementId);
+      const texte = texteMesureLinkedin(m);
+      const mesure: MesureOutil = { type: "audience_linkedin", statut: m.statut, entree, resultat: m };
+      if (m.statut !== "mesure") return { texte, mesure };
+      const url = "https://www.linkedin.com/campaignmanager/";
+      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: [{ url, titre: `Audience LinkedIn (${m.le})`, texte }], mesure };
     },
   },
 ];

@@ -1,3 +1,4 @@
+import { brancherMesuresFactices, outilsMesurant } from "./mesures-factices";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
 import { creerDepartement } from "../src/server/mkt/departements";
@@ -88,7 +89,7 @@ describe.skipIf(!ADMIN_URL)("mkt : la stratégie retient Google Ads et la public
       } else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 1, modele: "faux" };
     },
-    async outils() { return { message: { role: "assistant", content: "Fini." }, jetons: 1, modele: "faux" }; },
+    outils: outilsMesurant((n) => (n === "volumes_recherche" ? { mots: (planGoogle().ciblage.mots_cles as { texte: string }[]).map((m) => m.texte), zones: ["France"], budget_mensuel_eur: 300 } : null)),
   };
   const vider = async () => { for (let i = 0; i < 60 && (await traiter("w", b.sql)); i++); };
 
@@ -96,6 +97,7 @@ describe.skipIf(!ADMIN_URL)("mkt : la stratégie retient Google Ads et la public
     process.env.MKT_SIM_MINUTES_PAR_JOUR = "0";
     brancherReveil(async () => {});
     brancherLLM(fauxLLM);
+    brancherMesuresFactices();
     brancherRedaction(clientSimule());
     b = await creerBaseTest();
     brancherConnexions({ proprietaire: () => b.sql, agent: (d, fn) => b.commeAgent(d, fn) });

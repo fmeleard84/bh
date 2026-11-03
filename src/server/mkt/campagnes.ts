@@ -103,10 +103,10 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
       // La cible de qualification (Google, ChatGPT) voyage avec le ciblage : c'est elle qui juge les leads.
       const ciblage = c.cible_qualification ? { ...c.ciblage, cible_qualification: c.cible_qualification } : c.ciblage;
       await tx`insert into mkt.campagnes (departement_id, connexion_id, mission_id, approbation_id, plateforme, nom, objectif, ciblage, creations, regles_arret,
-                                          budget_quotidien_cents, duree_jours, audience_estimee, simulation, objectif_regie)
+                                          budget_quotidien_cents, duree_jours, audience_estimee, simulation, objectif_regie, estimation)
                values (${dep}, ${cx.id}, ${m.id}, ${a.id}, ${idPlateforme}, ${c.nom}, ${c.objectif}, ${tx.json(ciblage as never)}, ${tx.json(c.creations as never)},
-                       ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${P.audience(c)}, ${!reel},
-                       ${reel ? OBJECTIF_REEL[idPlateforme] : null})`;
+                       ${tx.json(c.regles_arret as never)}, ${Math.round(c.budget_quotidien_eur * 100)}, ${c.duree_jours}, ${Number(c.estimation?.audience) || P.audience(c)}, ${!reel},
+                       ${reel ? OBJECTIF_REEL[idPlateforme] : null}, ${c.estimation ? tx.json(c.estimation as never) : null})`;
     }
     await journaliser(tx, { departementId: dep, acteurType: "directeur", action: "campagnes.proposees", metadonnees: { nombre: plans.length, plateforme: idPlateforme, mode } });
   });

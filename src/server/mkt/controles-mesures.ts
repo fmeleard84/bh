@@ -1,0 +1,120 @@
+import type { MesureLinkedin } from "./audiences-linkedin";
+import type { Mesure } from "./volumes-recherche";
+import { HYPOTHESES } from "./volumes-recherche";
+
+/**
+ * Contrôles fondés sur les mesures de marché faites pendant la mission (mkt.mesures) : une régie
+ * payante n'est retenue qu'après avoir été mesurée et jugée ; une campagne n'est proposée qu'avec des
+ * mots-clés ou un ciblage mesurés, une estimation qui ne dépasse pas la mesure, et un budget que le
+ * marché peut absorber. Une mesure indisponible (accès refusé) ne bloque pas : elle doit être dite.
+ */
+export interface MesureEnregistree { type: "volumes_google" | "audience_linkedin"; statut: string; entree: Record<string, unknown>; resultat: unknown }
+
+const OUTIL: Record<string, { type: MesureEnregistree["type"]; outil: string; nom: string }> = {
+  google_ads: { type: "volumes_google", outil: "volumes_recherche", nom: "Google Ads" },
+  linkedin_ads: { type: "audience_linkedin", outil: "audience_linkedin", nom: "LinkedIn Ads" },
+};
+
+const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const cleMot = (m: string) => norm(m).replace(/\b(\w+?)s\b/g, "$1");
+const reussies = <T>(ms: MesureEnregistree[], type: MesureEnregistree["type"]) => ms.filter((m) => m.type === type && m.statut === "mesure").map((m) => m.resultat as T);
+
+export interface ValidationCanal {
+  moyen: string; mesure: string; demande_mesuree: number; pertinent: boolean; suffit_objectif: boolean;
+  resultats_attendus_mois?: { leads: number; rendez_vous: number; cout_par_lead_eur: number }; verdict: string;
+}
+
+/** Plus forte demande mesurée pour une régie : recherches par mois (toutes zones) ou membres LinkedIn. */
+function demandeMax(moyen: string, ms: MesureEnregistree[]): number {
+  if (moyen === "google_ads") return Math.max(0, ...reussies<Extract<Mesure, { statut: "mesure" }>>(ms, "volumes_google")
+    .map((m) => m.zones.reduce((a, z) => a + z.demandes.reduce((b, d) => b + d.recherches_mois, 0) + z.idees.reduce((b, d) => b + d.recherches_mois, 0), 0)));
+  return Math.max(0, ...reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin").map((m) => m.total));
+}
+
+/** Stratégie : chaque régie payante retenue est mesurée, jugée pertinente, et complétée si elle ne suffit pas. */
+export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string; moyens?: string[] }[]; validation_canaux_payants?: ValidationCanal[] }, ms: MesureEnregistree[]): string[] {
+  const problemes: string[] = [];
+  const canaux = d.canaux_retenus ?? [];
+  const validations = d.validation_canaux_payants ?? [];
+  for (const [moyen, o] of Object.entries(OUTIL)) {
+    const retenus = canaux.filter((c) => c.moyens?.includes(moyen));
+    const v = validations.find((x) => x.moyen === moyen);
+    if (!retenus.length) {
+      if (v?.pertinent && v.demande_mesuree > demandeMax(moyen, ms) * 1.05 + 10) problemes.push(`${o.nom} : demande annoncée (${v.demande_mesuree}) au-delà de la mesure (${demandeMax(moyen, ms)}).`);
+      continue;
+    }
+    const faites = ms.filter((m) => m.type === o.type);
+    if (!faites.length) { problemes.push(`${o.nom} retenu sans mesure : appelle ${o.outil} (acheteurs de l'offre, zones, budget du canal) avant de le retenir, puis juge-le dans « validation_canaux_payants ».`); continue; }
+    if (!v) { problemes.push(`${o.nom} retenu : ajoute sa ligne dans « validation_canaux_payants » (mesure, demande d'acheteurs mesurée, pertinent, suffit pour l'objectif, verdict).`); continue; }
+    const mesuree = faites.some((m) => m.statut === "mesure");
+    if (!mesuree && !/indisponible|non mesur|pas mesur|en attente/i.test(v.verdict)) problemes.push(`${o.nom} : la mesure était indisponible ; dis-le dans le verdict et limite le canal à un test court et plafonné.`);
+    if (v.pertinent === false) problemes.push(`${o.nom} jugé non pertinent dans ta validation, mais retenu dans les canaux : écarte-le (dans canaux_ecartes, avec les chiffres mesurés) et reporte son budget.`);
+    if (mesuree && v.demande_mesuree > demandeMax(moyen, ms) * 1.05 + 10) problemes.push(`${o.nom} : demande d'acheteurs annoncée (${v.demande_mesuree}) au-delà de ce qui a été mesuré (${demandeMax(moyen, ms)}) ; reprends le chiffre de la mesure.`);
+    if (v.suffit_objectif === false && canaux.length <= retenus.length) problemes.push(`${o.nom} ne suffit pas à atteindre l'objectif selon ta validation : propose une ou d'autres actions (autre canal, prospection directe…) qui comblent l'écart, chiffrées.`);
+  }
+  return problemes;
+}
+
+interface PlanGoogle { nom: string; budget_quotidien_eur: number; duree_jours: number; ciblage: { mots_cles: { texte: string }[] }; estimation?: { recherches_mois: number; cpc_moyen_eur: number; clics_mois: number; leads_mois: number } }
+interface PlanLinkedin { nom: string; budget_quotidien_eur: number; duree_jours: number; ciblage: { zones?: string[]; fonctions?: string[]; seniorites?: string[]; secteurs?: string[]; tailles?: string[] }; estimation?: { audience: number; cpc_eur: number; clics_mois: number; leads_mois: number } }
+
+/** Plan Google Ads : mots-clés mesurés et cherchés, estimation dans la mesure, budget absorbable. */
+export function controlerPlanGoogle(plans: PlanGoogle[], ms: MesureEnregistree[]): string[] {
+  const faites = ms.filter((m) => m.type === "volumes_google");
+  if (!faites.length) return ["Mots-clés non mesurés : appelle volumes_recherche sur tes mots-clés candidats (zones de la campagne, plafond du canal) et choisis-les sur ces chiffres."];
+  const mesures = reussies<Extract<Mesure, { statut: "mesure" }>>(ms, "volumes_google");
+  if (!mesures.length) return []; // mesure indisponible : les hypothèses le disent, la campagne reste un test plafonné
+  const vol = new Map<string, { n: number; cpc: number | null }>();
+  for (const m of mesures) for (const z of m.zones) for (const d of [...z.demandes, ...z.idees]) {
+    const cpc = d.cpc_bas_eur != null || d.cpc_haut_eur != null ? ((d.cpc_bas_eur ?? d.cpc_haut_eur)! + (d.cpc_haut_eur ?? d.cpc_bas_eur)!) / 2 : null;
+    for (const k of [d.mot, ...d.variantes].map(cleMot)) {
+      const p = vol.get(k);
+      vol.set(k, { n: (p?.n ?? 0) + d.recherches_mois, cpc: p?.cpc ?? cpc }); // zones additionnées
+    }
+  }
+  const problemes: string[] = [];
+  for (const c of plans) {
+    let recherches = 0, poids = 0, cout = 0;
+    for (const k of c.ciblage?.mots_cles ?? []) {
+      const v = vol.get(cleMot(k.texte));
+      if (!v) problemes.push(`Campagne « ${c.nom} » : mot-clé « ${k.texte} » non mesuré ; mesure-le avec volumes_recherche ou retire-le.`);
+      else if (v.n === 0) problemes.push(`Campagne « ${c.nom} » : « ${k.texte} » n'a aucune recherche mesurée ; retire-le.`);
+      else { recherches += v.n; if (v.cpc !== null) { poids += v.n; cout += v.n * v.cpc; } }
+    }
+    const cpc = poids ? cout / poids : null;
+    if (c.estimation && c.estimation.recherches_mois > recherches * 1.1 + 10) problemes.push(`Campagne « ${c.nom} » : estimation de ${c.estimation.recherches_mois} recherches par mois, la mesure de ses mots-clés en donne ${recherches}.`);
+    const absorbable = cpc !== null ? recherches * HYPOTHESES.part_visible * HYPOTHESES.taux_clic * cpc : null;
+    const mensuel = c.budget_quotidien_eur * Math.min(c.duree_jours, 30);
+    if (absorbable !== null && mensuel > Math.max(absorbable * 1.5, 30)) {
+      problemes.push(`Campagne « ${c.nom} » : ${Math.round(mensuel)} € par mois, alors que les recherches mesurées de ses mots-clés (${recherches} par mois, clic ≈ ${cpc!.toFixed(2)} €) n'en absorbent qu'environ ${Math.round(absorbable)} € ; réduis le budget à ce niveau ou ajoute des mots-clés mesurés.`);
+    }
+  }
+  return problemes;
+}
+
+const memes = (a: string[] = [], b: string[] = []) => { const x = new Set(a.map(norm)), y = new Set(b.map(norm)); return x.size === y.size && [...x].every((v) => y.has(v)); };
+
+/** Plan LinkedIn Ads : chaque ciblage exact mesuré, au moins 300 membres, estimation dans la mesure. */
+export function controlerPlanLinkedin(plans: PlanLinkedin[], ms: MesureEnregistree[]): string[] {
+  const faites = ms.filter((m) => m.type === "audience_linkedin");
+  if (!faites.length) return ["Ciblage non mesuré : appelle audience_linkedin sur le ciblage de chaque campagne (avec son budget mensuel) et règle-le sur ces chiffres."];
+  const mesures = reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin");
+  if (!mesures.length) return [];
+  const problemes: string[] = [];
+  for (const c of plans) {
+    const g = c.ciblage ?? {};
+    const m = [...mesures].reverse().find((x) => (["zones", "fonctions", "seniorites", "secteurs", "tailles"] as const).every((k) => memes(x.ciblage[k], g[k])));
+    if (!m) { problemes.push(`Campagne « ${c.nom} » : ce ciblage exact n'a pas été mesuré ; appelle audience_linkedin avec ses zones, fonctions, séniorités, secteurs et tailles.`); continue; }
+    if (m.total < 300) problemes.push(`Campagne « ${c.nom} » : moins de 300 membres mesurés, LinkedIn ne diffusera pas ; élargis le ciblage.`);
+    if (c.estimation && c.estimation.audience > m.total * 1.05 + 10) problemes.push(`Campagne « ${c.nom} » : audience estimée ${c.estimation.audience}, mesurée ${m.total} ; reprends la mesure.`);
+  }
+  return problemes;
+}
+
+/** Audience mesurée du ciblage exact d'une campagne LinkedIn (sinon null). */
+export function audienceMesuree(c: PlanLinkedin, ms: MesureEnregistree[]): number | null {
+  const g = c.ciblage ?? {};
+  const m = [...reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin")].reverse()
+    .find((x) => (["zones", "fonctions", "seniorites", "secteurs", "tailles"] as const).every((k) => memes(x.ciblage[k], g[k])));
+  return m ? m.total : null;
+}

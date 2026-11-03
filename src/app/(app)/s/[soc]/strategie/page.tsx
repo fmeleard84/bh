@@ -10,6 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { EtatVide } from "@/components/ui/etat-vide";
 import { DecisionStrategie } from "@/components/mkt/decision-strategie";
 import { Rafraichir } from "@/components/mkt/rafraichir";
+import { CanauxPayants, type MesureAffichee } from "@/components/mkt/canaux-payants";
+import type { ValidationCanal } from "@/server/mkt/controles-mesures";
 
 const NOM_MOYEN: Record<string, string> = { prospection_directe: "prospection BH", messages: "messages", redaction: "Rédaction", linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "Publicité ChatGPT", linkedin_organique: "LinkedIn organique" };
 
@@ -18,7 +20,7 @@ export const dynamic = "force-dynamic";
 const STATUT: Record<string, { libelle: string; variant: "alerte" | "succes" | "danger" | "info" | "neutre" }> = {
   proposee: { libelle: "à valider", variant: "alerte" }, validee: { libelle: "validée", variant: "succes" },
   refusee: { libelle: "refusée", variant: "danger" }, modifications_demandees: { libelle: "modifications demandées", variant: "info" },
-  remplacee: { libelle: "remplacée", variant: "neutre" },
+  remplacee: { libelle: "remplacée", variant: "neutre" }, a_reexaminer: { libelle: "refaite par le directeur", variant: "info" },
 };
 const eur = (n: number) => `${Math.round(n).toLocaleString("fr-FR")} €`;
 const pct = (n: number) => `${Math.round(n * 1000) / 10} %`;
@@ -32,13 +34,15 @@ export default async function StrategiePage({ params, searchParams }: { params: 
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, { versions, enCours }] = await Promise.all([
+  const [gerer, { versions, enCours, mesures }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       versions: await sql`select s.*, u.nom as decideur from mkt.strategies s left join hub.utilisateurs u on u.id = s.decidee_par
                           where s.departement_id = ${d.id} order by s.version desc`,
       enCours: (await sql`select id, titre, statut from mkt.missions where departement_id = ${d.id} and contexte->>'agent_slug' = 'marketing-strategist'
                           and statut in ('queued', 'running', 'waiting') order by cree_le desc limit 1`)[0],
+      mesures: await sql`select m.mission_id, m.type, m.statut, m.resultat, m.cree_le from mkt.mesures m join mkt.strategies s on s.mission_id = m.mission_id
+                         where s.departement_id = ${d.id} order by m.cree_le`,
     })),
   ]);
   const s = versions.find((x) => String(x.version) === sp.v) ?? versions[0];
@@ -63,7 +67,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       </div>
     );
   }
-  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[]; ajustement_de?: { version: number; reallocations: { de: string; vers: string; montant_mensuel_eur: number }[] } };
+  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[]; validation_canaux_payants?: ValidationCanal[]; ajustement_de?: { version: number; reallocations: { de: string; vers: string; montant_mensuel_eur: number }[] } };
   const k = s.calculs as Entonnoir;
   const st = STATUT[s.statut] ?? { libelle: s.statut, variant: "neutre" as const };
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -97,7 +101,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       )}
       {enCours && (
         <Link href={`/s/${soc}/missions/${enCours.id}`} className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
-          <Loader2 size={15} className="animate-spin text-primary" /> Une nouvelle version est en cours de rédaction (suite à votre demande).
+          <Loader2 size={15} className="animate-spin text-primary" /> Une nouvelle version est en cours de rédaction{s.statut === "modifications_demandees" ? " (suite à votre demande)" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}.
         </Link>
       )}
 
@@ -159,6 +163,8 @@ export default async function StrategiePage({ params, searchParams }: { params: 
           </table>
         </CardContent>
       </Card>
+
+      <CanauxPayants validations={c.validation_canaux_payants ?? []} mesures={mesures.filter((m) => m.mission_id === s.mission_id) as unknown as MesureAffichee[]} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

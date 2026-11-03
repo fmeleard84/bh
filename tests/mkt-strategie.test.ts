@@ -1,3 +1,4 @@
+import { brancherMesuresFactices, outilsMesurant } from "./mesures-factices";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
 import { creerDepartement } from "../src/server/mkt/departements";
@@ -19,6 +20,8 @@ const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategi
   entonnoir: { objectif_clients: 5, echeance: new Date(Date.now() + 8 * 7 * 86_400_000).toISOString().slice(0, 10), taux_contact_demo: 0.1, taux_demo_client: 0.25,
     cout_par_contact_eur: 4, demos_par_semaine_max: 4, taille_marche_cible: 800, bases: ["hypothèse"], ...e },
   budget_mensuel_total_eur: 500, faisabilite: { atteignable: true, explication: "ok" },
+  validation_canaux_payants: [{ moyen: "linkedin_ads", mesure: "audience LinkedIn des directions marketing en France", demande_mesuree: 50_000, pertinent: true, suffit_objectif: false,
+    resultats_attendus_mois: { leads: 1.6, rendez_vous: 0.8, cout_par_lead_eur: 125 }, verdict: "Audience suffisante, coût par lead élevé : complète la prospection directe." }],
   plan_tests: [], planning: [], risques: ["budget serré"], ...o,
 });
 
@@ -90,13 +93,14 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
       else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 1, modele: "faux" };
     },
-    async outils() { return { message: { role: "assistant", content: "Fini." }, jetons: 1, modele: "faux" }; },
+    outils: outilsMesurant((n) => (n === "audience_linkedin" ? { zones: ["France"], fonctions: ["Marketing"], budget_mensuel_eur: 200 } : null)),
   };
   const vider = async () => { for (let i = 0; i < 40 && (await traiter("w", b.sql)); i++); };
 
   beforeAll(async () => {
     brancherReveil(async () => {});
     brancherLLM(fauxLLM);
+    brancherMesuresFactices();
     b = await creerBaseTest();
     brancherConnexions({ proprietaire: () => b.sql, agent: (d, fn) => b.commeAgent(d, fn) });
     brancherConnexionDirecteur(() => b.sql);

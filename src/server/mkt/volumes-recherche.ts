@@ -63,7 +63,9 @@ export type Mesure =
   | { statut: "acces_en_attente" | "sans_compte" | "erreur"; motif: string };
 
 /** Connexion Google Ads servant à mesurer (chiffres de marché, indépendants du compte). */
-async function connexionMesure(sql: Sql): Promise<{ id: string; client: string } | null> {
+async function connexionMesure(sql: Sql, dep?: string): Promise<{ id: string; client: string } | null> {
+  const propre = dep ? (await sql`select id, compte_externe from mkt.connexions where departement_id = ${dep} and fournisseur = 'google_ads' and mode = 'live' and statut = 'active' and compte_externe is not null limit 1`)[0] : undefined;
+  if (propre) return { id: propre.id, client: String(propre.compte_externe) };
   const choisie = process.env.GOOGLE_ADS_CONNEXION_MESURE;
   const [c] = choisie
     ? await sql`select id, compte_externe from mkt.connexions where id = ${choisie} and fournisseur = 'google_ads' and statut = 'active' and compte_externe is not null`
@@ -74,7 +76,7 @@ async function connexionMesure(sql: Sql): Promise<{ id: string; client: string }
 const CACHE = new Map<string, { le: number; m: Mesure }>();
 
 /** Mesure les volumes de mots par zone (une zone BH à la fois : France, Guadeloupe, La Réunion…). */
-export async function mesurerVolumes(o: { mots: string[]; zones: string[]; budget_mensuel_eur: number; hypotheses?: Partial<Hypotheses> }, sql: Sql = sysSql()): Promise<Mesure> {
+export async function mesurerVolumes(o: { mots: string[]; zones: string[]; budget_mensuel_eur: number; hypotheses?: Partial<Hypotheses> }, sql: Sql = sysSql(), dep?: string): Promise<Mesure> {
   const mots = [...new Set(o.mots.map((m) => m.trim().toLowerCase()).filter((m) => m && m.length <= 80))].slice(0, 30);
   const zones = [...new Set(o.zones.map((z) => z.trim()).filter(Boolean))].slice(0, 5);
   if (!mots.length || !zones.length) return { statut: "erreur", motif: "donner au moins un mot-clé et une zone" };
@@ -85,7 +87,7 @@ export async function mesurerVolumes(o: { mots: string[]; zones: string[]; budge
   let brut: { le: string; zones: Omit<MesureZone, "projection">[]; introuvables: string[] } | null = enCache && Date.now() - enCache.le < 86_400_000 && enCache.m.statut === "mesure"
     ? { le: enCache.m.le, zones: enCache.m.zones, introuvables: enCache.m.introuvables } : null;
   if (!brut) {
-    const c = await connexionMesure(sql);
+    const c = await connexionMesure(sql, dep);
     if (!c) return { statut: "sans_compte", motif: "aucun compte Google Ads connecté à BH : la mesure des volumes passe par un compte Google Ads (sans dépense)" };
     try {
       const jeton = await jetonValide(sql, c.id);

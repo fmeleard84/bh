@@ -16,6 +16,8 @@ export interface ReglesArret { cout_par_lead_max_eur: number; depense_max_eur: n
 export interface PlanGenerique {
   nom: string; objectif: string; ciblage: Record<string, unknown>; budget_quotidien_eur: number; duree_jours: number;
   creations: Record<string, unknown>[]; regles_arret: ReglesArret; cible_qualification?: CibleQualification;
+  /** Estimation tirée des mesures (Google : recherches, prix du clic ; LinkedIn : audience, prix du clic), contrôlée contre elles. */
+  estimation?: { audience?: number; recherches_mois?: number; cpc_eur?: number; cpc_moyen_eur?: number; clics_mois?: number; leads_mois?: number };
 }
 export interface Journee { impressions: number; clics: number; depense_cents: number; leads: number }
 export interface LeadSimule { entreprise: string; secteur: string; taille: string; fonction: string; seniorite: string }
