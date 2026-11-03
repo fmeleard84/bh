@@ -82,6 +82,7 @@ export async function essaiRegie(user: Pick<SessionUser, "id">, dep: string, f: 
         if (fait.campagne) { await li.supprimerCampagne(jeton, cx.compte_externe, fait.campagne); sup.push("campagne"); }
         if (fait.groupe) { await li.supprimerGroupe(jeton, cx.compte_externe, fait.groupe); sup.push("groupe"); }
         if (fait.post) { await li.supprimerPublication(jeton, fait.post).then(() => sup.push("publication sombre")).catch(() => sup.push("publication sombre non supprimée (invisible, sans effet)")); }
+        else if (fait.creation) sup.push("publication sombre laissée chez LinkedIn (invisible sur la page, sans annonce : jamais diffusée)");
         nettoye = true;
         noter("suppression", true, sup.length ? `supprimés chez LinkedIn : ${sup.join(", ")}` : "rien à supprimer");
       } catch (e) { noter("suppression", false, `${(e as Error).message.slice(0, 300)} — déjà supprimés : ${sup.join(", ") || "rien"} ; supprimez le reste dans Campaign Manager (brouillons « ${nom} »)`); }
