@@ -166,13 +166,16 @@ export async function creerCampagneGoogle(jeton: string, o: {
     [f.budget] = await muter(jeton, o.client, "campaignBudgets", [{ create: { name: `${o.nom} (budget)`, amountMicros: String(o.quotidienCentimes * 10_000), deliveryMethod: "STANDARD", explicitlyShared: false } }]);
     await garder(f);
   }
+  const jourDebut = dateGoogle(o.debut, o.fuseau).slice(0, 10), jourFin = dateGoogle(new Date(o.fin.getTime() - 1000), o.fuseau).slice(0, 10);
   if (!f.campagne) {
     [f.campagne] = await muter(jeton, o.client, "campaigns", [{ create: {
       name: o.nom, status: "PAUSED", advertisingChannelType: "SEARCH", campaignBudget: f.budget,
       targetSpend: {}, // maximiser les clics dans le budget du jour
       networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false },
       containsEuPoliticalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
-      startDateTime: dateGoogle(o.debut, o.fuseau), endDateTime: dateGoogle(o.fin, o.fuseau),
+      // Google n'accepte que des journées entières (début 00:00:00, fin 23:59:59, fuseau du compte) :
+      // la campagne court du jour de début au dernier jour couvert (fin exclusive).
+      startDateTime: `${jourDebut} 00:00:00`, endDateTime: `${jourFin < jourDebut ? jourDebut : jourFin} 23:59:59`,
     } }]);
     await garder(f);
   }

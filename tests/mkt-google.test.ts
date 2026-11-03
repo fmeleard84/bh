@@ -60,6 +60,10 @@ function fauxGoogle() {
     if (!r) return json(404, { error: { message: "inconnu" } });
     const ops = corps.operations as { create?: unknown; update?: { status?: string } }[];
     if (r[1] === "campaigns" && ops[0].update?.status) etat.statut = ops[0].update.status;
+    // Comme Google : journées entières seulement.
+    const cree = ops[0].create as { startDateTime?: string; endDateTime?: string } | undefined;
+    if (r[1] === "campaigns" && cree && (!cree.startDateTime?.endsWith(" 00:00:00") || !cree.endDateTime?.endsWith(" 23:59:59")))
+      return json(400, { error: { message: "DATE_RANGE_ERROR_START_TIME_MUST_BE_THE_START_OF_A_DAY" } });
     return json(200, { results: ops.map(() => ({ resourceName: `customers/${client}/${r[1]}/${500 + ++n}` })) });
   });
   return { srv, recus, etat, demarrer: () => new Promise<string>((ok) => srv.listen(0, "127.0.0.1", () => ok(`http://127.0.0.1:${(srv.address() as { port: number }).port}`))) };
@@ -157,7 +161,11 @@ describe.skipIf(!ADMIN_URL)("mkt : Google Ads réel, contre un faux Google", () 
     const [creation] = mut("campaigns")[0];
     expect(creation.create).toMatchObject({ status: "PAUSED", advertisingChannelType: "SEARCH", targetSpend: {}, containsEuPoliticalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
       networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false } });
-    expect((creation.create as { startDateTime: string }).startDateTime).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    // Journées entières seulement (Google refuse sinon : DATE_RANGE_ERROR_START_TIME_MUST_BE_THE_START_OF_A_DAY).
+    const cr = creation.create as { startDateTime: string; endDateTime: string };
+    expect(cr.startDateTime).toMatch(/^\d{4}-\d{2}-\d{2} 00:00:00$/);
+    expect(cr.endDateTime).toMatch(/^\d{4}-\d{2}-\d{2} 23:59:59$/);
+    expect(cr.endDateTime >= cr.startDateTime).toBe(true);
     const criteres = mut("campaignCriteria")[0].map((o) => o.create as Record<string, unknown>);
     expect(criteres).toEqual(expect.arrayContaining([
       expect.objectContaining({ location: { geoTargetConstant: "geoTargetConstants/2250" } }),

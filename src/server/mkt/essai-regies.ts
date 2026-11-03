@@ -127,7 +127,7 @@ export async function essaiRegie(user: Pick<SessionUser, "id">, dep: string, f: 
         const gr = fait.groupe ? await o.lireGroupeChatgpt(jeton, fait.groupe) : null;
         const ad = fait.annonces?.[0] ? await o.lireAnnonceChatgpt(jeton, fait.annonces[0]) : null;
         if (c.status !== "paused") throw new Error(`campagne dans l'état ${c.status}, attendu paused`);
-        return `campagne ${c.status}, plafond à vie ${(c.budget?.lifetime_spend_limit_micros ?? 0) / 1e6} €, pays ${c.targeting?.locations?.countries?.join(", ")}, groupe ${gr?.status ?? "?"} (${gr?.context_hints?.length ?? 0} sujet), annonce ${ad?.status ?? "?"}`;
+        return `campagne ${c.status}, plafond à vie ${(c.budget?.lifetime_spend_limit_micros ?? 0) / 1e6} €, pays ${c.targeting?.locations?.countries?.join(", ") || "non renvoyés par OpenAI"}, groupe ${gr?.status ?? "?"} (${gr?.context_hints?.length ?? 0} sujet), annonce ${ad?.status ?? "?"}`;
       }, (x) => x);
       if (fait.campagne) await essayer("lecture des statistiques", () => o.statistiquesChatgpt(jeton, fait.campagne!, new Date()), (j) => `acceptée (${j.length} jour de données)`);
     } finally {
