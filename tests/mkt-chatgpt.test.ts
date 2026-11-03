@@ -124,7 +124,7 @@ describe.skipIf(!ADMIN_URL)("mkt : ChatGPT Ads réel, contre un faux OpenAI", ()
     expect(x.statut).toBe("active");
     const post = (chemin: string) => oa.recus.slice(depart).filter((r) => r.methode === "POST" && r.chemin === `/v1${chemin}`).map((r) => r.corps);
     expect(post("/campaigns")[0]).toMatchObject({ status: "paused", bidding_type: "clicks", budget: { lifetime_spend_limit_micros: 100_000_000 },
-      targeting: { locations: { countries: ["FR"] } }, landing_page_configuration: { query_string_template: "utm_source=chatgpt&utm_medium=paid&utm_campaign=visible-dans-chatgpt" } });
+      targeting: { locations: { countries: ["FR"] } }, landing_page_configuration: { query_string_template: expect.stringMatching(/^utm_source=chatgpt&utm_medium=paid&utm_campaign=visible-dans-chatgpt-[0-9a-f]{8}$/) } });
     expect(post("/ad_groups")[0]).toMatchObject({ status: "paused", context_hints: plan.ciblage.sujets,
       bidding_config: { billing_event_type: "click", strategy: "fixed_bid", max_bid_micros: 3_500_000 } });
     expect(post("/ads")[0]).toMatchObject({ status: "paused", creative: { type: "chat_card", title: "Ce que ChatGPT dit de vous", target_url: "https://isoligne.com/audit" } });

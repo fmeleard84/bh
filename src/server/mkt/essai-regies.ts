@@ -8,6 +8,9 @@ import { jetonValide } from "./jetons-regies";
 import * as li from "./regie-linkedin";
 import * as g from "./regie-google";
 import * as o from "./regie-chatgpt";
+import { cablageIgnore, verifierCablage } from "./cablage";
+import { recevoirEvenement, retirerEssai } from "./entree-leads";
+import { randomUUID } from "node:crypto";
 
 /**
  * Essai à blanc d'une régie, sur le vrai compte publicitaire : une campagne complète (ciblage
@@ -50,7 +53,24 @@ export async function essaiRegie(user: Pick<SessionUser, "id">, dep: string, f: 
 
   const jeton = await essayer("autorisation", () => jetonValide(sql, cx.id), () => `${cx.libelle} : autorisation valide`);
   if (jeton) await ({ linkedin_ads: linkedin, google_ads: google, chatgpt_ads: chatgpt } as const)[f](jeton);
+  if (!cablageIgnore()) await parcoursSite();
   return fin_();
+
+  // Le parcours d'un lead : la page d'arrivée transmet la campagne, le site envoie ses demandes à BH.
+  async function parcoursSite() {
+    const c = await verifierCablage([cx.page_arrivee!]);
+    noter("page d'arrivée câblée", c.ok, c.detail);
+    const [e] = await sql`select receptions, derniere_reception_le from mkt.entrees_leads where departement_id = ${dep}`;
+    if (!e) { noter("entrée des leads", false, "non configurée : les demandes du site (contact, rendez-vous) ne seraient pas comptées. Page Campagnes, « Entrée des leads »"); return; }
+    const ref = `essai-bh:${randomUUID()}`;
+    await essayer("entrée des leads", async () => {
+      try {
+        const r = await recevoirEvenement(dep, { type: "lead", ref, email: `essai+${ref.slice(-8)}@bh.invalid`, entreprise: "Essai BH", origine: { source: "essai", campagne: "essai-bh" }, essai: true }, sql);
+        if (r.statut !== "enregistre" || !r.lead_id) throw new Error("le lead d'essai n'a pas été créé");
+      } finally { await retirerEssai(sql, dep, ref); }
+      return e.derniere_reception_le ? `lead d'essai créé puis retiré ; dernière demande reçue du site le ${new Date(e.derniere_reception_le).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })} (${e.receptions} au total)` : "lead d'essai créé puis retiré ; aucune demande reçue du site pour l'instant";
+    }, (x) => x);
+  }
 
   // Chaque régie : création, relecture, puis suppression quoi qu'il arrive (finally).
   async function linkedin(jeton: string) {

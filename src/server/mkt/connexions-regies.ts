@@ -178,11 +178,20 @@ export async function connecterCle(user: Pick<SessionUser, "id">, dep: string, c
   });
 }
 
-/** Ajoute les paramètres de suivi (UTM) à la page d'arrivée d'une campagne. */
-export function lienSuivi(page: string, campagne: string, source: "linkedin" | "google" = "linkedin"): string {
+/** Nom de campagne tel qu'il voyage dans les liens (utm_campaign) : lisible, suivi de l'identifiant court. */
+export function codeCampagne(nom: string, id?: string): string {
+  const lisible = nom.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return id ? `${lisible.slice(0, 50).replace(/-$/, "")}-${id.replace(/-/g, "").slice(0, 8)}` : lisible.slice(0, 60);
+}
+
+/**
+ * Ajoute les paramètres de suivi (UTM) à la page d'arrivée d'une campagne. Avec l'identifiant de
+ * la campagne, un lead du site est rattaché sans ambiguïté (deux campagnes peuvent porter le même nom).
+ */
+export function lienSuivi(page: string, campagne: string, source: "linkedin" | "google" = "linkedin", id?: string): string {
   const u = new URL(page);
   u.searchParams.set("utm_source", source);
   u.searchParams.set("utm_medium", source === "google" ? "cpc" : "paid");
-  u.searchParams.set("utm_campaign", campagne.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60));
+  u.searchParams.set("utm_campaign", codeCampagne(campagne, id));
   return u.toString();
 }

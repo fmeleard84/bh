@@ -211,7 +211,7 @@ describe.skipIf(!ADMIN_URL)("mkt : LinkedIn Ads réel, contre un faux LinkedIn",
     const article = (cr.corps as { creative: { inlineContent: { post: { author: string; content: { article: { source: string; thumbnail: string } } } }; intendedStatus: string } }).creative;
     expect(article.intendedStatus).toBe("DRAFT");
     expect(article.inlineContent.post.author).toBe("urn:li:organization:777");
-    expect(article.inlineContent.post.content.article.source).toBe("https://isoligne.com/?utm_source=linkedin&utm_medium=paid&utm_campaign=logistique-demo-ia");
+    expect(article.inlineContent.post.content.article.source).toMatch(/^https:\/\/isoligne\.com\/\?utm_source=linkedin&utm_medium=paid&utm_campaign=logistique-demo-ia-[0-9a-f]{8}$/);
     expect(article.inlineContent.post.content.article.thumbnail).toBe("urn:li:image:IMG1");
     // Activation dans l'ordre : création, groupe, campagne.
     const majs = li.recus.filter((r) => r.restli === "PARTIAL_UPDATE").map((r) => `${r.chemin.split("/").slice(-2, -1)[0]}:${JSON.stringify(r.corps)}`);

@@ -176,7 +176,7 @@ describe.skipIf(!ADMIN_URL)("mkt : Google Ads réel, contre un faux Google", () 
     expect(mut("adGroupCriteria")[0].map((o) => (o.create as { keyword: unknown }).keyword)).toEqual([
       { text: "visibilité chatgpt entreprise", matchType: "PHRASE" }, { text: "audit geo site", matchType: "EXACT" }]);
     const annonce = (mut("adGroupAds")[0][0].create as { ad: { finalUrls: string[]; responsiveSearchAd: { headlines: { text: string }[] } } }).ad;
-    expect(annonce.finalUrls).toEqual(["https://isoligne.com/audit?utm_source=google&utm_medium=cpc&utm_campaign=visibilite-ia-recherche"]);
+    expect(annonce.finalUrls).toEqual([expect.stringMatching(/^https:\/\/isoligne\.com\/audit\?utm_source=google&utm_medium=cpc&utm_campaign=visibilite-ia-recherche-[0-9a-f]{8}$/)]);
     expect(annonce.responsiveSearchAd.headlines).toHaveLength(3);
     const maj = mut("campaigns").slice(1).map((o) => o[0]);
     expect(maj).toEqual([{ update: { resourceName: x.id_externe, status: "ENABLED" }, updateMask: "status" }]);

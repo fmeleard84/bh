@@ -8,11 +8,13 @@ import { journaliser } from "./audit";
 import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
+import { annoncer } from "./annonces";
 import { creerMission, enregistrerExecuteur, ErreurBloquante, type Contexte, type Issue } from "./orchestrateur";
 import { reserverBudget } from "./strategie";
 import { graineDe } from "./simulateur-linkedin";
 import { estQualifie, leadSimule, plateforme, type IdPlateforme, type PlanGenerique, type ReglesArret } from "./plateformes";
-import { connexionLive, lienSuivi } from "./connexions-regies";
+import { codeCampagne, connexionLive, lienSuivi } from "./connexions-regies";
+import { cablageIgnore, verifierCablage, type Cablage } from "./cablage";
 import * as li from "./regie-linkedin";
 import * as g from "./regie-google";
 import * as o from "./regie-chatgpt";
@@ -128,6 +130,9 @@ export async function proposerCampagnes(sql: Sql, m: { id: string; departement_i
 export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneId: string, sql: Sql = sysSql(), o: { nonPolitique?: boolean } = {}): Promise<string> {
   let dep = "";
   let nomRegie = "";
+  // Page d'arrivée câblée (script d'origine) : sans elle, les leads du site ne seraient pas rattachés.
+  const cablage = await cablageAvantApprobation(sql, campagneId);
+  if (cablage && !cablage.ok) throw new ErreurMetier(`page d'arrivée non câblée : ${cablage.detail}. Ajoutez le script d'origine à la page (page Campagnes, « Entrée des leads »), puis approuvez.`);
   await sql.begin(async (tx) => {
     const [c] = await tx`select * from mkt.campagnes where id = ${campagneId} for update`;
     if (!c) throw new ErreurMetier("campagne introuvable");
@@ -140,11 +145,26 @@ export async function approuverCampagne(user: Pick<SessionUser, "id">, campagneI
     dep = c.departement_id;
     nomRegie = plateforme(c.plateforme).nom;
     await tx`update mkt.approbations set statut = 'approuvee', decidee_par = ${user.id}, decidee_le = now() where id = ${c.approbation_id} and statut = 'demandee'`;
-    await tx`update mkt.campagnes set statut = 'approuvee', non_politique_confirme = ${c.simulation ? null : true}, maj_le = now() where id = ${campagneId}`;
+    await tx`update mkt.campagnes set statut = 'approuvee', non_politique_confirme = ${c.simulation ? null : true}, cablage = ${cablage ? tx.json(cablage as never) : null}, maj_le = now() where id = ${campagneId}`;
     await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "depense.approuvee", cibleType: "campagne", cibleId: campagneId, autorisationRef: c.approbation_id });
   });
   return creerMission({ departementId: dep, type: "execution_campagne", titre: `Lancement de la campagne ${nomRegie}`, cle: `execution-${campagneId}`,
     contexte: { campagne_id: campagneId }, priorite: 70, enFile: true, acteur: { type: "utilisateur", id: user.id } }, sql);
+}
+
+/** Pages d'arrivée d'une campagne réelle (page du compte, URL finale des annonces). */
+async function pagesArrivee(sql: Sql, c: postgres.Row): Promise<string[]> {
+  const [x] = c.connexion_id ? await sql`select page_arrivee from mkt.connexions where id = ${c.connexion_id}` : [await connexionLive(sql, c.departement_id, c.plateforme)];
+  const finales = (c.creations as { url_finale?: string }[] ?? []).map((a) => a.url_finale).filter((u): u is string => !!u);
+  return finales.length ? finales : x?.page_arrivee ? [x.page_arrivee] : [];
+}
+
+/** Vérification du câblage avant approbation : seulement pour une campagne réelle (null sinon). */
+async function cablageAvantApprobation(sql: Sql, campagneId: string): Promise<Cablage | null> {
+  if (cablageIgnore()) return null;
+  const [c] = await sql`select * from mkt.campagnes where id = ${campagneId}`;
+  if (!c || c.simulation || c.statut !== "proposee") return null;
+  return verifierCablage(await pagesArrivee(sql, c));
 }
 
 export async function refuserCampagne(user: Pick<SessionUser, "id">, campagneId: string, motif: string, sql: Sql = sysSql()): Promise<void> {
@@ -299,15 +319,28 @@ async function mettreEnPause(sql: Sql, id: string, motif: string, acteur: { type
 
 // ─── Simulation : une journée de diffusion par pas d'horloge ───────────────
 
-export interface Totaux { jours: number; impressions: number; clics: number; depense_eur: number; leads: number; leads_qualifies: number; cout_par_lead_eur: number | null; ctr_pct: number | null }
+/**
+ * Totaux d'une campagne. Les leads sont ceux que compte la régie (simulation) plus ceux du site
+ * rattachés à la campagne (entrée des leads : première demande identifiée) ; les rendez-vous sont
+ * ces leads arrivés à l'étape rendez-vous ou au-delà ; les signaux d'intérêt (test anonyme) ne sont
+ * pas des leads.
+ */
+export interface Totaux { jours: number; impressions: number; clics: number; depense_eur: number; leads: number; leads_qualifies: number; cout_par_lead_eur: number | null; ctr_pct: number | null;
+  leads_site: number; rendez_vous: number; interets: number; cout_par_rdv_eur: number | null }
 export async function totaux(sql: Sql | Tx, campagneId: string): Promise<Totaux> {
   const [t] = await sql`select count(*)::int as jours, coalesce(sum(impressions), 0)::int as impressions, coalesce(sum(clics), 0)::int as clics,
                                coalesce(sum(depense_cents), 0)::int as depense, coalesce(sum(leads), 0)::int as leads,
-                               (select count(*)::int from mkt.leads where campagne_id = ${campagneId} and qualification = 'qualifie') as qualifies
+                               (select count(*)::int from mkt.leads where campagne_id = ${campagneId} and qualification = 'qualifie') as qualifies,
+                               (select count(*)::int from mkt.leads where campagne_id = ${campagneId} and origine is not null and not simulation) as site,
+                               (select count(*)::int from mkt.leads where campagne_id = ${campagneId} and origine is not null and not simulation and etape in ('rendez_vous', 'demo', 'client')) as rdv,
+                               (select count(*)::int from mkt.leads_evenements where campagne_id = ${campagneId} and type = 'interet' and not essai) as interets
                         from mkt.metriques where campagne_id = ${campagneId}`;
   const depense = t.depense / 100;
-  return { jours: t.jours, impressions: t.impressions, clics: t.clics, depense_eur: depense, leads: t.leads, leads_qualifies: t.qualifies,
-    cout_par_lead_eur: t.leads ? Math.round((depense / t.leads) * 100) / 100 : null, ctr_pct: t.impressions ? Math.round((t.clics / t.impressions) * 10000) / 100 : null };
+  const leads = t.leads + t.site;
+  const par = (n: number) => (n ? Math.round((depense / n) * 100) / 100 : null);
+  return { jours: t.jours, impressions: t.impressions, clics: t.clics, depense_eur: depense, leads, leads_qualifies: t.qualifies,
+    cout_par_lead_eur: par(leads), ctr_pct: t.impressions ? Math.round((t.clics / t.impressions) * 10000) / 100 : null,
+    leads_site: t.site, rendez_vous: t.rdv, interets: t.interets, cout_par_rdv_eur: par(t.rdv) };
 }
 
 /** Avance d'une journée chaque campagne simulée dont l'horloge est échue. Appelée par l'agenda. */
@@ -530,7 +563,7 @@ async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, 
           await sql`update mkt.campagnes set id_externe = ${k}, statut = 'brouillon', maj_le = now() where id = ${id}`;
         }
         x = await relire();
-        const lien = lienSuivi(c.page_arrivee, c.nom);
+        const lien = lienSuivi(c.page_arrivee, c.nom, "linkedin", c.id);
         const visuel = (c.visuels as { format?: string; images?: { url: string }[] }[]).flatMap((v) => v.images ?? []).map((im) => im.url)[0] ?? null;
         const faites = x.creations_externes as { index: number; id: string; vignette?: string | null }[];
         let vignette = faites.find((f) => f.vignette)?.vignette ?? null;
@@ -545,7 +578,7 @@ async function executerReelle(ctx: Contexte, c0: postgres.Row, montant: number, 
       } catch (e) { bloquante(e); }
       x = await relire();
       await sql`insert into mkt.actions_externes (departement_id, campagne_id, approbation_id, capacite, mode, cle_idempotence, requete, reponse, statut)
-                values (${dep}, ${id}, ${c.approbation_id}, 'creer_brouillon', 'live', ${`${id}:creer`}, ${sql.json({ nom, ciblage: ciblage.libelles, lien: lienSuivi(c.page_arrivee, c.nom) } as never)},
+                values (${dep}, ${id}, ${c.approbation_id}, 'creer_brouillon', 'live', ${`${id}:creer`}, ${sql.json({ nom, ciblage: ciblage.libelles, lien: lienSuivi(c.page_arrivee, c.nom, "linkedin", c.id) } as never)},
                         ${sql.json({ groupe: x.groupe_externe, campagne: x.id_externe, creations: x.creations_externes } as never)}, 'confirmee')
                 on conflict (cle_idempotence) do nothing`;
       return { sortie: { groupe: x.groupe_externe, campagne: x.id_externe } };
@@ -640,7 +673,7 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
     if (c.statut !== "active") continue;
     const t = await totaux(sql, c.id);
     const j = Math.max(1, Math.ceil((Date.now() - new Date(c.debut_le).getTime()) / JOUR_MS));
-    let motif = motifArret(t, c.regles_arret as ReglesArret, j, c.objectif_regie === "LEAD_GENERATION");
+    let motif = motifArret(t, c.regles_arret as ReglesArret, j, c.objectif_regie === "LEAD_GENERATION" || !!(c.cablage as Cablage | null)?.ok);
     // Garde-fou : jamais au-delà du montant approuvé (LinkedIn plafonne aussi le groupe à ce montant ;
     // Google n'a pas de plafond total : c'est cette règle qui arrête la campagne).
     if (!motif && c.approuve_cents && t.depense_eur * 100 >= Number(c.approuve_cents)) motif = `budget approuvé atteint (${t.depense_eur} €)`;
@@ -651,6 +684,13 @@ export async function synchroniserReelles(sql: Sql = sysSql()): Promise<number> 
         await signaler(c.departement_id, "campagne_alerte", { campagne_id: c.id, motif: `règle d'arrêt déclenchée (${motif}) mais la pause sur ${plateforme(c.plateforme).nom} a échoué : arrêtez-la dans l'interface de la régie` }, sql);
       }
       continue;
+    }
+    // Des clics, mais aucune demande ni aucun signal du site depuis plusieurs jours : le câblage est à
+    // vérifier avant de juger la campagne (une seule annonce au propriétaire).
+    const cab = c.cablage as (Cablage & { alerte_le?: string }) | null;
+    if (cab?.ok && !cab.alerte_le && j >= 4 && t.clics >= 40 && t.leads_site === 0 && t.interets === 0) {
+      await sql`update mkt.campagnes set cablage = cablage || ${sql.json({ alerte_le: new Date().toISOString() } as never)} where id = ${c.id}`;
+      await annoncer(sql, c.departement_id, `La campagne « ${c.nom} » a reçu ${t.clics} clics, mais le site n'a transmis aucune demande ni aucun test depuis ${j} jours. Avant de juger la campagne, vérifiez le câblage : bouton « Tester de bout en bout » du compte ${plateforme(c.plateforme).nom} (page d'arrivée et entrée des leads).`, "campagnes", "Vérifier le câblage");
     }
     if (c.fin_le && new Date(c.fin_le).getTime() <= Date.now()) {
       await sql`update mkt.campagnes set statut = 'terminee', maj_le = now() where id = ${c.id} and statut = 'active'`;
@@ -736,7 +776,7 @@ async function executerReelleGoogle(ctx: Contexte, c0: postgres.Row, montant: nu
       const annonces = (c.creations as { titres?: string[]; descriptions?: string[]; url_finale?: string }[]).map((a) => {
         const url = a.url_finale ?? page;
         if (!url) throw new ErreurBloquante("annonce sans page d'arrivée : renseignez-la sur la page Campagnes", "plateforme");
-        return { titres: a.titres ?? [], descriptions: a.descriptions ?? [], url: lienSuivi(url, c.nom, "google") };
+        return { titres: a.titres ?? [], descriptions: a.descriptions ?? [], url: lienSuivi(url, c.nom, "google", c.id) };
       });
       const deja = ((await relire()).creations_externes as g.ObjetsGoogle[])[0] ?? {};
       let f: g.ObjetsGoogle = deja;
@@ -827,7 +867,7 @@ async function executerReelleChatgpt(ctx: Contexte, c0: postgres.Row, montant: n
         return { titre: String(a.titre ?? ""), texte: String(a.texte ?? ""), url };
       });
       const visuel = (c.visuels as { images?: { url: string }[] }[]).flatMap((v) => v.images ?? []).map((im) => im.url)[0] ?? null;
-      const utm = lienSuivi("https://x.invalid/", c.nom).split("utm_campaign=")[1];
+      const utm = codeCampagne(c.nom, c.id);
       const deja = ((await relire()).creations_externes as o.ObjetsChatgpt[])[0] ?? {};
       let f: o.ObjetsChatgpt = deja;
       try {

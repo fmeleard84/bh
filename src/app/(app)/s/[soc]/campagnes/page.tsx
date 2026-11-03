@@ -13,6 +13,8 @@ import { DecisionCampagne } from "@/components/mkt/decision-campagne";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 import { CompteRegie, type ConnexionVue } from "@/components/mkt/compte-regie";
 import { PlafondsPub, type LignePlafond } from "@/components/mkt/plafonds-pub";
+import { EntreeLeads, type EtatEntree } from "@/components/mkt/entree-leads";
+import { headers } from "next/headers";
 import { depenseMois, engageMois, NOM_PORTEE, plafonds, PORTEES } from "@/server/mkt/plafonds-pub";
 import { connexionLive, regieConfiguree, type EtatConnexion } from "@/server/mkt/connexions-regies";
 
@@ -56,6 +58,9 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
         ...c,
         jours: (await sql`select jour, impressions, clics, depense_cents::int as depense, leads from mkt.metriques where campagne_id = ${c.id} order by jour`) as unknown as { jour: number; impressions: number; clics: number; depense: number; leads: number }[],
         actions: (await sql`select capacite, statut, cree_le from mkt.actions_externes where campagne_id = ${c.id} order by cree_le`) as unknown as { capacite: string; statut: string }[],
+        site: (await sql`select (select count(*)::int from mkt.leads where campagne_id = ${c.id} and origine is not null and not simulation) as leads,
+                                (select count(*)::int from mkt.leads where campagne_id = ${c.id} and origine is not null and not simulation and etape in ('rendez_vous', 'demo', 'client')) as rdv,
+                                (select count(*)::int from mkt.leads_evenements where campagne_id = ${c.id} and type = 'interet' and not essai) as interets`)[0] as { leads: number; rdv: number; interets: number },
         qualifies: (await sql`select count(*)::int as n from mkt.leads where campagne_id = ${c.id} and qualification = 'qualifie'`)[0].n,
       })));
     }),
@@ -77,6 +82,14 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
         motif: p?.motif ?? null, chez_regie: Boolean(p?.applique_regie) };
     }));
   });
+  const h = await headers();
+  const base = `${(h.get("x-forwarded-proto") ?? "https").split(",")[0].trim()}://${(h.get("x-forwarded-host") ?? h.get("host") ?? "bh.vaya.rip").split(",")[0].trim()}`;
+  const etatEntree: EtatEntree = await asUser(user.id, async (sql) => {
+    const [e] = await sql`select receptions, derniere_reception_le from mkt.entrees_leads where departement_id = ${d.id}`;
+    const [n] = await sql`select count(*)::int as n from mkt.leads where departement_id = ${d.id} and not simulation and source like 'site%'`;
+    return { configuree: Boolean(e), receptions: e?.receptions ?? 0, derniere: e?.derniere_reception_le ? new Date(e.derniere_reception_le).toLocaleString("fr-FR", { timeZone: "Europe/Paris" }) : null,
+      leads_site: n.n, adresse: `${base}/api/mkt/entree/${soc}`, script: `${base}/origine.js` };
+  });
   const reelPret: Record<string, boolean> = { linkedin_ads: cxLi?.statut === "active", google_ads: cxGo?.statut === "active", chatgpt_ads: cxGpt?.statut === "active" };
   // Le message de retour (connexion) concerne la régie dont la connexion vient de changer : la plus récente.
   const dernier = [cxLi, cxGo, cxGpt].filter(Boolean).sort((a, b) => new Date(b!.maj_le).getTime() - new Date(a!.maj_le).getTime())[0]?.fournisseur ?? "linkedin_ads";
@@ -94,13 +107,17 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
         <CompteRegie fournisseur="chatgpt_ads" soc={soc} departement={d.id} configure connexion={vue(cxGpt)} />
       </div>}
       {gerer && <PlafondsPub departement={d.id} lignes={lignesPlafonds} />}
+      {gerer && <EntreeLeads departement={d.id} etat={etatEntree} />}
       {campagnes.length === 0 && (prepa.length
         ? <EtatVide icone={<Megaphone />} titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} prépare sa proposition. Elle apparaîtra ici avec son ciblage, ses textes et son budget : vous n'aurez qu'à approuver ou refuser la dépense. Rien ne sera dépensé sans votre accord.`} />
         : <EtatVide icone={<Megaphone />} titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />)}
       {campagnes.map((c) => {
         const st = STATUT[c.statut] ?? { l: c.statut, v: "neutre" as const };
         const jours = c.jours as Jour[];
-        const t = jours.reduce((a, j) => ({ imp: a.imp + j.impressions, cl: a.cl + j.clics, dep: a.dep + j.depense, le: a.le + j.leads }), { imp: 0, cl: 0, dep: 0, le: 0 });
+        const site = c.site as { leads: number; rdv: number; interets: number };
+        const t0 = jours.reduce((a, j) => ({ imp: a.imp + j.impressions, cl: a.cl + j.clics, dep: a.dep + j.depense, le: a.le + j.leads }), { imp: 0, cl: 0, dep: 0, le: 0 });
+        const t = { ...t0, le: t0.le + site.leads };
+        const cab = c.cablage as { ok: boolean; detail: string } | null;
         const total = Number(c.budget_quotidien_cents) * c.duree_jours;
         const cib = c.ciblage as Record<string, unknown>;
         const regles = c.regles_arret as { cout_par_lead_max_eur: number; depense_max_eur: number; ctr_min_pct: number };
@@ -128,6 +145,7 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
                   {c.debut_le ? ` · du ${new Date(c.debut_le).toLocaleDateString("fr-FR")} au ${new Date(c.fin_le).toLocaleDateString("fr-FR")}` : ""}
                   {c.derniere_lecture_le ? ` · chiffres lus le ${new Date(c.derniere_lecture_le).toLocaleString("fr-FR")}` : ""}</p>
               )}
+              {!c.simulation && cab && <p className={`text-xs ${cab.ok ? "text-muted-foreground" : "text-danger"}`}>Page d&apos;arrivée : {cab.detail}</p>}
               {!c.simulation && c.ciblage_regie && (
                 <p className="text-xs text-muted-foreground">Ciblage traduit chez {REGIE[c.plateforme] ?? "la régie"} : {Object.entries((c.ciblage_regie as { libelles: Record<string, string[]> }).libelles).map(([k, v]) => `${LIBELLE[k] ?? k} : ${v.join(", ")}`).join(" · ")}</p>
               )}
@@ -164,6 +182,12 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
                   <Chiffre libelle="Leads" valeur={t.le} precision={`${c.qualifies} qualifiés`} />
                   <Chiffre libelle="Coût par lead" valeur={t.le ? eur(t.dep / t.le) : null} />
                 </div>
+                {!c.simulation && <div className="grid gap-3 sm:grid-cols-5">
+                  <Chiffre libelle="Leads du site" valeur={site.leads} precision="e-mail laissé (contact, rapport)" />
+                  <Chiffre libelle="Rendez-vous" valeur={site.rdv} />
+                  <Chiffre libelle="Coût par rendez-vous" valeur={site.rdv ? eur(t.dep / site.rdv) : null} />
+                  <Chiffre libelle="Signaux d'intérêt" valeur={site.interets} precision="tests anonymes" />
+                </div>}
                 <div className="overflow-x-auto"><table className="w-full text-xs tabular-nums">
                   <thead className="text-left text-muted-foreground"><tr><th className="py-1">Jour</th><th className="text-right">Impressions</th><th className="text-right">Clics</th><th className="text-right">Dépense</th><th className="text-right">Leads</th></tr></thead>
                   <tbody className="divide-y divide-border">{jours.map((j) => <tr key={j.jour}><td className="py-1">J{j.jour}</td><td className="text-right">{j.impressions}</td><td className="text-right">{j.clics}</td><td className="text-right">{eur(j.depense)}</td><td className="text-right">{j.leads}</td></tr>)}</tbody>

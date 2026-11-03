@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { sysSql } from "@/server/db";
-import { creerDepartement, ErreurDroit, ErreurMetier, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
+import { creerDepartement, ErreurDroit, ErreurMetier, peutGerer, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
@@ -12,6 +12,7 @@ import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, basculerEnReel, refuserCampagne } from "@/server/mkt/campagnes";
 import { plafonds, PORTEES, reglerPlafond } from "@/server/mkt/plafonds-pub";
 import { essaiRegie } from "@/server/mkt/essai-regies";
+import { creerCleEntree } from "@/server/mkt/entree-leads";
 import { actualiserComptes, choisirCompte, connecterCle, deconnecter, reglerPageArrivee, type Fournisseur } from "@/server/mkt/connexions-regies";
 import { deciderSujets } from "@/server/mkt/redaction";
 import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
@@ -260,4 +261,14 @@ export async function reglerPlafondAction(_: EtatFormulaire, f: FormData): Promi
   }
   revalidatePath("/", "layout");
   return { envoye: Date.now() };
+}
+
+/** Nouvelle clé d'entrée des leads du site (montrée une seule fois ; l'ancienne cesse de fonctionner). */
+export async function cleEntreeLeadsAction(_: EtatFormulaire & { cle?: string }, f: FormData): Promise<EtatFormulaire & { cle?: string }> {
+  const user = await requireUser();
+  const dep = texte(f, "departement");
+  if (!(await peutGerer(user.id, dep))) return { erreur: "droit insuffisant" };
+  const cle = await creerCleEntree(sysSql(), dep);
+  revalidatePath("/", "layout");
+  return { envoye: Date.now(), cle };
 }
