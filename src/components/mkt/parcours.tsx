@@ -3,6 +3,11 @@ import { ArrowRight, Check, CircleDot, Hand, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ActionProprietaire, Etape } from "@/server/mkt/parcours";
 
+/** Lien d'action : un lien à ancre (#…) est un lien ordinaire, pour que le navigateur défile jusqu'au bloc et le mette en évidence, même sur la page déjà ouverte. */
+function Lien({ href, ...p }: React.ComponentProps<"a"> & { href: string }) {
+  return href.includes("#") ? <a href={href} {...p} /> : <Link href={href} {...p} />;
+}
+
 const STYLE = {
   fait: { icone: <Check size={14} />, rond: "bg-success text-white", texte: "text-text-2" },
   en_cours: { icone: <Loader2 size={14} className="animate-spin" />, rond: "bg-primary-soft text-primary", texte: "text-foreground" },
@@ -52,13 +57,13 @@ export function AVous({ etapes, actions, travailleurs = [], compact = false }: {
             <div className="text-sm font-medium">À vous : {premiere.quoi}</div>
             <div className="text-xs text-text-2">{premiere.pourquoi}</div>
           </div>
-          <Button asChild size="sm"><Link href={premiere.lien}>{premiere.libelle} <ArrowRight /></Link></Button>
+          <Button asChild size="sm"><Lien href={premiere.lien}>{premiere.libelle} <ArrowRight /></Lien></Button>
           {autres.length > 0 && compact && (
             <span className="w-full text-xs text-text-2">et {autres.length} autre{autres.length > 1 ? "s" : ""} décision{autres.length > 1 ? "s" : ""} : voir la vue d&apos;ensemble ou les onglets.</span>
           )}
           {autres.length > 0 && !compact && (
             <ul className="w-full space-y-1 border-t border-warning/30 pt-2 text-xs text-text-2">
-              {autres.map((a) => <li key={a.quoi}><Link className="hover:text-foreground hover:underline" href={a.lien}>{a.quoi} → {a.libelle}</Link></li>)}
+              {autres.map((a) => <li key={a.quoi}><Lien className="hover:text-foreground hover:underline" href={a.lien}>{a.quoi} → {a.libelle}</Lien></li>)}
             </ul>
           )}
         </div>
@@ -71,14 +76,14 @@ export function AVous({ etapes, actions, travailleurs = [], compact = false }: {
               {travailleurs.length ? `${travailleurs.join(", ")} ${travailleurs.length > 1 ? "travaillent" : "travaille"} dessus. ` : ""}
               Rien à faire de votre côté<span className="hidden sm:inline"> : comptez quelques minutes, ce bandeau vous dira quand une décision vous revient</span>.
             </div>
-            {facultatives.map((a) => <Link key={a.quoi} href={a.lien} className="mt-1 block text-xs text-text-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Link>)}
+            {facultatives.map((a) => <Lien key={a.quoi} href={a.lien} className="mt-1 block text-xs text-text-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Lien>)}
           </div>
           <Button asChild size="sm" variant="outline"><Link href={enCours.lien}>Suivre <ArrowRight /></Link></Button>
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
           Rien ne vous attend : le directeur et son équipe avancent.
-          {facultatives.map((a) => <Link key={a.quoi} href={a.lien} className="ml-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Link>)}
+          {facultatives.map((a) => <Lien key={a.quoi} href={a.lien} className="ml-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Lien>)}
         </p>
       );
 }

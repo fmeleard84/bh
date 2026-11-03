@@ -37,7 +37,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   r.questions = dernier?.auteur === "directeur" && /^\d+\.\s/m.test(String(dernier.contenu)) ? 1 : 0;
   const actions: ActionProprietaire[] = [];
   if (r.questions) actions.push({ quoi: "Le directeur attend votre réponse", pourquoi: "Ses questions servent à établir le profil de l'entreprise.", lien: `${b}/direction`, libelle: "Répondre" });
-  if (r.profil_valide === false && r.audits_finis >= 1 && !r.questions) actions.push({ quoi: "Validez le profil de l'entreprise", pourquoi: "La stratégie se lance dès que le profil est validé.", lien: `${b}/direction`, libelle: "Relire et valider" });
+  if (r.profil_valide === false && r.audits_finis >= 1 && !r.questions) actions.push({ quoi: "Validez le profil de l'entreprise", pourquoi: "La stratégie se lance dès que le profil est validé.", lien: `${b}/direction#profil`, libelle: "Relire et valider" });
   if (r.strategie === "proposee") actions.push({ quoi: "Une stratégie attend votre décision", pourquoi: "Canaux, budgets et objectifs : rien ne démarre sans votre validation.", lien: `${b}/strategie`, libelle: "Décider" });
   if (r.campagnes) actions.push({ quoi: `${r.campagnes} campagne${r.campagnes > 1 ? "s" : ""} : dépense à approuver`, pourquoi: "Aucune dépense sans votre accord, campagne par campagne.", lien: `${b}/campagnes`, libelle: "Examiner" });
   if (r.sujets) actions.push({ quoi: `${r.sujets} sujet${r.sujets > 1 ? "s" : ""} du calendrier éditorial`, pourquoi: "Cochez ceux à commander à la Rédaction.", lien: `${b}/contenus`, libelle: "Choisir" });

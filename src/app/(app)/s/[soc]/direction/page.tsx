@@ -146,7 +146,7 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
 
       <aside className="space-y-4">
         {(act.missions.length > 0 || act.attend === "strategie") && <ActiviteEnDirect a={{ ...act, attend_proprietaire: act.attend === "strategie", attend: act.attend === "strategie" ? "strategie" : null, directeur_travaille: false }} soc={soc} compact />}
-        <Card>
+        <Card id="profil" className="scroll-mt-20 transition-shadow target:ring-2 target:ring-primary">
           <CardHeader>
             <div className="flex items-center justify-between gap-2">
               <CardTitle className="text-sm">Profil de l'entreprise</CardTitle>
