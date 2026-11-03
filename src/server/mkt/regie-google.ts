@@ -205,6 +205,26 @@ export async function statutCampagneGoogle(jeton: string, client: string, campag
   await muter(jeton, client, "campaigns", [{ update: { resourceName: campagne, status }, updateMask: "status" }]);
 }
 
+/** Suppression d'une campagne (et de son budget) : essai à blanc, ou abandon avant activation. */
+export async function supprimerCampagneGoogle(jeton: string, client: string, f: ObjetsGoogle) {
+  if (f.campagne) await muter(jeton, client, "campaigns", [{ remove: f.campagne }]);
+  if (f.budget) await muter(jeton, client, "campaignBudgets", [{ remove: f.budget }]);
+}
+
+/** Ce que Google a enregistré pour la campagne : état, budget du jour, critères, mots-clés et annonces. */
+export async function detailCampagneGoogle(jeton: string, client: string, campagne: string) {
+  const n = id(campagne);
+  const [c] = await chercher<{ campaign: { status: string; advertisingChannelType: string }; campaignBudget: { amountMicros: string } }>(jeton, client,
+    `SELECT campaign.status, campaign.advertising_channel_type, campaign_budget.amount_micros FROM campaign WHERE campaign.id = ${n}`);
+  if (!c) throw new ErreurRegie(404, "campagne introuvable sur Google Ads");
+  const crit = await chercher<{ campaignCriterion: { type: string } }>(jeton, client, `SELECT campaign_criterion.type FROM campaign_criterion WHERE campaign.id = ${n}`);
+  const mots = await chercher(jeton, client, `SELECT ad_group_criterion.keyword.text FROM ad_group_criterion WHERE campaign.id = ${n} AND ad_group_criterion.type = 'KEYWORD'`);
+  const ads = await chercher<{ adGroupAd: { policySummary?: { approvalStatus?: string } } }>(jeton, client, `SELECT ad_group_ad.ad.id, ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE campaign.id = ${n}`);
+  return { statut: c.campaign.status, type: c.campaign.advertisingChannelType, quotidien_eur: Number(c.campaignBudget.amountMicros) / 1e6,
+    lieux: crit.filter((x) => x.campaignCriterion.type === "LOCATION").length, langues: crit.filter((x) => x.campaignCriterion.type === "LANGUAGE").length,
+    mots_cles: mots.length, annonces: ads.length };
+}
+
 export async function lireCampagneGoogle(jeton: string, client: string, campagne: string): Promise<{ status: string }> {
   const [l] = await chercher<{ campaign: { status: string } }>(jeton, client, `SELECT campaign.status FROM campaign WHERE campaign.id = ${id(campagne)}`);
   if (!l) throw new ErreurRegie(404, "campagne introuvable sur Google Ads");

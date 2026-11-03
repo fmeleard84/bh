@@ -11,6 +11,7 @@ import { demanderModifications, refuserStrategie, validerStrategie } from "@/ser
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, basculerEnReel, refuserCampagne } from "@/server/mkt/campagnes";
 import { plafonds, PORTEES, reglerPlafond } from "@/server/mkt/plafonds-pub";
+import { essaiRegie } from "@/server/mkt/essai-regies";
 import { actualiserComptes, choisirCompte, connecterCle, deconnecter, reglerPageArrivee, type Fournisseur } from "@/server/mkt/connexions-regies";
 import { deciderSujets } from "@/server/mkt/redaction";
 import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
@@ -221,6 +222,11 @@ export async function connexionRegieAction(_: EtatFormulaire, f: FormData): Prom
     else if (quoi === "choisir") await choisirCompte(user, dep, texte(f, "compte"), undefined, regie);
     else if (quoi === "page") await reglerPageArrivee(user, dep, texte(f, "page"), undefined, regie);
     else if (quoi === "deconnecter") await deconnecter(user, dep, undefined, regie);
+    else if (quoi === "essai") {
+      const r = await essaiRegie(user, dep, regie);
+      revalidatePath("/", "layout");
+      return r.ok ? { envoye: Date.now() } : { erreur: "L'essai a révélé un problème : voir le détail ci-dessous." };
+    }
     else if (quoi === "actualiser") {
       if (!(await actualiserComptes(user, dep, undefined, regie))) return { erreur: "Toujours aucun compte publicitaire : vérifiez qu'il est bien créé (et, pour Google, rattaché au compte administrateur), puis réessayez." };
     }

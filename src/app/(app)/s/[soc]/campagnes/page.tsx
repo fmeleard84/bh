@@ -65,6 +65,7 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
     statut: cx.statut, libelle: cx.libelle, devise: cx.devise, page_arrivee: cx.page_arrivee, erreur: cx.derniere_erreur,
     renouvellement: cx.renouvellement_expire_le ? new Date(cx.renouvellement_expire_le).toLocaleDateString("fr-FR") : null,
     comptes: cx.comptes_disponibles.map((x) => ({ id: x.id, nom: x.nom, devise: x.devise, statut: x.statut, organisation: x.organisation, page: x.page ?? null })),
+    essai: cx.dernier_essai ?? null,
   } : null;
   const lignesPlafonds: LignePlafond[] = await asUser(user.id, async (sql) => {
     const ps = new Map((await plafonds(sql, d.id)).map((p) => [p.regie, p]));

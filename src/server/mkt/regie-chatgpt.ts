@@ -96,7 +96,11 @@ export async function activerChatgpt(cle: string, f: ObjetsChatgpt) {
   await appel(cle, `/campaigns/${f.campagne}/activate`, { corps: {} });
 }
 export const pauseChatgpt = (cle: string, campagne: string) => appel(cle, `/campaigns/${campagne}/pause`, { corps: {} });
-export const lireCampagneChatgpt = (cle: string, campagne: string) => appel<{ id: string; status: string }>(cle, `/campaigns/${campagne}`);
+/** Archivage (OpenAI ne supprime pas : l'archive est définitive et ne diffuse plus jamais). */
+export const archiverChatgpt = (cle: string, campagne: string) => appel(cle, `/campaigns/${campagne}/archive`, { corps: {} });
+export const lireGroupeChatgpt = (cle: string, groupe: string) => appel<{ id: string; status: string; context_hints?: string[] }>(cle, `/ad_groups/${groupe}`);
+export const lireAnnonceChatgpt = (cle: string, annonce: string) => appel<{ id: string; status: string; review?: { status?: string } }>(cle, `/ads/${annonce}`);
+export const lireCampagneChatgpt = (cle: string, campagne: string) => appel<{ id: string; status: string; budget?: { lifetime_spend_limit_micros?: number }; targeting?: { locations?: { countries?: string[] } } }>(cle, `/campaigns/${campagne}`);
 
 /** Statistiques quotidiennes depuis le début (dépense en unités de la devise du compte). */
 export async function statistiquesChatgpt(cle: string, campagne: string, debut: Date): Promise<JourStat[]> {

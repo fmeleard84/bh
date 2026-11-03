@@ -278,8 +278,25 @@ export const statutCampagne = (jeton: string, compte: string, campagne: string, 
 export const statutCreation = (jeton: string, compte: string, creation: string, intendedStatus: string) =>
   maj(jeton, `/adAccounts/${compte}/creatives/${enc(`urn:li:sponsoredCreative:${creation}`)}`, { intendedStatus });
 
+/**
+ * Suppression des objets d'un brouillon (essai à blanc, ou abandon avant activation). LinkedIn
+ * n'accepte de supprimer que ce qui est encore en brouillon : rien d'actif n'est touché ici.
+ */
+export const supprimerCreation = (jeton: string, compte: string, creation: string) =>
+  appel(jeton, `/adAccounts/${compte}/creatives/${enc(`urn:li:sponsoredCreative:${creation}`)}`, { methode: "DELETE", restli: "DELETE" });
+export const supprimerCampagne = (jeton: string, compte: string, campagne: string) => appel(jeton, `/adAccounts/${compte}/adCampaigns/${campagne}`, { methode: "DELETE" });
+export const supprimerGroupe = (jeton: string, compte: string, groupe: string) => appel(jeton, `/adAccounts/${compte}/adCampaignGroups/${groupe}`, { methode: "DELETE" });
+export const supprimerPublication = (jeton: string, post: string) => appel(jeton, `/posts/${enc(post)}`, { methode: "DELETE" });
+export async function lireCreation(jeton: string, compte: string, creation: string) {
+  return (await appel<{ intendedStatus: string; content?: { reference?: string }; isServing?: boolean }>(jeton, `/adAccounts/${compte}/creatives/${enc(`urn:li:sponsoredCreative:${creation}`)}`)).donnees;
+}
+export async function lireGroupe(jeton: string, compte: string, groupe: string) {
+  return (await appel<{ status: string; totalBudget?: { amount: string; currencyCode: string } }>(jeton, `/adAccounts/${compte}/adCampaignGroups/${groupe}`)).donnees;
+}
+
 export async function lireCampagne(jeton: string, compte: string, campagne: string) {
-  return (await appel<{ status: string; servingStatuses?: string[]; name: string; runSchedule?: { start: number; end?: number } }>(jeton, `/adAccounts/${compte}/adCampaigns/${campagne}`)).donnees;
+  return (await appel<{ status: string; servingStatuses?: string[]; name: string; runSchedule?: { start: number; end?: number };
+    dailyBudget?: { amount: string; currencyCode: string }; politicalIntent?: string; targetingCriteria?: { include?: { and?: unknown[] } }; associatedEntity?: string }>(jeton, `/adAccounts/${compte}/adCampaigns/${campagne}`)).donnees;
 }
 
 export type { JourStat };

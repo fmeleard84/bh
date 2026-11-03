@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { AlertTriangle, CheckCircle2, Link2, Loader2, RefreshCw, Unplug } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FlaskConical, Link2, Loader2, RefreshCw, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { connexionRegieAction, type EtatFormulaire } from "@/app/(app)/mkt-actions";
@@ -9,6 +9,7 @@ import { connexionRegieAction, type EtatFormulaire } from "@/app/(app)/mkt-actio
 export interface ConnexionVue {
   statut: string; libelle: string; devise: string | null; page_arrivee: string | null; renouvellement: string | null; erreur: string | null;
   comptes: { id: string; nom: string; devise: string; statut: string; organisation: string | null; page?: string | null }[];
+  essai?: { ok: boolean; le: string; nettoye: boolean; etapes: { etape: string; ok: boolean; detail: string }[] } | null;
 }
 
 const REGIES = {
@@ -101,6 +102,7 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
           </label>
           <Button variant="outline" disabled={enCours}>Enregistrer</Button>
         </form>
+        <Essai connexion={connexion} R={R} action={action} enCours={enCours} departement={departement} fournisseur={fournisseur} />
         <form action={action} className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           <input type="hidden" name="departement" value={departement} /><input type="hidden" name="fournisseur" value={fournisseur} />
           <input type="hidden" name="action" value="deconnecter" />
@@ -120,4 +122,35 @@ function PageLinkedin({ c }: { c: ConnexionVue["comptes"][number] }) {
   return <span className="text-muted-foreground"> · page{" "}
     <a href={`https://www.linkedin.com/company/${id}/`} target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-2">
       {c.page ? `« ${c.page} »` : `n° ${id} (voir laquelle)`}</a></span>;
+}
+
+/**
+ * Essai à blanc sur le vrai compte : une campagne complète est créée en brouillon ou en pause,
+ * relue chez la régie, jamais activée, puis supprimée. Le rapport reste affiché.
+ */
+function Essai({ connexion, R, action, enCours, departement, fournisseur }: { connexion: ConnexionVue; R: { nom: string }; action: (f: FormData) => void; enCours: boolean; departement: string; fournisseur: string }) {
+  const e = connexion.essai;
+  return (
+    <div className="mt-4 rounded-md border border-border p-3">
+      <form action={action} className="flex flex-wrap items-center gap-2">
+        <input type="hidden" name="departement" value={departement} /><input type="hidden" name="fournisseur" value={fournisseur} />
+        <input type="hidden" name="action" value="essai" />
+        <Button variant="outline" size="sm" disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <FlaskConical />} Tester de bout en bout, sans dépense</Button>
+        <span className="text-xs text-muted-foreground">Crée une vraie campagne {R.nom} en brouillon (ciblage, visuel, textes), la relit, ne l&apos;active jamais, puis la supprime.</span>
+      </form>
+      {e && (
+        <div className="mt-3 text-xs">
+          <p className={e.ok ? "font-medium text-success" : "font-medium text-warning"}>
+            {e.ok ? <CheckCircle2 className="mr-1 inline size-4" /> : <AlertTriangle className="mr-1 inline size-4" />}
+            Essai du {new Date(e.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} : {e.ok ? "tout fonctionne, la campagne d'essai a été supprimée." : e.nettoye ? "un problème à corriger (rien n'est resté chez la régie)." : "un problème à corriger."}
+          </p>
+          <ul className="mt-2 space-y-1">
+            {e.etapes.map((x, i) => (
+              <li key={i} className="flex gap-2"><span className={x.ok ? "text-success" : "text-danger"}>{x.ok ? "✓" : "✗"}</span><span><b>{x.etape}</b> : {x.detail}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
 }

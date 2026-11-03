@@ -6,6 +6,7 @@ import { creerDepartement } from "../src/server/mkt/departements";
 import { brancherReveil, traiter } from "../src/server/mkt/orchestrateur";
 import { approuverCampagne, brancherConnexionCampagnes, proposerCampagnes, synchroniserReelles, totaux } from "../src/server/mkt/campagnes";
 import { dechiffrer } from "../src/server/mkt/coffre";
+import { essaiRegie } from "../src/server/mkt/essai-regies";
 import { connecterCle } from "../src/server/mkt/connexions-regies";
 import { traduireZones } from "../src/server/mkt/regie-chatgpt";
 import { plateforme } from "../src/server/mkt/plateformes";
@@ -33,10 +34,12 @@ function fauxOpenai() {
       if (p === "/ads" && String((corps.creative as { title: string }).title).length > 50) return json(400, { error: { message: "title too long", param: "creative.title" } });
       return json(200, { id: `${p === "/campaigns" ? "cmpn" : p === "/ad_groups" ? "adgrp" : "ad"}_${++n}`, status: "paused" });
     }
-    const act = p.match(/^\/(campaigns|ad_groups|ads)\/([^/]+)\/(activate|pause)$/);
-    if (act) { if (act[1] === "campaigns") etat.statut = act[3] === "activate" ? "active" : "paused"; return json(200, { id: act[2], status: etat.statut }); }
+    const act = p.match(/^\/(campaigns|ad_groups|ads)\/([^/]+)\/(activate|pause|archive)$/);
+    if (act) { if (act[1] === "campaigns") etat.statut = { activate: "active", pause: "paused", archive: "archived" }[act[3]]!; return json(200, { id: act[2], status: etat.statut }); }
+    if (/^\/ad_groups\/[^/]+$/.test(p)) return json(200, { id: p.split("/")[2], status: "paused", context_hints: ["x"] });
+    if (/^\/ads\/[^/]+$/.test(p)) return json(200, { id: p.split("/")[2], status: "paused" });
     if (/^\/campaigns\/[^/]+\/insights$/.test(p)) return json(200, { object: "list", data: etat.stats.map((s) => ({ readable_time: s.d, impressions: s.imp, clicks: s.cl, spend: s.spend, conversions: null })), has_more: false });
-    if (/^\/campaigns\/[^/]+$/.test(p)) return json(200, { id: p.split("/")[2], status: etat.statut });
+    if (/^\/campaigns\/[^/]+$/.test(p)) return json(200, { id: p.split("/")[2], status: etat.statut, budget: { lifetime_spend_limit_micros: 1_000_000 }, targeting: { locations: { countries: ["FR"] } } });
     return json(404, { error: { message: `inconnu ${p}` } });
   });
   return { srv, recus, etat, demarrer: () => new Promise<string>((ok) => srv.listen(0, "127.0.0.1", () => ok(`http://127.0.0.1:${(srv.address() as { port: number }).port}/v1`))) };
@@ -96,7 +99,21 @@ describe.skipIf(!ADMIN_URL)("mkt : ChatGPT Ads réel, contre un faux OpenAI", ()
     await echoue(b.commeApp(admin, (tx) => tx`select jetons_chiffres from mkt.connexions`), /permission denied/);
   });
 
+  it("essai à blanc : campagne, groupe et annonce créés EN PAUSE (plafond à vie 1 €), relus, jamais activés, puis archivés", async () => {
+    const avant = oa.recus.length;
+    const r = await essaiRegie({ id: admin }, dep, "chatgpt_ads", b.sql);
+    expect(r.etapes.filter((e) => !e.ok)).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.etapes.find((e) => e.etape === "relecture chez OpenAI")!.detail).toBe("campagne paused, plafond à vie 1 €, pays FR, groupe paused (1 sujet), annonce paused");
+    const faits = oa.recus.slice(avant);
+    expect(faits.filter((x) => x.chemin.endsWith("/activate"))).toEqual([]);
+    expect(faits.find((x) => x.chemin === "/v1/campaigns" && x.methode === "POST")!.corps).toMatchObject({ status: "paused", budget: { lifetime_spend_limit_micros: 1_000_000 } });
+    expect(faits.filter((x) => x.chemin.endsWith("/archive")).length).toBe(1);
+    oa.etat.statut = "paused";
+  });
+
   it("campagne réelle : tout créé en pause (plafond à vie = montant approuvé, pays, sujets, enchère fixe), puis activé", async () => {
+    const depart = oa.recus.length;
     await proposerCampagnes(b.sql, await mission(), { resume: "", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [], donnees: { campagnes: [plan] } } as never, "chatgpt_ads");
     const [c] = await b.sql`select id, simulation, objectif_regie from mkt.campagnes where departement_id = ${dep}`;
     expect(c).toMatchObject({ simulation: false, objectif_regie: "CLICKS" });
@@ -105,13 +122,13 @@ describe.skipIf(!ADMIN_URL)("mkt : ChatGPT Ads réel, contre un faux OpenAI", ()
     const [x] = await b.sql`select * from mkt.campagnes where id = ${c.id}`;
     expect(x.motif_statut).toBeNull();
     expect(x.statut).toBe("active");
-    const post = (chemin: string) => oa.recus.filter((r) => r.methode === "POST" && r.chemin === `/v1${chemin}`).map((r) => r.corps);
+    const post = (chemin: string) => oa.recus.slice(depart).filter((r) => r.methode === "POST" && r.chemin === `/v1${chemin}`).map((r) => r.corps);
     expect(post("/campaigns")[0]).toMatchObject({ status: "paused", bidding_type: "clicks", budget: { lifetime_spend_limit_micros: 100_000_000 },
       targeting: { locations: { countries: ["FR"] } }, landing_page_configuration: { query_string_template: "utm_source=chatgpt&utm_medium=paid&utm_campaign=visible-dans-chatgpt" } });
     expect(post("/ad_groups")[0]).toMatchObject({ status: "paused", context_hints: plan.ciblage.sujets,
       bidding_config: { billing_event_type: "click", strategy: "fixed_bid", max_bid_micros: 3_500_000 } });
     expect(post("/ads")[0]).toMatchObject({ status: "paused", creative: { type: "chat_card", title: "Ce que ChatGPT dit de vous", target_url: "https://isoligne.com/audit" } });
-    const activations = oa.recus.filter((r) => r.chemin.endsWith("/activate")).map((r) => r.chemin.split("/")[2]);
+    const activations = oa.recus.slice(depart).filter((r) => r.chemin.endsWith("/activate")).map((r) => r.chemin.split("/")[2]);
     expect(activations).toEqual(["ads", "ad_groups", "campaigns"]);
     const avant = oa.recus.length;
     await vider();

@@ -33,11 +33,11 @@ export const regieConfiguree = (f: Fournisseur) => REGIES[f].configure();
 export interface EtatConnexion {
   id: string; fournisseur: Fournisseur; statut: string; libelle: string; compte_externe: string; devise: string | null; organisation: string | null;
   page_arrivee: string | null; maj_le: Date; jeton_expire_le: Date | null; renouvellement_expire_le: Date | null; derniere_erreur: string | null;
-  comptes_disponibles: CompteRegie[];
+  comptes_disponibles: CompteRegie[]; dernier_essai: import("./essai-regies").RapportEssai | null;
 }
 
 export async function connexionLive(sql: Sql, dep: string, fournisseur = "linkedin_ads"): Promise<EtatConnexion | null> {
-  const [c] = await sql`select id, fournisseur, statut, libelle, compte_externe, devise, organisation, page_arrivee, maj_le, jeton_expire_le, renouvellement_expire_le, derniere_erreur, comptes_disponibles
+  const [c] = await sql`select id, fournisseur, statut, libelle, compte_externe, devise, organisation, page_arrivee, maj_le, jeton_expire_le, renouvellement_expire_le, derniere_erreur, comptes_disponibles, dernier_essai
                         from mkt.connexions where departement_id = ${dep} and fournisseur = ${fournisseur} and mode = 'live' and statut <> 'revoquee' limit 1`;
   return (c as unknown as EtatConnexion) ?? null;
 }
@@ -104,7 +104,8 @@ export async function choisirCompte(user: Pick<SessionUser, "id">, dep: string, 
   const [{ site }] = await sql`select s.site from mkt.departements d join hub.societes s on s.code = d.societe_code where d.id = ${dep}`;
   const pageParDefaut = site ? `https://${String(site).replace(/^https?:\/\//, "").replace(/\/$/, "")}/` : null;
   await sql`update mkt.connexions set compte_externe = ${c.id}, libelle = ${`${c.nom} (${R.nom}, compte ${c.id})`}, devise = ${c.devise},
-              organisation = ${c.organisation}, statut = 'active', page_arrivee = coalesce(page_arrivee, ${pageParDefaut}), derniere_erreur = null, maj_le = now()
+              organisation = ${c.organisation}, statut = 'active', page_arrivee = coalesce(page_arrivee, ${pageParDefaut}), derniere_erreur = null,
+              dernier_essai = case when compte_externe = ${c.id} then dernier_essai end, maj_le = now()
             where id = ${cx.id}`;
   await journaliser(sql, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: `connexion.${f}.compte_choisi`, metadonnees: { compte: c.id, nom: c.nom } });
 }

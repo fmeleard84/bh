@@ -7,6 +7,7 @@ import { brancherReveil, traiter } from "../src/server/mkt/orchestrateur";
 import { approuverCampagne, brancherConnexionCampagnes, proposerCampagnes, synchroniserReelles, totaux } from "../src/server/mkt/campagnes";
 import { dechiffrer } from "../src/server/mkt/coffre";
 import { actualiserComptes, choisirCompte, demarrerConnexion, terminerConnexion } from "../src/server/mkt/connexions-regies";
+import { essaiRegie } from "../src/server/mkt/essai-regies";
 import { jetonValide } from "../src/server/mkt/jetons-regies";
 import { dateGoogle } from "../src/server/mkt/regie-google";
 import "../src/server/mkt/executeurs";
@@ -48,6 +49,10 @@ function fauxGoogle() {
       if (q.includes("FROM geo_target_constant")) return json(200, { results: [
         { geoTargetConstant: { resourceName: "geoTargetConstants/20321", name: "Brittany" } }, { geoTargetConstant: { resourceName: "geoTargetConstants/20330", name: "Ile-de-France" } }] });
       if (q.includes("metrics.")) return json(200, { results: etat.stats.map((s) => ({ segments: { date: s.d }, metrics: { impressions: String(s.imp), clicks: String(s.cl), costMicros: s.micros, conversions: s.conv ?? 0 } })) });
+      if (q.includes("campaign.advertising_channel_type")) return json(200, { results: [{ campaign: { status: etat.statut, advertisingChannelType: "SEARCH" }, campaignBudget: { amountMicros: "1000000" } }] });
+      if (q.includes("FROM campaign_criterion")) return json(200, { results: [{ campaignCriterion: { type: "LOCATION" } }, { campaignCriterion: { type: "LOCATION" } }, { campaignCriterion: { type: "LANGUAGE" } }, { campaignCriterion: { type: "KEYWORD" } }] });
+      if (q.includes("FROM ad_group_criterion")) return json(200, { results: [{ adGroupCriterion: { keyword: { text: "essai bh technique" } } }] });
+      if (q.includes("FROM ad_group_ad")) return json(200, { results: [{ adGroupAd: { ad: { id: "1" } } }] });
       if (q.includes("campaign.status")) return json(200, { results: [{ campaign: { status: etat.statut } }] });
       return json(400, { error: { message: `requête inattendue ${q}` } });
     }
@@ -118,7 +123,25 @@ describe.skipIf(!ADMIN_URL)("mkt : Google Ads réel, contre un faux Google", () 
     expect(go.recus.every((r) => r.mcc === MCC)).toBe(true);
   });
 
+  it("essai à blanc : campagne de recherche créée EN PAUSE, relue, jamais activée, puis supprimée avec son budget", async () => {
+    await b.sql`update mkt.connexions set page_arrivee = 'https://isoligne.com/' where departement_id = ${dep} and fournisseur = 'google_ads'`;
+    const avant = go.recus.length;
+    const r = await essaiRegie({ id: admin }, dep, "google_ads", b.sql);
+    expect(r.etapes.filter((e) => !e.ok)).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.etapes.find((e) => e.etape === "relecture chez Google")!.detail).toBe("campagne PAUSED (SEARCH), 1 €/jour, 2 zones, 1 langue, 1 mot-clé, 1 annonce");
+    const faits = go.recus.slice(avant);
+    const camp = faits.find((x) => x.chemin.endsWith("campaigns:mutate"))!.corps as { operations: { create: { status: string; name: string } }[] };
+    expect(camp.operations[0].create).toMatchObject({ status: "PAUSED" });
+    expect(camp.operations[0].create.name).toMatch(/^\[ESSAI BH, ne pas activer\]/);
+    // Jamais d'activation ; suppression de la campagne puis du budget.
+    expect(faits.some((x) => JSON.stringify(x.corps).includes('"ENABLED"') && x.chemin.endsWith("campaigns:mutate"))).toBe(false);
+    const retraits = faits.filter((x) => JSON.stringify(x.corps).includes('"remove"')).map((x) => x.chemin.split("/").pop());
+    expect(retraits).toEqual(["campaigns:mutate", "campaignBudgets:mutate"]);
+  });
+
   it("campagne proposée en réel ; approbation → campagne créée EN PAUSE, complète, puis activée", async () => {
+    const depart = go.recus.length;
     await proposerCampagnes(b.sql, await mission(), { resume: "", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [], donnees: { campagnes: [plan] } } as never, "google_ads");
     const [c] = await b.sql`select id, simulation, objectif_regie from mkt.campagnes where departement_id = ${dep}`;
     expect(c).toMatchObject({ simulation: false, objectif_regie: "SEARCH" });
@@ -129,7 +152,7 @@ describe.skipIf(!ADMIN_URL)("mkt : Google Ads réel, contre un faux Google", () 
     expect(x.motif_statut).toBeNull();
     expect(x.statut).toBe("active");
     expect(x.id_externe).toMatch(/^customers\/1112223333\/campaigns\/\d+$/);
-    const mut = (r: string) => go.recus.filter((q) => q.chemin.endsWith(`/${r}:mutate`)).map((q) => q.corps.operations as Record<string, unknown>[]);
+    const mut = (r: string) => go.recus.slice(depart).filter((q) => q.chemin.endsWith(`/${r}:mutate`)).map((q) => q.corps.operations as Record<string, unknown>[]);
     expect(mut("campaignBudgets")[0][0]).toMatchObject({ create: { amountMicros: "10000000", deliveryMethod: "STANDARD", explicitlyShared: false } });
     const [creation] = mut("campaigns")[0];
     expect(creation.create).toMatchObject({ status: "PAUSED", advertisingChannelType: "SEARCH", targetSpend: {}, containsEuPoliticalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
