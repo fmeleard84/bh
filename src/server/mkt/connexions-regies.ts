@@ -7,7 +7,8 @@ import { coffreDisponible } from "./coffre";
 import * as li from "./regie-linkedin";
 import * as g from "./regie-google";
 import * as o from "./regie-chatgpt";
-import { garderJetons, type Jetons } from "./jetons-regies";
+import { garderJetons, jetonValide, type Jetons } from "./jetons-regies";
+import { ErreurRegie } from "./regie-commun";
 
 /**
  * Connexion d'une direction à son compte publicitaire LinkedIn réel : autorisation chez LinkedIn
@@ -105,6 +106,25 @@ export async function choisirCompte(user: Pick<SessionUser, "id">, dep: string, 
               organisation = ${c.organisation}, statut = 'active', page_arrivee = coalesce(page_arrivee, ${pageParDefaut}), derniere_erreur = null, maj_le = now()
             where id = ${cx.id}`;
   await journaliser(sql, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: `connexion.${f}.compte_choisi`, metadonnees: { compte: c.id, nom: c.nom } });
+}
+
+/**
+ * Relit chez la régie les comptes publicitaires accessibles, avec l'autorisation déjà donnée (sans
+ * repasser par la régie) : utile quand le compte vient d'être créé. S'il n'y en a qu'un et qu'aucun
+ * n'est encore choisi, il est choisi d'office. Rend le nombre de comptes trouvés.
+ */
+export async function actualiserComptes(user: Pick<SessionUser, "id">, dep: string, sql: Sql = sysSql(), f: Fournisseur = "linkedin_ads"): Promise<number> {
+  if (!(await peutGerer(user.id, dep, sql))) throw new ErreurDroit("droit insuffisant");
+  const R = REGIES[f];
+  const cx = await connexionLive(sql, dep, f);
+  if (!cx || f === "chatgpt_ads") throw new ErreurMetier(`aucune autorisation ${R.nom} à relire : connectez le compte`);
+  let comptes: CompteRegie[];
+  try { comptes = await R.comptes(await jetonValide(sql, cx.id)); }
+  catch (e) { if (e instanceof ErreurRegie) throw new ErreurMetier(`${R.nom} ne répond pas à la lecture des comptes (${e.message}) : reconnectez le compte`); throw e; }
+  await sql`update mkt.connexions set comptes_disponibles = ${sql.json(comptes as never)}, maj_le = now() where id = ${cx.id}`;
+  await journaliser(sql, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: `connexion.${f}.comptes_relus`, metadonnees: { comptes: comptes.length } });
+  if (cx.statut === "a_choisir" && comptes.length === 1 && comptes[0].statut === "ACTIVE" && (!R.page || comptes[0].organisation)) await choisirCompte(user, dep, comptes[0].id, sql, f);
+  return comptes.length;
 }
 
 export async function reglerPageArrivee(user: Pick<SessionUser, "id">, dep: string, url: string, sql: Sql = sysSql(), f: Fournisseur = "linkedin_ads"): Promise<void> {

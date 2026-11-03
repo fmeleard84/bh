@@ -6,7 +6,7 @@ import { creerDepartement } from "../src/server/mkt/departements";
 import { brancherReveil, traiter } from "../src/server/mkt/orchestrateur";
 import { approuverCampagne, brancherConnexionCampagnes, proposerCampagnes, synchroniserReelles, totaux } from "../src/server/mkt/campagnes";
 import { dechiffrer } from "../src/server/mkt/coffre";
-import { demarrerConnexion, terminerConnexion } from "../src/server/mkt/connexions-regies";
+import { actualiserComptes, demarrerConnexion, terminerConnexion } from "../src/server/mkt/connexions-regies";
 import { jetonValide } from "../src/server/mkt/jetons-regies";
 import { dateGoogle } from "../src/server/mkt/regie-google";
 import "../src/server/mkt/executeurs";
@@ -16,7 +16,7 @@ const MCC = "3409334872", CLIENT = "1112223333";
 /** Faux Google Ads : OAuth, recherche GAQL, mutations ; garde chaque demande reçue. */
 function fauxGoogle() {
   const recus: { chemin: string; corps: Record<string, unknown>; mcc?: string }[] = [];
-  const etat = { jeton: "G1", refresh: "GR1", statut: "PAUSED", stats: [] as { d: string; imp: number; cl: number; micros: string; conv?: number }[] };
+  const etat = { sansCompte: false, jeton: "G1", refresh: "GR1", statut: "PAUSED", stats: [] as { d: string; imp: number; cl: number; micros: string; conv?: number }[] };
   const lire = (req: IncomingMessage) => new Promise<string>((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); });
   let n = 0;
   const srv = createServer(async (req, res) => {
@@ -40,7 +40,7 @@ function fauxGoogle() {
     if (act === "googleAds:search") {
       const q = String(corps.query);
       if (q.includes("FROM customer_client")) return json(200, { results: [
-        { customerClient: { id: CLIENT, descriptiveName: "Isoligne", currencyCode: "EUR", manager: false, status: "ENABLED", timeZone: "Europe/Paris" } },
+        ...(etat.sansCompte ? [] : [{ customerClient: { id: CLIENT, descriptiveName: "Isoligne", currencyCode: "EUR", manager: false, status: "ENABLED", timeZone: "Europe/Paris" } }]),
         { customerClient: { id: MCC, descriptiveName: "LUNA admin", currencyCode: "EUR", manager: true, status: "ENABLED", timeZone: "Europe/Paris" } }] });
       if (q.includes("FROM geo_target_constant")) return json(200, { results: [
         { geoTargetConstant: { resourceName: "geoTargetConstants/20321", name: "Brittany" } }, { geoTargetConstant: { resourceName: "geoTargetConstants/20330", name: "Ile-de-France" } }] });
@@ -95,11 +95,15 @@ describe.skipIf(!ADMIN_URL)("mkt : Google Ads réel, contre un faux Google", () 
   }, 120_000);
   afterAll(async () => { go?.srv.close(); await b?.fermer(); });
 
-  it("connexion : autorisation hors ligne demandée, comptes du compte administrateur, compte unique choisi d'office", async () => {
+  it("connexion : autorisation hors ligne demandée ; sans compte, on attend ; compte créé ensuite, relu sans réautoriser et choisi d'office", async () => {
     const url = new URL(await demarrerConnexion({ id: admin }, dep, b.sql, "google_ads"));
     expect(url.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/adwords");
     expect(url.searchParams.get("access_type")).toBe("offline");
-    expect(await terminerConnexion(admin, url.searchParams.get("state")!, "bon", b.sql)).toEqual({ soc: "isoligne", statut: "active" });
+    go.etat.sansCompte = true;
+    expect(await terminerConnexion(admin, url.searchParams.get("state")!, "bon", b.sql)).toEqual({ soc: "isoligne", statut: "a_choisir" });
+    expect(await actualiserComptes({ id: admin }, dep, b.sql, "google_ads")).toBe(0);
+    go.etat.sansCompte = false; // le compte vient d'être créé sous le compte administrateur
+    expect(await actualiserComptes({ id: admin }, dep, b.sql, "google_ads")).toBe(1);
     const [cx] = await b.sql`select * from mkt.connexions where departement_id = ${dep} and fournisseur = 'google_ads' and mode = 'live'`;
     expect(cx).toMatchObject({ statut: "active", compte_externe: CLIENT, devise: "EUR" });
     expect(cx.comptes_disponibles.map((c: { id: string }) => c.id)).toEqual([CLIENT]); // le compte administrateur n'est pas proposé

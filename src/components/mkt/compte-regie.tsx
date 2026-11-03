@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { AlertTriangle, CheckCircle2, Link2, Loader2, Unplug } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Link2, Loader2, RefreshCw, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { connexionRegieAction, type EtatFormulaire } from "@/app/(app)/mkt-actions";
@@ -67,7 +67,7 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
           <input type="hidden" name="departement" value={departement} /><input type="hidden" name="fournisseur" value={fournisseur} />
           <input type="hidden" name="action" value="choisir" />
           {connexion.erreur && <p className="text-warning">{connexion.erreur}</p>}
-          {connexion.comptes.length === 0 && <p className="text-warning">Aucun compte publicitaire accessible avec ce profil. Créez-le chez {R.nom} (avec un moyen de paiement{fournisseur === "google_ads" ? ", rattaché au compte administrateur" : ""}), puis reconnectez.</p>}
+          {connexion.comptes.length === 0 && <p className="text-warning">Aucun compte publicitaire accessible avec ce profil. Créez-le chez {R.nom}{fournisseur === "google_ads" ? " depuis le compte administrateur (Comptes > + > Créer un compte)" : ""}, puis cliquez « Rechercher à nouveau » ci-dessous.</p>}
           {connexion.comptes.map((c) => (
             <label key={c.id} className={`flex items-center gap-2 ${inutilisable(c) ? "opacity-60" : ""}`}>
               <input type="radio" name="compte" value={c.id} disabled={inutilisable(c)} defaultChecked={c.id === connexion.comptes.find((x) => !inutilisable(x))?.id} />
@@ -76,6 +76,15 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
             </label>
           ))}
           {connexion.comptes.some((c) => !inutilisable(c)) && <Button disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Utiliser ce compte</Button>}
+        </form>
+      )}
+      {connexion && connexion.statut === "a_choisir" && fournisseur !== "chatgpt_ads" && (
+        <form action={action} className="mt-3 flex flex-wrap items-center gap-2">
+          <input type="hidden" name="departement" value={departement} /><input type="hidden" name="fournisseur" value={fournisseur} />
+          <input type="hidden" name="action" value="actualiser" />
+          <span className="text-xs text-muted-foreground">{connexion.comptes.length ? "Le compte attendu n'est pas dans la liste ?" : "Compte créé entre-temps ?"}</span>
+          <Button variant={connexion.comptes.length ? "outline" : "default"} disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <RefreshCw />} Rechercher à nouveau</Button>
+          <Button asChild variant="ghost"><a href={connecter}><Link2 /> Reconnecter {R.nom}</a></Button>
         </form>
       )}
 
