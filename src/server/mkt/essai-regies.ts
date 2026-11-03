@@ -109,7 +109,7 @@ export async function essaiRegie(user: Pick<SessionUser, "id">, dep: string, f: 
         await essayer("lecture des statistiques", () => g.statistiquesGoogle(jeton, cx.compte_externe, fait.campagne!, new Date(), fuseau), (j) => `acceptée (${j.length} jour de données, normal pour une campagne en pause)`);
       }
     } finally {
-      try { await g.supprimerCampagneGoogle(jeton, cx.compte_externe, fait); nettoye = true; noter("suppression", true, fait.campagne ? "campagne et budget supprimés chez Google" : "rien à supprimer"); }
+      try { await g.supprimerCampagneGoogle(jeton, cx.compte_externe, fait); nettoye = true; noter("suppression", true, fait.campagne ? "campagne et budget supprimés chez Google" : fait.budget ? "budget (créé avant le refus) supprimé chez Google" : "rien à supprimer"); }
       catch (e) { noter("suppression", false, `${(e as Error).message.slice(0, 300)} ; supprimez « ${nom} » dans Google Ads (elle est en pause)`); }
     }
   }
