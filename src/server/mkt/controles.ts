@@ -98,7 +98,12 @@ export function sansMarqueur(t: string): string {
 
 export function sansReferencesInternes<T>(x: T): T {
   if (typeof x === "string") {
-    return x.replace(/\s*\((?:sources?\s*:\s*)?(?:livrable|faits|redaction):[^)]*\)/gi, "").replace(/\b(?:livrable|faits|redaction):[a-z0-9:_.-]+/gi, "").replace(/\s{2,}/g, " ").trim() as T;
+    return x
+      .replace(/\s*\((?:sources?\s*:\s*)?(?:livrable|faits|redaction):[^)]*\)/gi, "")
+      // La référence avec ses guillemets et le mot qui l'introduit (« via `livrable:audit-marche` ») : rien d'orphelin ne reste.
+      .replace(/(?:\s*,)?\s*(?:\b(?:via|selon|d'après|d’après|cf\.?|voir|dans|sur|source\s*:)\s+)?[`«"'“]?\s*\b(?:livrable|faits|redaction):[a-z0-9:_.-]+\s*[`»"'”]?/gi, "")
+      .replace(/(?:\s*\b(?:via|selon|d'après|d’après|cf\.?|voir|dans|sur)\b)?\s*``/gi, "")
+      .replace(/\(\s*\)/g, "").replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim() as T;
   }
   if (Array.isArray(x)) return x.map((y) => sansReferencesInternes(y)) as T;
   if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, sansReferencesInternes(v)])) as T;

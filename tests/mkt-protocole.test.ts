@@ -285,7 +285,12 @@ describe("références internes retirées des textes montrés au propriétaire",
   const { sansReferencesInternes } = await import("../src/server/mkt/controles");
   it("retire les balises de source, garde le texte", () => {
     expect(sansReferencesInternes("Générer 1 démo par mois (livrable:strategie-v2-1)")).toBe("Générer 1 démo par mois");
-    expect(sansReferencesInternes({ a: ["Taux de 50 % (source : livrable:audit-offre)", "vu sur faits:performance-2026-12-01"] })).toEqual({ a: ["Taux de 50 %", "vu sur"] });
+    expect(sansReferencesInternes({ a: ["Taux de 50 % (source : livrable:audit-offre)", "vu sur faits:performance-2026-12-01"] })).toEqual({ a: ["Taux de 50 %", "vu"] });
+    expect(sansReferencesInternes("la prospection directe (ciblage des 96 entreprises identifiées en DROM via `livrable:audit-marche`) et Google Ads"))
+      .toBe("la prospection directe (ciblage des 96 entreprises identifiées en DROM) et Google Ads");
+    // Texte déjà enregistré avec la référence retirée mais ses guillemets restés.
+    expect(sansReferencesInternes("ciblage des 96 entreprises identifiées en DROM via ``) et")).toBe("ciblage des 96 entreprises identifiées en DROM) et");
+    expect(sansReferencesInternes("Le marché est étroit, selon livrable:audit-marche, mais solvable.")).toBe("Le marché est étroit, mais solvable.");
     expect(sansReferencesInternes(12)).toBe(12);
   });
 });
