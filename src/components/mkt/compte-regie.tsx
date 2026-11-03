@@ -27,7 +27,7 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
   const [etat, action, enCours] = useActionState<EtatFormulaire, FormData>(connexionRegieAction, {});
   const connecter = `/api/mkt/${R.chemin}/connecter?soc=${encodeURIComponent(soc)}`;
   /** Un compte LinkedIn sans page entreprise ne peut rien publier : il n'est pas proposé au choix. */
-  const inutilisable = (c: ConnexionVue["comptes"][number]) => fournisseur === "linkedin_ads" && !c.organisation;
+  const inutilisable = (c: ConnexionVue["comptes"][number]) => c.statut === "NON_ACTIVE" || (fournisseur === "linkedin_ads" && !c.organisation);
   const info = message === "ok" ? `Compte ${R.nom} connecté.` : message === "choisir" ? "Autorisation reçue : choisissez le compte publicitaire." : message;
   return (
     <section className="rounded-lg border border-border bg-card p-4 text-sm">
@@ -67,14 +67,16 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
           <input type="hidden" name="departement" value={departement} /><input type="hidden" name="fournisseur" value={fournisseur} />
           <input type="hidden" name="action" value="choisir" />
           {connexion.erreur && <p className="text-warning">{connexion.erreur}</p>}
-          {connexion.comptes.length === 0 && <p className="text-warning">Aucun compte publicitaire accessible avec ce profil. Créez-le chez {R.nom}{fournisseur === "google_ads" ? " depuis le compte administrateur (Comptes > + > Créer un compte)" : ""}, puis cliquez « Rechercher à nouveau » ci-dessous.</p>}
+          {connexion.comptes.length === 0 && <p className="text-warning">Aucun compte publicitaire accessible avec ce profil. Créez-le chez {R.nom}{fournisseur === "google_ads" ? " depuis le compte administrateur (Comptes > + > Créer un compte) et terminez sa facturation : Google ne montre un compte qu'une fois activé" : ""}, puis cliquez « Rechercher à nouveau » ci-dessous.</p>}
           {connexion.comptes.map((c) => (
             <label key={c.id} className={`flex items-center gap-2 ${inutilisable(c) ? "opacity-60" : ""}`}>
               <input type="radio" name="compte" value={c.id} disabled={inutilisable(c)} defaultChecked={c.id === connexion.comptes.find((x) => !inutilisable(x))?.id} />
-              <span>{c.nom} <span className="text-muted-foreground">· compte {c.id} · {c.devise}{c.statut !== "ACTIVE" ? ` · ${c.statut}` : ""}</span>
+              <span>{c.nom} <span className="text-muted-foreground">· compte {c.id}{c.devise ? ` · ${c.devise}` : ""}{c.statut !== "ACTIVE" && c.statut !== "NON_ACTIVE" ? ` · ${c.statut}` : ""}</span>
+                {c.statut === "NON_ACTIVE" && <span className="text-warning"> · pas encore activé chez {R.nom} : terminez sa facturation</span>}
                 {fournisseur === "linkedin_ads" && <PageLinkedin c={c} />}</span>
             </label>
           ))}
+          {connexion.comptes.length > 0 && connexion.comptes.every(inutilisable) && <p className="text-warning">Aucun de ces comptes n&apos;est utilisable pour l&apos;instant (voir le motif à côté de chacun). Une fois corrigé chez {R.nom}, cliquez « Rechercher à nouveau ».</p>}
           {connexion.comptes.some((c) => !inutilisable(c)) && <Button disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Utiliser ce compte</Button>}
         </form>
       )}

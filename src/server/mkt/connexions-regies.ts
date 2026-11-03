@@ -87,7 +87,7 @@ export async function terminerConnexion(userId: string, etat: string, code: stri
     await sql`update mkt.connexions set statut = 'a_choisir', derniere_erreur = 'le compte choisi n''est plus accessible avec ce profil' where id = ${id}`;
     return { soc, statut: "a_choisir" };
   }
-  if (cx?.statut === "a_choisir" && comptes.length === 1) { await choisirCompte({ id: userId }, dep, comptes[0].id, sql, f); return { soc, statut: "active" }; }
+  if (cx?.statut === "a_choisir" && comptes.length === 1 && comptes[0].statut === "ACTIVE" && (!R.page || comptes[0].organisation)) { await choisirCompte({ id: userId }, dep, comptes[0].id, sql, f); return { soc, statut: "active" }; }
   return { soc, statut: cx?.statut ?? "a_choisir" };
 }
 
@@ -98,6 +98,7 @@ export async function choisirCompte(user: Pick<SessionUser, "id">, dep: string, 
   if (!cx) throw new ErreurMetier(`aucun compte ${R.nom} connecté`);
   const c = cx.comptes_disponibles.find((x) => x.id === compteId);
   if (!c) throw new ErreurMetier("ce compte publicitaire n'est pas accessible avec le profil connecté");
+  if (c.statut === "NON_ACTIVE") throw new ErreurMetier(`ce compte n'est pas encore activé chez ${R.nom} : terminez sa configuration (facturation), puis « Rechercher à nouveau »`);
   if (c.statut !== "ACTIVE") throw new ErreurMetier(`ce compte publicitaire est « ${c.statut} » chez ${R.nom} : il doit être actif (moyen de paiement enregistré)`);
   if (R.page && !c.organisation) throw new ErreurMetier("ce compte publicitaire n'est rattaché à aucune page entreprise : rattachez-le à la page dans Campaign Manager");
   const [{ site }] = await sql`select s.site from mkt.departements d join hub.societes s on s.code = d.societe_code where d.id = ${dep}`;

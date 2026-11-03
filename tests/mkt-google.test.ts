@@ -6,7 +6,7 @@ import { creerDepartement } from "../src/server/mkt/departements";
 import { brancherReveil, traiter } from "../src/server/mkt/orchestrateur";
 import { approuverCampagne, brancherConnexionCampagnes, proposerCampagnes, synchroniserReelles, totaux } from "../src/server/mkt/campagnes";
 import { dechiffrer } from "../src/server/mkt/coffre";
-import { actualiserComptes, demarrerConnexion, terminerConnexion } from "../src/server/mkt/connexions-regies";
+import { actualiserComptes, choisirCompte, demarrerConnexion, terminerConnexion } from "../src/server/mkt/connexions-regies";
 import { jetonValide } from "../src/server/mkt/jetons-regies";
 import { dateGoogle } from "../src/server/mkt/regie-google";
 import "../src/server/mkt/executeurs";
@@ -34,9 +34,12 @@ function fauxGoogle() {
     recus.push({ chemin: u.pathname, corps, mcc: req.headers["login-customer-id"] as string });
     if (req.headers.authorization !== `Bearer ${etat.jeton}`) return json(401, { error: { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials." } });
     if (req.headers["login-customer-id"] !== MCC) return json(403, { error: { status: "PERMISSION_DENIED", message: "login-customer-id manquant" } });
+    if (u.pathname === "/v26/customers:listAccessibleCustomers") return json(200, { resourceNames: [`customers/${MCC}`, etat.sansCompte ? "customers/8300915878" : `customers/${CLIENT}`] });
     const m = u.pathname.match(/^\/v26\/customers\/(\d+)\/(.+)$/);
     if (!m) return json(404, { error: { message: "inconnu" } });
     const [, client, act] = m;
+    if (client === "8300915878") return json(403, { error: { code: 403, status: "PERMISSION_DENIED", message: "The caller does not have permission",
+      details: [{ errors: [{ errorCode: { authorizationError: "CUSTOMER_NOT_ENABLED" }, message: "The customer account can't be accessed because it is not yet enabled or has been deactivated." }] }] } });
     if (act === "googleAds:search") {
       const q = String(corps.query);
       if (q.includes("FROM customer_client")) return json(200, { results: [
@@ -101,7 +104,11 @@ describe.skipIf(!ADMIN_URL)("mkt : Google Ads réel, contre un faux Google", () 
     expect(url.searchParams.get("access_type")).toBe("offline");
     go.etat.sansCompte = true;
     expect(await terminerConnexion(admin, url.searchParams.get("state")!, "bon", b.sql)).toEqual({ soc: "isoligne", statut: "a_choisir" });
-    expect(await actualiserComptes({ id: admin }, dep, b.sql, "google_ads")).toBe(0);
+    // Compte créé mais pas encore activé chez Google (facturation) : montré avec son motif, non choisissable.
+    const [att] = await b.sql`select comptes_disponibles from mkt.connexions where departement_id = ${dep} and fournisseur = 'google_ads' and mode = 'live'`;
+    expect(att.comptes_disponibles).toMatchObject([{ id: "8300915878", nom: "Compte 830-091-5878", statut: "NON_ACTIVE" }]);
+    await echoue(choisirCompte({ id: admin }, dep, "8300915878", b.sql, "google_ads"), /pas encore activé chez Google Ads : terminez sa configuration \(facturation\)/);
+    expect(await actualiserComptes({ id: admin }, dep, b.sql, "google_ads")).toBe(1);
     go.etat.sansCompte = false; // le compte vient d'être créé sous le compte administrateur
     expect(await actualiserComptes({ id: admin }, dep, b.sql, "google_ads")).toBe(1);
     const [cx] = await b.sql`select * from mkt.connexions where departement_id = ${dep} and fournisseur = 'google_ads' and mode = 'live'`;

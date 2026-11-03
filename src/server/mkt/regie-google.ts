@@ -82,12 +82,26 @@ const muter = async (jeton: string, client: string, ressource: string, operation
 
 export interface CompteGoogle { id: string; nom: string; devise: string; statut: string; organisation: null; fuseau: string; test: boolean }
 
-/** Comptes publicitaires (non administrateurs) rattachés au compte administrateur. */
+const tirets = (id: string) => id.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
+
+/**
+ * Comptes publicitaires (non administrateurs) rattachés au compte administrateur. Google cache ceux
+ * dont la configuration n'est pas terminée (facturation) : ils sont cherchés parmi les comptes
+ * accessibles et rendus « NON_ACTIVE », pour que l'écran dise quoi faire au lieu de « aucun compte ».
+ */
 export async function comptesGoogle(jeton: string): Promise<CompteGoogle[]> {
   type L = { customerClient: { id: string; descriptiveName?: string; currencyCode: string; manager: boolean; status: string; timeZone: string; testAccount?: boolean } };
   const l = await chercher<L>(jeton, MCC(), "SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code, customer_client.manager, customer_client.status, customer_client.time_zone, customer_client.test_account FROM customer_client WHERE customer_client.level <= 1");
-  return l.map((x) => x.customerClient).filter((c) => !c.manager)
-    .map((c) => ({ id: String(c.id), nom: c.descriptiveName ?? `Compte ${c.id}`, devise: c.currencyCode, statut: c.status === "ENABLED" ? "ACTIVE" : c.status, organisation: null, fuseau: c.timeZone, test: Boolean(c.testAccount) }));
+  const actifs = l.map((x) => x.customerClient).filter((c) => !c.manager)
+    .map((c) => ({ id: String(c.id), nom: c.descriptiveName ?? `Compte ${tirets(String(c.id))}`, devise: c.currencyCode, statut: c.status === "ENABLED" ? "ACTIVE" : c.status, organisation: null, fuseau: c.timeZone, test: Boolean(c.testAccount) }));
+  const connus = new Set([MCC(), ...l.map((x) => String(x.customerClient.id))]);
+  const inactifs: CompteGoogle[] = [];
+  const acc = await appel<{ resourceNames?: string[] }>(jeton, "customers:listAccessibleCustomers").catch(() => ({ resourceNames: [] as string[] }));
+  for (const id of (acc.resourceNames ?? []).map((r) => r.split("/")[1]).filter((id) => !connus.has(id)).slice(0, 10)) {
+    try { await chercher(jeton, id, "SELECT customer.id FROM customer LIMIT 1"); }
+    catch (e) { if (e instanceof ErreurRegie && /CUSTOMER_NOT_ENABLED/.test(e.message)) inactifs.push({ id, nom: `Compte ${tirets(id)}`, devise: "", statut: "NON_ACTIVE", organisation: null, fuseau: "", test: false }); }
+  }
+  return [...actifs, ...inactifs];
 }
 
 // ─── Ciblage : zones et langues ───────────────────────────────────────────
