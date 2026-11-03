@@ -8,7 +8,7 @@ import { connexionRegieAction, type EtatFormulaire } from "@/app/(app)/mkt-actio
 
 export interface ConnexionVue {
   statut: string; libelle: string; devise: string | null; page_arrivee: string | null; renouvellement: string | null; erreur: string | null;
-  comptes: { id: string; nom: string; devise: string; statut: string; organisation: string | null }[];
+  comptes: { id: string; nom: string; devise: string; statut: string; organisation: string | null; page?: string | null }[];
 }
 
 const REGIES = {
@@ -26,6 +26,8 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
   const R = REGIES[fournisseur];
   const [etat, action, enCours] = useActionState<EtatFormulaire, FormData>(connexionRegieAction, {});
   const connecter = `/api/mkt/${R.chemin}/connecter?soc=${encodeURIComponent(soc)}`;
+  /** Un compte LinkedIn sans page entreprise ne peut rien publier : il n'est pas proposé au choix. */
+  const inutilisable = (c: ConnexionVue["comptes"][number]) => fournisseur === "linkedin_ads" && !c.organisation;
   const info = message === "ok" ? `Compte ${R.nom} connecté.` : message === "choisir" ? "Autorisation reçue : choisissez le compte publicitaire." : message;
   return (
     <section className="rounded-lg border border-border bg-card p-4 text-sm">
@@ -66,13 +68,14 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
           <input type="hidden" name="action" value="choisir" />
           {connexion.erreur && <p className="text-warning">{connexion.erreur}</p>}
           {connexion.comptes.length === 0 && <p className="text-warning">Aucun compte publicitaire accessible avec ce profil. Créez-le chez {R.nom} (avec un moyen de paiement{fournisseur === "google_ads" ? ", rattaché au compte administrateur" : ""}), puis reconnectez.</p>}
-          {connexion.comptes.map((c, i) => (
-            <label key={c.id} className="flex items-center gap-2">
-              <input type="radio" name="compte" value={c.id} defaultChecked={i === 0} />
-              <span>{c.nom} <span className="text-muted-foreground">· compte {c.id} · {c.devise}{c.statut !== "ACTIVE" ? ` · ${c.statut}` : ""}{fournisseur === "linkedin_ads" && !c.organisation ? " · sans page entreprise" : ""}</span></span>
+          {connexion.comptes.map((c) => (
+            <label key={c.id} className={`flex items-center gap-2 ${inutilisable(c) ? "opacity-60" : ""}`}>
+              <input type="radio" name="compte" value={c.id} disabled={inutilisable(c)} defaultChecked={c.id === connexion.comptes.find((x) => !inutilisable(x))?.id} />
+              <span>{c.nom} <span className="text-muted-foreground">· compte {c.id} · {c.devise}{c.statut !== "ACTIVE" ? ` · ${c.statut}` : ""}</span>
+                {fournisseur === "linkedin_ads" && <PageLinkedin c={c} />}</span>
             </label>
           ))}
-          {connexion.comptes.length > 0 && <Button disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Utiliser ce compte</Button>}
+          {connexion.comptes.some((c) => !inutilisable(c)) && <Button disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Utiliser ce compte</Button>}
         </form>
       )}
 
@@ -97,4 +100,13 @@ export function CompteRegie({ fournisseur, soc, departement, configure, connexio
       {etat.erreur && <p className="mt-2 text-danger">{etat.erreur}</p>}
     </section>
   );
+}
+
+/** Page entreprise du compte LinkedIn : son nom quand LinkedIn le donne, sinon un lien pour la voir. */
+function PageLinkedin({ c }: { c: ConnexionVue["comptes"][number] }) {
+  if (!c.organisation) return <span className="text-warning"> · sans page entreprise (inutilisable)</span>;
+  const id = c.organisation.split(":").pop();
+  return <span className="text-muted-foreground"> · page{" "}
+    <a href={`https://www.linkedin.com/company/${id}/`} target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-2">
+      {c.page ? `« ${c.page} »` : `n° ${id} (voir laquelle)`}</a></span>;
 }

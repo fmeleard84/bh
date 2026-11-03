@@ -76,7 +76,20 @@ export async function appel<T = Record<string, unknown>>(jeton: string, chemin: 
 
 // ─── Comptes publicitaires ────────────────────────────────────────────────
 
-export interface CompteLinkedin { id: string; nom: string; devise: string; organisation: string | null; statut: string; role: string }
+export interface CompteLinkedin { id: string; nom: string; devise: string; organisation: string | null; statut: string; role: string; page?: string | null }
+
+/**
+ * Noms des pages entreprise (pour reconnaître le bon compte quand plusieurs portent le même nom).
+ * LinkedIn ne les donne qu'avec la permission rw_organization_admin : sans elle, rien (l'écran
+ * affiche alors un lien vers la page).
+ */
+export async function nomsPages(jeton: string, ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  try {
+    const { donnees } = await appel<{ results?: Record<string, { localizedName?: string }> }>(jeton, `/organizationsLookup?ids=List(${ids.join(",")})`);
+    return Object.fromEntries(Object.entries(donnees.results ?? {}).filter(([, o]) => o.localizedName).map(([id, o]) => [id, o.localizedName!]));
+  } catch { return {}; }
+}
 
 /** Comptes publicitaires où le membre connecté a un rôle qui permet de gérer des campagnes. */
 export async function comptes(jeton: string): Promise<CompteLinkedin[]> {
@@ -88,7 +101,8 @@ export async function comptes(jeton: string): Promise<CompteLinkedin[]> {
     const { donnees: a } = await appel<{ name: string; currency: string; reference?: string; status: string; type?: string; test?: boolean }>(jeton, `/adAccounts/${id}`);
     out.push({ id, nom: a.name, devise: a.currency, organisation: a.reference?.startsWith("urn:li:organization:") ? a.reference : null, statut: a.status, role: e.role });
   }
-  return out;
+  const noms = await nomsPages(jeton, [...new Set(out.flatMap((c) => (c.organisation ? [idDe(c.organisation)] : [])))]);
+  return out.map((c) => ({ ...c, page: c.organisation ? noms[idDe(c.organisation)] ?? null : null }));
 }
 
 // ─── Ciblage : facettes BH → URN LinkedIn ────────────────────────────────

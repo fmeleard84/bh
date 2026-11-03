@@ -7,7 +7,7 @@ import { brancherReveil, traiter } from "../src/server/mkt/orchestrateur";
 import { brancherConnexionCampagnes, approuverCampagne, arreterCampagne, basculerEnReel, libererReliquat, proposerCampagnes, synchroniserReelles, totaux } from "../src/server/mkt/campagnes";
 import { chiffrer, dechiffrer } from "../src/server/mkt/coffre";
 import { choisirCompte, deconnecter, demarrerConnexion, lienSuivi, terminerConnexion } from "../src/server/mkt/connexions-regies";
-import { traduireCiblage } from "../src/server/mkt/regie-linkedin";
+import { comptes, traduireCiblage } from "../src/server/mkt/regie-linkedin";
 import { jetonValide } from "../src/server/mkt/jetons-regies";
 import "../src/server/mkt/executeurs";
 
@@ -19,7 +19,7 @@ import "../src/server/mkt/executeurs";
 interface Recu { methode: string; chemin: string; restli?: string; corps: unknown; jeton?: string }
 function fauxLinkedin() {
   const recus: Recu[] = [];
-  const etat = { jetonValide: "A1", refreshValide: "R1", statutCampagne: "DRAFT", stats: [] as { d: string; imp: number; cl: number; cout: string; leads?: number }[], comptes: 1 };
+  const etat = { jetonValide: "A1", refreshValide: "R1", statutCampagne: "DRAFT", stats: [] as { d: string; imp: number; cl: number; cout: string; leads?: number }[], comptes: 1, pages: false };
   let base = "";
   const lire = (req: IncomingMessage) => new Promise<string>((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); });
   const srv = createServer(async (req, res) => {
@@ -46,6 +46,11 @@ function fauxLinkedin() {
     const p = u.pathname.slice(5);
 
     if (p === "/adAccountUsers") return json(200, { elements: [{ account: "urn:li:sponsoredAccount:5001", role: "ACCOUNT_BILLING_ADMIN" }, { account: "urn:li:sponsoredAccount:5002", role: etat.comptes > 1 ? "CAMPAIGN_MANAGER" : "VIEWER" }] });
+    if (p === "/organizationsLookup") {
+      if (!etat.pages) return json(403, { message: "Not enough permissions to access: organizationsLookup.BATCH_GET" });
+      if (u.searchParams.get("ids") !== "List(777,888)") return json(400, { message: "ids attendus List(777,888)" });
+      return json(200, { results: { 777: { localizedName: "Isoligne", id: 777 }, 888: { localizedName: "Pim-Bim", id: 888 } }, statuses: {}, errors: {} });
+    }
     if (p === "/adAccounts/5001") return json(200, { name: "Isoligne", currency: "EUR", reference: "urn:li:organization:777", status: "ACTIVE" });
     if (p === "/adAccounts/5002") return json(200, { name: "Autre", currency: "EUR", reference: "urn:li:organization:888", status: "ACTIVE" });
     if (p === "/adTargetingEntities") {
@@ -278,6 +283,14 @@ describe.skipIf(!ADMIN_URL)("mkt : LinkedIn Ads réel, contre un faux LinkedIn",
     const [solde] = await b.sql`select sum(case when type = 'reservation' then montant_cents when type = 'liberation' then -montant_cents else 0 end)::int as s
                                 from mkt.budget_mouvements where reference like ${`campagne:${c.id}%`}`;
     expect(solde.s).toBe(0);
+  });
+
+  it("comptes : le nom de la page entreprise quand LinkedIn le donne, sinon rien (l'écran montre un lien)", async () => {
+    li.etat.comptes = 2;
+    expect((await comptes("A1")).map((c) => c.page)).toEqual([null, null]);
+    li.etat.pages = true;
+    expect((await comptes("A1")).map((c) => [c.id, c.page])).toEqual([["5001", "Isoligne"], ["5002", "Pim-Bim"]]);
+    li.etat.pages = false; li.etat.comptes = 1;
   });
 
   it("ciblage : une valeur introuvable chez LinkedIn est nommée ; choix du compte et déconnexion contrôlés", async () => {

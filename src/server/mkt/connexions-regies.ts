@@ -17,7 +17,7 @@ import { garderJetons, type Jetons } from "./jetons-regies";
 type Sql = postgres.Sql | postgres.TransactionSql;
 export type Fournisseur = "linkedin_ads" | "google_ads" | "chatgpt_ads";
 
-interface CompteRegie { id: string; nom: string; devise: string; organisation: string | null; statut: string; fuseau?: string }
+interface CompteRegie { id: string; nom: string; devise: string; organisation: string | null; statut: string; fuseau?: string; page?: string | null }
 /** Ce qui change d'une régie à l'autre ; tout le reste (état, jetons, choix, déconnexion) est commun. */
 const REGIES: Record<Fournisseur, { nom: string; configure: () => boolean; url: (etat: string) => string;
   echanger: (code: string) => Promise<Jetons>; comptes: (jeton: string) => Promise<CompteRegie[]>; page: boolean }> = {
