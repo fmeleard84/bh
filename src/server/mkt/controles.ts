@@ -103,7 +103,7 @@ export function sansReferencesInternes<T>(x: T): T {
       // La référence avec ses guillemets et le mot qui l'introduit (« via `livrable:audit-marche` ») : rien d'orphelin ne reste.
       .replace(/(?:\s*,)?\s*(?:\b(?:via|selon|d'après|d’après|cf\.?|voir|dans|sur|source\s*:)\s+)?[`«"'“]?\s*\b(?:livrable|faits|redaction):[a-z0-9:_.-]+\s*[`»"'”]?/gi, "")
       .replace(/(?:\s*\b(?:via|selon|d'après|d’après|cf\.?|voir|dans|sur)\b)?\s*``/gi, "")
-      .replace(/\(\s*\)/g, "").replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim() as T;
+      .replace(/\(\s*\)/g, "").replace(/\s+([,.)])/g, "$1").replace(/\s{2,}/g, " ").trim() as T;
   }
   if (Array.isArray(x)) return x.map((y) => sansReferencesInternes(y)) as T;
   if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, sansReferencesInternes(v)])) as T;

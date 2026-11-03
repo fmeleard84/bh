@@ -291,6 +291,8 @@ describe("références internes retirées des textes montrés au propriétaire",
     // Texte déjà enregistré avec la référence retirée mais ses guillemets restés.
     expect(sansReferencesInternes("ciblage des 96 entreprises identifiées en DROM via ``) et")).toBe("ciblage des 96 entreprises identifiées en DROM) et");
     expect(sansReferencesInternes("Le marché est étroit, selon livrable:audit-marche, mais solvable.")).toBe("Le marché est étroit, mais solvable.");
+    // Typographie française gardée : espace avant les deux-points et le point-virgule.
+    expect(sansReferencesInternes("deux leviers : la prospection ; la publicité")).toBe("deux leviers : la prospection ; la publicité");
     expect(sansReferencesInternes(12)).toBe(12);
   });
 });
