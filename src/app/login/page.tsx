@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { login } from "@/server/auth";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ async function connexion(form: FormData) {
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ erreur?: string }> }) {
   const { erreur } = await searchParams;
   return (
-    <main className="grid min-h-screen place-items-center bg-mesh px-4">
+    <main className="flex min-h-screen flex-col items-center justify-center bg-mesh px-4">
       <form action={connexion} className="glass w-full max-w-sm space-y-5 rounded-xl p-7 shadow-2xl">
         <div className="flex items-center gap-3">
           <div className="grid size-10 place-items-center rounded-lg bg-gradient-to-br from-primary to-violet font-black text-primary-foreground glow-primary">BH</div>
@@ -26,6 +27,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <Champ label="Mot de passe"><Input name="password" type="password" required autoComplete="current-password" /></Champ>
         <Button className="w-full" type="submit">Se connecter</Button>
       </form>
+      <nav className="mt-6 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <Link href="/presentation" className="hover:text-foreground hover:underline">Présentation</Link>
+        <Link href="/confidentialite" className="hover:text-foreground hover:underline">Règles de confidentialité</Link>
+        <Link href="/conditions" className="hover:text-foreground hover:underline">Conditions d&apos;utilisation</Link>
+      </nav>
     </main>
   );
 }
