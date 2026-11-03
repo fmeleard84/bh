@@ -30,6 +30,8 @@ export function validerCampagne(c: PlanCampagne): string[] {
   if (!c.nom?.trim()) e.push("nom de campagne manquant");
   if (!(c.budget_quotidien_eur >= 10)) e.push(`budget quotidien de ${c.budget_quotidien_eur} € : la plateforme exige au moins 10 € par jour`);
   if (!(c.duree_jours >= 1 && c.duree_jours <= 90)) e.push("durée hors de 1 à 90 jours");
+  else if (c.budget_quotidien_eur >= 10 && c.budget_quotidien_eur * c.duree_jours < 100)
+    e.push(`budget total de ${c.budget_quotidien_eur * c.duree_jours} € (${c.budget_quotidien_eur} € × ${c.duree_jours} jours) : la plateforme exige au moins 100 € par groupe de campagnes`);
   for (const [f, valeurs] of Object.entries(c.ciblage ?? {}) as [keyof Ciblage, string[]][]) {
     const connues = FACETTES[f] as readonly string[] | undefined;
     const inconnues = (valeurs ?? []).filter((v) => !connues?.includes(v));

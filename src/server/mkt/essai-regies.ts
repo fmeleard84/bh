@@ -59,8 +59,8 @@ export async function essaiRegie(user: Pick<SessionUser, "id">, dep: string, f: 
       const t = await essayer("ciblage", () => li.traduireCiblage(jeton, { zones: ["France"], secteurs: ["Logiciels et SaaS"], fonctions: ["Marketing"], tailles: ["11-50", "51-200"] } as never),
         (r) => r.introuvables.length ? `introuvables : ${r.introuvables.join(", ")}` : `traduit : ${Object.entries(r.libelles).map(([k, v]) => `${k} ${(v as string[]).join(" / ")}`).join(" ; ")}`);
       if (!t || t.introuvables.length) return;
-      if (!(await essayer("groupe de campagnes", async () => (fait.groupe = await li.creerGroupe(jeton, { compte: cx.compte_externe, nom, debut, fin, totalCentimes: 1000, devise: cx.devise ?? "EUR" })),
-        (id) => `créé en brouillon (n° ${id}), plafond total 10 €`))) return;
+      if (!(await essayer("groupe de campagnes", async () => (fait.groupe = await li.creerGroupe(jeton, { compte: cx.compte_externe, nom, debut, fin, totalCentimes: 10000, devise: cx.devise ?? "EUR" })),
+        (id) => `créé en brouillon (n° ${id}), plafond total 100 € (minimum LinkedIn), jamais activé`))) return;
       if (!(await essayer("campagne", async () => (fait.campagne = await li.creerCampagne(jeton, { compte: cx.compte_externe, groupe: fait.groupe!, nom, objectif: "WEBSITE_VISIT",
         ciblage: t.criteres, quotidienCentimes: 1000, devise: cx.devise ?? "EUR", debut, fin, organisation: cx.organisation! })), (id) => `créée en brouillon (n° ${id}), 10 €/jour, visites du site`))) return;
       const vignette = visuel ? await essayer("visuel", () => li.televerserImage(jeton, cx.organisation!, visuel), () => "image téléversée au nom de la page") : (noter("visuel", true, "aucun visuel de la Rédaction : annonce sans image"), null);

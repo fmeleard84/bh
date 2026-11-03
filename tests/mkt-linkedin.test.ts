@@ -70,13 +70,17 @@ function fauxLinkedin() {
       if (f === "industries") return json(200, { elements: q === "Inexistant" ? [] : [{ urn: `urn:li:industry:${q.length}`, name: q }] });
       return json(200, { elements: [] });
     }
-    if (p === "/adAccounts/5001/adCampaignGroups" && req.method === "POST") return json(201, undefined, { "x-restli-id": "9001" });
+    if (p === "/adAccounts/5001/adCampaignGroups" && req.method === "POST") {
+      // Comme LinkedIn : 100 € minimum par groupe de campagnes.
+      if (Number((corps as { totalBudget?: { amount?: string } }).totalBudget?.amount) < 100) return json(400, { message: "/CampaignGroup/totalBudget/amount value cannot be lower than 100.00", code: "FIELD_VALUE_TOO_LOW" });
+      return json(201, undefined, { "x-restli-id": "9001" });
+    }
     if (p === "/adAccounts/5001/adCampaigns" && req.method === "POST") return json(201, undefined, { "x-restli-id": "8001" });
     if (p === "/images" ) return json(200, { value: { uploadUrl: `${base}/televersement`, image: "urn:li:image:IMG1", uploadUrlExpiresAt: 0 } });
     if (p === "/adAccounts/5001/creatives") return json(201, undefined, { "x-restli-id": "urn:li:sponsoredCreative:7001" });
     if (req.method === "DELETE" || req.headers["x-restli-method"] === "DELETE") return json(204, undefined);
     if (p === "/adAccounts/5001/creatives/urn%3Ali%3AsponsoredCreative%3A7001") return json(200, { intendedStatus: "DRAFT", isServing: false, content: { reference: "urn:li:share:66" } });
-    if (p === "/adAccounts/5001/adCampaignGroups/9001") return json(200, { status: "DRAFT", totalBudget: { amount: "10.00", currencyCode: "EUR" } });
+    if (p === "/adAccounts/5001/adCampaignGroups/9001") return json(200, { status: "DRAFT", totalBudget: { amount: "100.00", currencyCode: "EUR" } });
     if (req.headers["x-restli-method"] === "PARTIAL_UPDATE") {
       const st = (corps as { patch: { $set: { status?: string } } }).patch.$set.status;
       if (p === "/adAccounts/5001/adCampaigns/8001" && st) etat.statutCampagne = st;
@@ -116,7 +120,7 @@ describe.skipIf(!ADMIN_URL)("mkt : LinkedIn Ads réel, contre un faux LinkedIn",
   const plan = {
     nom: "Logistique — démo IA", objectif: "rendez-vous de démonstration",
     ciblage: { fonctions: ["Marketing", "Direction générale"], seniorites: ["Directeur"], secteurs: ["Logiciels et SaaS", "Transport et logistique"], tailles: ["51-200", "201-500"], zones: ["France"] },
-    budget_quotidien_eur: 15, duree_jours: 5,
+    budget_quotidien_eur: 20, duree_jours: 5,
     creations: [{ titre: "Ce que ChatGPT dit de votre offre", texte: "Les assistants IA lisent votre site avant vos prospects.", appel_action: "Voir le diagnostic" }],
     regles_arret: { cout_par_lead_max_eur: 200, depense_max_eur: 500, ctr_min_pct: 0.1 },
   };
@@ -191,11 +195,11 @@ describe.skipIf(!ADMIN_URL)("mkt : LinkedIn Ads réel, contre un faux LinkedIn",
 
     const post = (fin: string) => li.recus.filter((r) => r.methode === "POST" && !r.restli && r.chemin.split("?")[0].endsWith(fin));
     const [g] = post("/adCampaignGroups");
-    expect(g.corps).toMatchObject({ account: "urn:li:sponsoredAccount:5001", status: "DRAFT", totalBudget: { amount: "75.00", currencyCode: "EUR" } });
+    expect(g.corps).toMatchObject({ account: "urn:li:sponsoredAccount:5001", status: "DRAFT", totalBudget: { amount: "100.00", currencyCode: "EUR" } });
     const [k] = post("/adCampaigns");
     const corps = k.corps as Record<string, unknown>;
     expect(corps).toMatchObject({ campaignGroup: "urn:li:sponsoredCampaignGroup:9001", status: "DRAFT", objectiveType: "WEBSITE_VISIT", optimizationTargetType: "MAX_CLICK",
-      politicalIntent: "NOT_POLITICAL", offsiteDeliveryEnabled: false, dailyBudget: { amount: "15.00", currencyCode: "EUR" }, associatedEntity: "urn:li:organization:777" });
+      politicalIntent: "NOT_POLITICAL", offsiteDeliveryEnabled: false, dailyBudget: { amount: "20.00", currencyCode: "EUR" }, associatedEntity: "urn:li:organization:777" });
     const et = (corps.targetingCriteria as { include: { and: { or: Record<string, string[]> }[] } }).include.and.map((x) => x.or);
     expect(et).toContainEqual({ "urn:li:adTargetingFacet:locations": ["urn:li:geo:105015875"] }); // « France », pas « France-Ville »
     expect(et).toContainEqual({ "urn:li:adTargetingFacet:interfaceLocales": ["urn:li:locale:fr_FR"] });
@@ -242,14 +246,14 @@ describe.skipIf(!ADMIN_URL)("mkt : LinkedIn Ads réel, contre un faux LinkedIn",
     expect((await b.sql`select statut from mkt.campagnes where id = ${c.id}`)[0].statut).toBe("active");
 
     li.etat.stats.push({ d: j2, imp: 0, cl: 0, cout: "0" });
-    li.etat.stats = [{ d: j1, imp: 1300, cl: 10, cout: "15.20" }, { d: j2, imp: 4000, cl: 30, cout: "60.00" }];
+    li.etat.stats = [{ d: j1, imp: 1300, cl: 10, cout: "15.20" }, { d: j2, imp: 4000, cl: 30, cout: "85.00" }];
     await b.sql`update mkt.campagnes set derniere_lecture_le = null where id = ${c.id}`;
     await synchroniserReelles(b.sql);
     const [x] = await b.sql`select statut, motif_statut from mkt.campagnes where id = ${c.id}`;
     expect(x.statut).toBe("en_pause");
     expect(x.motif_statut).toMatch(/budget approuvé atteint/);
     expect(li.etat.statutCampagne).toBe("PAUSED");
-    expect((await totaux(b.sql, c.id)).depense_eur).toBe(75.2);
+    expect((await totaux(b.sql, c.id)).depense_eur).toBe(100.2);
     await echoue(arreterCampagne({ id: admin }, c.id, b.sql), /n'est pas active/);
   });
 
@@ -305,14 +309,14 @@ describe.skipIf(!ADMIN_URL)("mkt : LinkedIn Ads réel, contre un faux LinkedIn",
     expect(r.etapes.filter((e) => !e.ok)).toEqual([]);
     expect(r).toMatchObject({ ok: true, nettoye: true });
     expect(r.etapes.map((e) => e.etape)).toEqual(["autorisation", "ciblage", "groupe de campagnes", "campagne", "visuel", "annonce", "relecture chez LinkedIn", "lecture des statistiques", "suppression"]);
-    expect(r.etapes.find((e) => e.etape === "relecture chez LinkedIn")!.detail).toMatch(/campagne DRAFT, groupe DRAFT \(plafond 10.00 EUR\), annonce DRAFT.*4 critères.*déclarée non politique, page conforme/);
+    expect(r.etapes.find((e) => e.etape === "relecture chez LinkedIn")!.detail).toMatch(/campagne DRAFT, groupe DRAFT \(plafond 100.00 EUR\), annonce DRAFT.*4 critères.*déclarée non politique, page conforme/);
     const faits = li.recus.slice(avant);
     // Aucune activation : pas une seule mise à jour d'état vers ACTIVE.
     expect(faits.filter((x) => x.restli === "PARTIAL_UPDATE")).toEqual([]);
     expect(faits.filter((x) => x.methode === "DELETE").map((x) => x.chemin.split("/").slice(-2).join("/"))).toEqual(
       ["creatives/urn%3Ali%3AsponsoredCreative%3A7001", "adCampaigns/8001", "adCampaignGroups/9001", "rest/posts/urn%3Ali%3Ashare%3A66"].map((x) => x.replace("rest/", "rest/")).map((x) => x.split("/").slice(-2).join("/")));
     const groupe = faits.find((x) => x.methode === "POST" && x.chemin.endsWith("/adCampaignGroups"))!.corps as { status: string; totalBudget: { amount: string }; name: string };
-    expect(groupe).toMatchObject({ status: "DRAFT", totalBudget: { amount: "10.00" } });
+    expect(groupe).toMatchObject({ status: "DRAFT", totalBudget: { amount: "100.00" } });
     expect(groupe.name).toMatch(/^\[ESSAI BH, ne pas activer\] isoligne/);
     const [cx] = await b.sql`select dernier_essai from mkt.connexions where departement_id = ${dep} and fournisseur = 'linkedin_ads' and mode = 'live' and statut <> 'revoquee'`;
     expect(cx.dernier_essai).toMatchObject({ ok: true, regie: "linkedin_ads" });

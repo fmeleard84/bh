@@ -13,7 +13,7 @@ import "../src/server/mkt/executeurs";
 const plan = (o: Partial<PlanCampagne> = {}): PlanCampagne => ({
   nom: "Mutuelles — diagnostic IA", objectif: "génération de leads",
   ciblage: { fonctions: ["Marketing", "Direction générale"], seniorites: ["Directeur"], secteurs: ["Mutuelles et prévoyance", "Assurance"], tailles: ["201-500", "501-1000"], zones: ["France"] },
-  budget_quotidien_eur: 15, duree_jours: 5,
+  budget_quotidien_eur: 20, duree_jours: 5,
   creations: [{ titre: "Ce que les IA disent de votre mutuelle", texte: "Les assistants IA répondent déjà à vos adhérents. Vérifiez qu'ils citent vos vraies garanties et vos vrais tarifs, sans rien ajouter à votre site.", appel_action: "Demander le diagnostic" }],
   regles_arret: { cout_par_lead_max_eur: 200, depense_max_eur: 500, ctr_min_pct: 0.1 }, ...o,
 });
@@ -25,6 +25,8 @@ describe("simulateur LinkedIn Ads", () => {
     expect(e.join(" ")).toMatch(/au moins 10 €/);
     expect(e.join(" ")).toMatch(/facette secteurs inconnue de la plateforme : Pâtisserie/);
     expect(e.join(" ")).toMatch(/règles d'arrêt manquantes/);
+    // LinkedIn refuse un groupe de campagnes sous 100 € au total.
+    expect(validerCampagne(plan({ budget_quotidien_eur: 15, duree_jours: 5 })).join(" ")).toMatch(/budget total de 75 € \(15 € × 5 jours\) : la plateforme exige au moins 100 €/);
   });
   it("est reproductible et sensible aux choix", () => {
     expect(journee(plan(), 3, 42)).toEqual(journee(plan(), 3, 42));
@@ -32,7 +34,7 @@ describe("simulateur LinkedIn Ads", () => {
     expect(estimerAudience(plan().ciblage)).toBeLessThan(estimerAudience({ ...plan().ciblage, secteurs: [], tailles: [] }));
     const sansAppel = plan({ creations: [{ titre: "x".repeat(150), texte: "court", appel_action: "" }] });
     expect(qualite(plan())).toBeGreaterThan(qualite(sansAppel));
-    expect(journee(plan(), 1, 1).depense_cents).toBeLessThanOrEqual(1500);
+    expect(journee(plan(), 1, 1).depense_cents).toBeLessThanOrEqual(2000);
   });
   it("le plan respecte le plafond mensuel du canal", () => {
     const l = { resume: "", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [], donnees: { campagnes: [plan({ budget_quotidien_eur: 20, duree_jours: 30 })] } };
@@ -110,7 +112,7 @@ describe.skipIf(!ADMIN_URL)("mkt : campagne LinkedIn de bout en bout, en simulat
     const actions = await b.sql`select capacite from mkt.actions_externes where campagne_id = ${c.id} order by cree_le`;
     expect(actions.map((r) => r.capacite)).toEqual(["creer_brouillon", "activer"]);
     const [res] = await b.sql`select montant_cents::int from mkt.budget_mouvements where reference = ${`campagne:${c.id}`} and type = 'reservation'`;
-    expect(res.montant_cents).toBe(1500 * 5);
+    expect(res.montant_cents).toBe(2000 * 5);
     for (let j = 0; j < 6; j++) {
       await avancerSimulations(b.sql);
       if (j === 0) {

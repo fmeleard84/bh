@@ -86,7 +86,7 @@ const linkedin: Plateforme = {
   audience: (p) => li.estimerAudience(p.ciblage as unknown as li.Ciblage),
   journee: (p, j, g) => li.journee(p as unknown as li.PlanCampagne, j, g),
   qualification: (p) => { const c = p.ciblage as unknown as li.Ciblage; return { secteurs: c.secteurs ?? [], tailles: c.tailles ?? [], fonctions: c.fonctions ?? [] }; },
-  regles: () => `Facettes disponibles sur la plateforme (orthographe exacte) :\n${Object.entries(li.FACETTES).map(([k, v]) => `- ${k} : ${v.join(" | ")}`).join("\n")}\nBudget minimum 10 €/jour ; audience d'au moins 300 membres ; titre ≤ 200 caractères, texte ≤ 600.`,
+  regles: () => `Facettes disponibles sur la plateforme (orthographe exacte) :\n${Object.entries(li.FACETTES).map(([k, v]) => `- ${k} : ${v.join(" | ")}`).join("\n")}\nBudget minimum 10 €/jour et 100 € au total (budget du jour × durée) ; audience d'au moins 300 membres ; titre ≤ 200 caractères, texte ≤ 600.`,
 };
 
 // ─── Google Ads (réseau de recherche : intention exprimée par une requête) ─
