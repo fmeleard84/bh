@@ -3,14 +3,15 @@ import { sysSql } from "../db";
 import { departementParSociete, ErreurDroit, ErreurMetier } from "./departements";
 import { demarrerConnexion, terminerConnexion, type Fournisseur } from "./connexions-regies";
 import { ErreurRegie } from "./regie-commun";
+import { urlPublique } from "../url-publique";
 
 /** Routes de connexion d'une régie (LinkedIn Ads, Google Ads) : départ vers la régie, retour. */
-const page = (req: Request, soc: string, message: string) => Response.redirect(new URL(`/s/${soc}/campagnes?regie=${encodeURIComponent(message)}`, req.url), 303);
+const page = (req: Request, soc: string, message: string) => Response.redirect(urlPublique(`/s/${soc}/campagnes?regie=${encodeURIComponent(message)}`, req), 303);
 
 export async function connecter(req: Request, f: Fournisseur): Promise<Response> {
   const soc = new URL(req.url).searchParams.get("soc") ?? "";
   const user = await currentUser();
-  if (!user) return Response.redirect(new URL("/login", req.url), 303);
+  if (!user) return Response.redirect(urlPublique("/login", req), 303);
   const d = await departementParSociete(user.id, soc);
   if (!d) return new Response("direction introuvable", { status: 404 });
   try {
@@ -26,7 +27,7 @@ export async function retour(req: Request, nom: string): Promise<Response> {
   const u = new URL(req.url);
   const etat = u.searchParams.get("state") ?? "";
   const user = await currentUser();
-  if (!user) return Response.redirect(new URL("/login", req.url), 303);
+  if (!user) return Response.redirect(urlPublique("/login", req), 303);
   const [e] = etat ? await sysSql()`select d.societe_code from mkt.oauth_etats o join mkt.departements d on d.id = o.departement_id where o.etat = ${etat}` : [];
   const soc = e?.societe_code ?? "";
   const erreur = u.searchParams.get("error");
@@ -35,7 +36,7 @@ export async function retour(req: Request, nom: string): Promise<Response> {
     const message = /scope/i.test(erreur)
       ? `${nom} n'a pas encore accordé l'accès à son API publicitaire à l'application : réessayez après son email de validation.`
       : `Autorisation refusée sur ${nom} : rien n'a été connecté.`;
-    return soc ? page(req, soc, message) : Response.redirect(new URL("/", req.url), 303);
+    return soc ? page(req, soc, message) : Response.redirect(urlPublique("/", req), 303);
   }
   try {
     const r = await terminerConnexion(user.id, etat, u.searchParams.get("code") ?? "");

@@ -1,4 +1,5 @@
 import { desinscrire, lireJeton } from "@/server/flux/envoi";
+import { urlPublique } from "@/server/url-publique";
 
 export const dynamic = "force-dynamic";
 
@@ -12,5 +13,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ jeton:
 
 /** Un lien ouvert dans un navigateur mène à la page de confirmation. */
 export async function GET(req: Request, { params }: { params: Promise<{ jeton: string }> }) {
-  return Response.redirect(new URL(`/d/${(await params).jeton}`, req.url), 303);
+  return Response.redirect(urlPublique(`/d/${(await params).jeton}`, req), 303);
 }
