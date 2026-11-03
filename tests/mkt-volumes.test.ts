@@ -61,6 +61,8 @@ function fauxGoogle() {
       { text: "declarant en douane", keywordIdeaMetrics: { avgMonthlySearches: "390" } }, // variante déjà comptée : écartée
       { text: "formation déclarant en douane", keywordIdeaMetrics: { avgMonthlySearches: fr ? "880" : "20", competition: "MEDIUM" } },
       { text: "rien", keywordIdeaMetrics: { avgMonthlySearches: "0" } },
+      { text: "declarant douanes", keywordIdeaMetrics: { avgMonthlySearches: "390" } }, // recherche différente (sans « en ») : gardée
+      { text: "Déclarants en douane", keywordIdeaMetrics: { avgMonthlySearches: "390" } }, // pluriel et majuscule : déjà comptée
     ] });
     return json(404, { error: { message: `inconnu ${u.pathname}` } });
   });
@@ -93,7 +95,7 @@ describe.skipIf(!ADMIN_URL)("volumes de recherche : contre un faux Google", () =
     const m = await mesurerVolumes({ mots: ["Déclarant en douane", "sous traitance douane"], zones: ["France", "Guadeloupe"], budget_mensuel_eur: 500 }, b.sql);
     if (m.statut !== "mesure") throw new Error(m.motif);
     expect(m.zones.map((z) => [z.zone, z.projection.recherches_mois])).toEqual([["France", 400], ["Guadeloupe", 10]]);
-    expect(m.zones[0].idees.map((i) => i.mot)).toEqual(["formation déclarant en douane"]);
+    expect(m.zones[0].idees.map((i) => i.mot)).toEqual(["formation déclarant en douane", "declarant douanes"]);
     expect(m.zones[0].projection).toMatchObject({ limite: "marché", clics: 10 });
     const corps = go.etat.appels.filter((a) => a.chemin.endsWith(":generateKeywordHistoricalMetrics"))[1].corps;
     expect(corps).toMatchObject({ keywords: ["déclarant en douane", "sous traitance douane"], language: "languageConstants/1002", geoTargetConstants: ["geoTargetConstants/2250"], keywordPlanNetwork: "GOOGLE_SEARCH" });
@@ -101,6 +103,7 @@ describe.skipIf(!ADMIN_URL)("volumes de recherche : contre un faux Google", () =
     expect(texte).toMatch(/## France : 400 recherches par mois/);
     expect(texte).toMatch(/## Guadeloupe : 10 recherches par mois/);
     expect(texte).toMatch(/limite : marché/);
+    expect(texte).toMatch(/concurrence faible/);
     expect(texte).toMatch(/Hypothèses \(à dire au propriétaire\) : annonce affichée sur 50 %/);
     const n = go.etat.appels.length;
     await mesurerVolumes({ mots: ["déclarant en douane", "sous traitance douane"], zones: ["France", "Guadeloupe"], budget_mensuel_eur: 1000 }, b.sql);

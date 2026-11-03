@@ -263,9 +263,11 @@ export async function volumesGoogle(jeton: string, client: string, o: { mots: st
   const commun = { language: o.langue, geoTargetConstants: o.lieux, keywordPlanNetwork: "GOOGLE_SEARCH" };
   const h = await appel<{ results?: { text: string; closeVariants?: string[]; keywordMetrics?: MetriquesG }[] }>(jeton, `customers/${client}:generateKeywordHistoricalMetrics`, { ...commun, keywords: o.mots });
   const demandes = (h.results ?? []).map((x) => versVolume(x.text, x.keywordMetrics, x.closeVariants ?? []));
-  const vus = new Set(demandes.flatMap((d) => [d.mot, ...d.variantes].map((m) => m.toLowerCase())));
+  // Google regroupe accents et pluriels (même volume) : une idée qui n'en diffère que par là est déjà comptée.
+  const cle = (m: string) => norm(m).replace(/\b(\w+?)s\b/g, "$1");
+  const vus = new Set(demandes.flatMap((d) => [d.mot, ...d.variantes].map(cle)));
   const i = await appel<{ results?: { text: string; keywordIdeaMetrics?: MetriquesG }[] }>(jeton, `customers/${client}:generateKeywordIdeas`, { ...commun, keywordSeed: { keywords: o.mots.slice(0, 20) }, pageSize: 100 });
-  const idees = (i.results ?? []).filter((x) => !vus.has(x.text.toLowerCase())).map((x) => versVolume(x.text, x.keywordIdeaMetrics))
+  const idees = (i.results ?? []).filter((x) => { const k = cle(x.text); if (vus.has(k)) return false; vus.add(k); return true; }).map((x) => versVolume(x.text, x.keywordIdeaMetrics))
     .filter((x) => x.recherches_mois > 0).sort((a, b) => b.recherches_mois - a.recherches_mois).slice(0, o.idees ?? 15);
   return { demandes, idees };
 }

@@ -111,8 +111,9 @@ export async function mesurerVolumes(o: { mots: string[]; zones: string[]; budge
 }
 
 const eur = (n: number | null) => (n === null ? "inconnu" : `${n.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €`);
+const CONCURRENCE: Record<string, string> = { LOW: "faible", MEDIUM: "moyenne", HIGH: "forte" };
 const pct = (n: number) => `${Math.round(n * 1000) / 10} %`;
-const ligne = (v: VolumeMot) => `- « ${v.mot} » : ${v.recherches_mois} recherches/mois${v.cpc_bas_eur != null || v.cpc_haut_eur != null ? `, clic ${eur(v.cpc_bas_eur)} à ${eur(v.cpc_haut_eur)}` : ""}${v.concurrence ? `, concurrence ${v.concurrence.toLowerCase()}` : ""}${v.variantes.length > 1 ? ` (avec ${v.variantes.filter((x) => x !== v.mot).slice(0, 3).join(", ")})` : ""}`;
+const ligne = (v: VolumeMot) => `- « ${v.mot} » : ${v.recherches_mois} recherches/mois${v.cpc_bas_eur != null || v.cpc_haut_eur != null ? `, clic ${eur(v.cpc_bas_eur)} à ${eur(v.cpc_haut_eur)}` : ""}${v.concurrence ? `, concurrence ${CONCURRENCE[v.concurrence] ?? v.concurrence.toLowerCase()}` : ""}${v.variantes.length > 1 ? ` (avec ${v.variantes.filter((x) => x !== v.mot).slice(0, 3).join(", ")})` : ""}`;
 
 /** Texte lisible (outil des agents, scripts) : volumes, puis l'entonnoir et ses hypothèses. */
 export function texteMesure(m: Mesure): string {
