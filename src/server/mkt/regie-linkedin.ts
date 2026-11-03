@@ -258,7 +258,8 @@ export async function televerserImage(jeton: string, organisation: string, url: 
  * vignette quand un visuel existe. Créée en brouillon.
  */
 export async function creerCreation(jeton: string, o: { compte: string; campagne: string; organisation: string; texte: string; titre: string; lien: string; vignette?: string | null; description?: string }): Promise<string> {
-  const { id } = await appel(jeton, `/adAccounts/${o.compte}/creatives?action=createInline`, { corps: { creative: {
+  // Action Rest.li : l'identifiant revient dans le corps (value.creative), parfois aussi en en-tête.
+  const { id, donnees } = await appel<{ value?: { creative?: string } }>(jeton, `/adAccounts/${o.compte}/creatives?action=createInline`, { corps: { creative: {
     inlineContent: { post: {
       adContext: { dscAdAccount: urnCompte(o.compte), dscStatus: "ACTIVE" },
       author: o.organisation, commentary: o.texte.slice(0, 2900), visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
@@ -266,8 +267,8 @@ export async function creerCreation(jeton: string, o: { compte: string; campagne
     } },
     campaign: `urn:li:sponsoredCampaign:${o.campagne}`, intendedStatus: "DRAFT",
   } } });
-  const brut = id ?? "";
-  if (!brut) throw new ErreurLinkedin(500, "LinkedIn n'a pas renvoyé l'identifiant de la création");
+  const brut = donnees.value?.creative ?? id ?? "";
+  if (!brut) throw new ErreurLinkedin(500, `LinkedIn n'a pas renvoyé l'identifiant de la création (${JSON.stringify(donnees).slice(0, 200)})`);
   return brut.startsWith("urn:") ? idDe(brut) : brut;
 }
 

@@ -77,7 +77,8 @@ function fauxLinkedin() {
     }
     if (p === "/adAccounts/5001/adCampaigns" && req.method === "POST") return json(201, undefined, { "x-restli-id": "8001" });
     if (p === "/images" ) return json(200, { value: { uploadUrl: `${base}/televersement`, image: "urn:li:image:IMG1", uploadUrlExpiresAt: 0 } });
-    if (p === "/adAccounts/5001/creatives") return json(201, undefined, { "x-restli-id": "urn:li:sponsoredCreative:7001" });
+    // Comme LinkedIn : réponse d'action, identifiant dans le corps, sans en-tête x-restli-id.
+    if (p === "/adAccounts/5001/creatives") return json(200, { value: { creative: "urn:li:sponsoredCreative:7001" } });
     if (req.method === "DELETE" || req.headers["x-restli-method"] === "DELETE") return json(204, undefined);
     if (p === "/adAccounts/5001/creatives/urn%3Ali%3AsponsoredCreative%3A7001") return json(200, { intendedStatus: "DRAFT", isServing: false, content: { reference: "urn:li:share:66" } });
     if (p === "/adAccounts/5001/adCampaignGroups/9001") return json(200, { status: "DRAFT", totalBudget: { amount: "100.00", currencyCode: "EUR" } });
