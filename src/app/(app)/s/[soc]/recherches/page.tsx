@@ -50,7 +50,7 @@ export default async function Recherches({ params, searchParams }: {
                 <MessagesSquare size={16} className="muted" />
                 <span className="font-medium">{r.titre}</span>
                 {(r.cibles as string[]).map((c) => <span key={c} className="pill pill-ok">{c}</span>)}
-                <span className="muted ml-auto text-xs">{r.messages} message{r.messages > 1 ? "s" : ""} · {new Date(r.maj_le).toLocaleDateString("fr-FR")}</span>
+                <span className="muted ml-auto text-xs">{r.messages} message{r.messages > 1 ? "s" : ""} · {new Date(r.maj_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}</span>
               </Link>
             </li>
           ))}

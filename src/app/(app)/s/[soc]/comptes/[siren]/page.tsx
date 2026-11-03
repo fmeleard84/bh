@@ -27,7 +27,7 @@ export default async function FicheCompte({ params }: { params: Promise<{ soc: s
   return (
     <div className="space-y-6">
       <header>
-        <div className="muted text-sm">SIREN {e.siren} · NAF {e.naf} · créée le {e.date_creation ? new Date(e.date_creation).toLocaleDateString("fr-FR") : "?"}</div>
+        <div className="muted text-sm">SIREN {e.siren} · NAF {e.naf} · créée le {e.date_creation ? new Date(e.date_creation).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : "?"}</div>
         <h1 className="text-2xl font-bold">{e.nom}</h1>
         <div className="flex gap-2 mt-2 flex-wrap">{ciblages.map((c) => <span key={c.id} className="pill">{c.ligne} : {c.statut}{c.score_total != null ? ` · ${c.score_total}` : ""}</span>)}</div>
       </header>

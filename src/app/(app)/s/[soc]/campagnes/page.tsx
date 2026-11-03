@@ -68,7 +68,7 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
   const [cxLi, cxGo, cxGpt] = await asUser(user.id, (sql) => Promise.all([connexionLive(sql, d.id, "linkedin_ads"), connexionLive(sql, d.id, "google_ads"), connexionLive(sql, d.id, "chatgpt_ads")]));
   const vue = (cx: EtatConnexion | null): ConnexionVue | null => cx ? {
     statut: cx.statut, libelle: cx.libelle, devise: cx.devise, page_arrivee: cx.page_arrivee, erreur: cx.derniere_erreur,
-    renouvellement: cx.renouvellement_expire_le ? new Date(cx.renouvellement_expire_le).toLocaleDateString("fr-FR") : null,
+    renouvellement: cx.renouvellement_expire_le ? new Date(cx.renouvellement_expire_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : null,
     comptes: cx.comptes_disponibles.map((x) => ({ id: x.id, nom: x.nom, devise: x.devise, statut: x.statut, organisation: x.organisation, page: x.page ?? null })),
     essai: cx.dernier_essai ?? null,
   } : null;
@@ -142,8 +142,8 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
                   : c.plateforme === "google_ads"
                   ? <>Sur Google Ads : <a className="underline" target="_blank" rel="noreferrer" href={`https://ads.google.com/aw/campaigns?campaignId=${String(c.id_externe).split("/").pop()}&__c=${c.compte_externe}`}>campagne {String(c.id_externe).split("/").pop()}</a></>
                   : <>Sur LinkedIn : <a className="underline" target="_blank" rel="noreferrer" href={`https://www.linkedin.com/campaignmanager/accounts/${c.compte_externe}/campaigns/${c.id_externe}/details`}>campagne {c.id_externe} dans Campaign Manager</a></>}
-                  {c.debut_le ? ` · du ${new Date(c.debut_le).toLocaleDateString("fr-FR")} au ${new Date(c.fin_le).toLocaleDateString("fr-FR")}` : ""}
-                  {c.derniere_lecture_le ? ` · chiffres lus le ${new Date(c.derniere_lecture_le).toLocaleString("fr-FR")}` : ""}</p>
+                  {c.debut_le ? ` · du ${new Date(c.debut_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })} au ${new Date(c.fin_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}` : ""}
+                  {c.derniere_lecture_le ? ` · chiffres lus le ${new Date(c.derniere_lecture_le).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })}` : ""}</p>
               )}
               {!c.simulation && cab && <p className={`text-xs ${cab.ok ? "text-muted-foreground" : "text-danger"}`}>Page d&apos;arrivée : {cab.detail}</p>}
               {!c.simulation && c.ciblage_regie && (

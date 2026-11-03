@@ -142,7 +142,7 @@ function Essai({ connexion, R, action, enCours, departement, fournisseur }: { co
         <div className="mt-3 text-xs">
           <p className={e.ok ? "font-medium text-success" : "font-medium text-warning"}>
             {e.ok ? <CheckCircle2 className="mr-1 inline size-4" /> : <AlertTriangle className="mr-1 inline size-4" />}
-            Essai du {new Date(e.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} : {e.ok ? "tout fonctionne, la campagne d'essai a été supprimée." : e.nettoye ? "un problème à corriger (rien n'est resté chez la régie)." : "un problème à corriger."}
+            Essai du {new Date(e.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })} : {e.ok ? "tout fonctionne, la campagne d'essai a été supprimée." : e.nettoye ? "un problème à corriger (rien n'est resté chez la régie)." : "un problème à corriger."}
           </p>
           <ul className="mt-2 space-y-1">
             {e.etapes.map((x, i) => (

@@ -94,7 +94,7 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
             {!an ? <p className="text-muted-foreground">{r.analyseEnCours ? "L'analyse est en cours : elle arrive dans quelques minutes." : "Pas encore d'analyse : la première arrive un mois après la validation de la stratégie, ou maintenant si vous la lancez."}</p> : (<>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">Analyse du {new Date(r.analyse.cree_le).toLocaleDateString("fr-FR")}</div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">Analyse du {new Date(r.analyse.cree_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}</div>
               {an.resume && <p className="text-text-2">{an.resume}</p>}
               <div className="space-y-2">{an.verdicts.map((v) => (
                 <div key={v.canal} className="rounded-md border border-border p-3">
@@ -155,7 +155,7 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
             <table className="w-full text-sm"><thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2">Sujet</th><th>Canal</th><th>État</th><th className="text-right">Vues 30 j</th></tr></thead>
               <tbody className="divide-y divide-border">{r.editorial.map((x, i) => (
                 <tr key={i}><td className="py-2">{x.url ? <a href={x.url} target="_blank" rel="noreferrer" className="text-primary underline">{x.titre}</a> : x.titre}</td><td className="text-text-2">{x.canal}</td>
-                  <td>{x.statut === "publiee" ? `publié le ${new Date(x.publie_le).toLocaleDateString("fr-FR")}` : x.statut === "a_relire" ? "à relire" : "en production"}</td>
+                  <td>{x.statut === "publiee" ? `publié le ${new Date(x.publie_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}` : x.statut === "a_relire" ? "à relire" : "en production"}</td>
                   <td className="text-right tabular-nums">{x.statut === "publiee" ? (x.vues_30j ?? "non mesuré") : "—"}</td></tr>
               ))}</tbody></table>
           </CardContent>
@@ -185,7 +185,7 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
         <Card><CardHeader><CardTitle>Rapports hebdomadaires</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">{r.rapports.map((x) => {
             const c = x.chiffres as Record<string, number>;
-            return <div key={x.periode} className="flex flex-wrap gap-x-4 border-b border-border pb-2"><span className="font-medium">{new Date(x.cree_le).toLocaleDateString("fr-FR")}</span>
+            return <div key={x.periode} className="flex flex-wrap gap-x-4 border-b border-border pb-2"><span className="font-medium">{new Date(x.cree_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}</span>
               <span>{c.missions_terminees} missions</span><span>{c.leads} leads ({c.leads_qualifies} qualifiés)</span><span>{c.depense_simulee_eur} € {c.leads_simules ? "simulés" : ""}</span></div>;
           })}</CardContent></Card>
       )}

@@ -7,7 +7,7 @@ const CLASSE: Record<string, string> = {
 };
 const ETAPE: Record<string, string> = { email: "Email", linkedin: "LinkedIn", telephone: "Appel" };
 const STATUT: Record<string, string> = { a_valider: "à valider", valide: "validé", planifie: "planifié", envoye: "envoyé", echec: "échec" };
-const date = (d: Date | string | null) => (d ? new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" }) : "—");
+const date = (d: Date | string | null) => (d ? new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" }) : "—");
 
 /**
  * Suivi des prises de contact : une ligne par prospect, son état et son avancement ;
