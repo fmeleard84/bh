@@ -42,10 +42,10 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "market-researcher", version: "1.2.0", nom: "Market Researcher", categorie: "Audit",
+    slug: "market-researcher", version: "1.3.0", nom: "Market Researcher", categorie: "Audit",
     specialite: "Taille et structure du marché, segments, tendances, facteurs d'achat",
-    competences: ["dimensionnement SIRENE", "veille sectorielle sourcée", "segmentation"],
-    outils: ["compter_entreprises", "recherche_web", "lire_page"],
+    competences: ["dimensionnement SIRENE", "demande Google mesurée", "veille sectorielle sourcée", "segmentation"],
+    outils: ["compter_entreprises", "volumes_recherche", "recherche_web", "lire_page"],
     donnees: obj({
       segments: arr(obj({ nom: T(120), description: S, taille: T(120), base_taille: S }), 6),
       tendances: arr(S), facteurs_achat: arr(S),
@@ -66,10 +66,10 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.3.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.4.0", nom: "Marketing Strategist", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
-    outils: ["recherche_web", "lire_page"],
+    outils: ["volumes_recherche", "recherche_web", "lire_page"],
     donnees: obj({
       segments_prioritaires: arr(obj({ segment: T(160), pourquoi: S }), 4),
       positionnement: T(600),
@@ -136,10 +136,10 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "google-ads-expert", version: "1.1.0", nom: "Google Ads Expert", categorie: "Publicité",
+    slug: "google-ads-expert", version: "1.2.0", nom: "Google Ads Expert", categorie: "Publicité",
     specialite: "Campagnes Google Ads sur le réseau de recherche : intention, mots-clés et négatifs, annonces responsives, plafond du canal, règles d'arrêt",
     competences: ["mots-clés d'intention", "annonces responsives", "qualification des leads", "règles d'arrêt"],
-    outils: ["lire_page", "lire_site"],
+    outils: ["volumes_recherche", "lire_page", "lire_site"],
     donnees: obj({
       campagnes: arr(obj({
         nom: T(80), objectif: T(60),

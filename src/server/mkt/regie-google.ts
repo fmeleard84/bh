@@ -243,3 +243,29 @@ export async function statistiquesGoogle(jeton: string, client: string, campagne
     depense_cents: Math.round(Number(x.metrics.costMicros ?? 0) / 10_000), leads: Math.round(Number(x.metrics.conversions ?? 0)) }))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
+
+// ─── Volumes de recherche (planificateur de mots clés) ───────────────────
+
+export interface VolumeMot { mot: string; recherches_mois: number; concurrence: string | null; cpc_bas_eur: number | null; cpc_haut_eur: number | null; variantes: string[] }
+type MetriquesG = { avgMonthlySearches?: string | number; competition?: string; lowTopOfPageBidMicros?: string | number; highTopOfPageBidMicros?: string | number };
+const versVolume = (mot: string, m: MetriquesG = {}, variantes: string[] = []): VolumeMot => ({
+  mot, recherches_mois: Number(m.avgMonthlySearches ?? 0) || 0, concurrence: m.competition && m.competition !== "UNSPECIFIED" ? m.competition : null,
+  cpc_bas_eur: m.lowTopOfPageBidMicros != null ? Number(m.lowTopOfPageBidMicros) / 1e6 : null,
+  cpc_haut_eur: m.highTopOfPageBidMicros != null ? Number(m.highTopOfPageBidMicros) / 1e6 : null, variantes,
+});
+
+/**
+ * Recherches mensuelles moyennes (12 derniers mois) et enchères de haut de page, pour une zone :
+ * les mots demandés (variantes proches regroupées par Google) et les idées voisines. Lecture
+ * seule : rien n'est créé ni dépensé. Exige l'accès « de base » à l'API (refusé en accès d'essai).
+ */
+export async function volumesGoogle(jeton: string, client: string, o: { mots: string[]; lieux: string[]; langue: string; idees?: number }): Promise<{ demandes: VolumeMot[]; idees: VolumeMot[] }> {
+  const commun = { language: o.langue, geoTargetConstants: o.lieux, keywordPlanNetwork: "GOOGLE_SEARCH" };
+  const h = await appel<{ results?: { text: string; closeVariants?: string[]; keywordMetrics?: MetriquesG }[] }>(jeton, `customers/${client}:generateKeywordHistoricalMetrics`, { ...commun, keywords: o.mots });
+  const demandes = (h.results ?? []).map((x) => versVolume(x.text, x.keywordMetrics, x.closeVariants ?? []));
+  const vus = new Set(demandes.flatMap((d) => [d.mot, ...d.variantes].map((m) => m.toLowerCase())));
+  const i = await appel<{ results?: { text: string; keywordIdeaMetrics?: MetriquesG }[] }>(jeton, `customers/${client}:generateKeywordIdeas`, { ...commun, keywordSeed: { keywords: o.mots.slice(0, 20) }, pageSize: 100 });
+  const idees = (i.results ?? []).filter((x) => !vus.has(x.text.toLowerCase())).map((x) => versVolume(x.text, x.keywordIdeaMetrics))
+    .filter((x) => x.recherches_mois > 0).sort((a, b) => b.recherches_mois - a.recherches_mois).slice(0, o.idees ?? 15);
+  return { demandes, idees };
+}

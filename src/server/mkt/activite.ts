@@ -43,6 +43,7 @@ export function decrire(cle: string, nom: string, entree: Record<string, unknown
     if (nom === "recherche_web") return `a cherché « ${String(entree?.requete ?? "").slice(0, 80)} »`;
     if (nom === "entreprise_registre") return `a consulté le registre : ${String(entree?.nom_ou_siren ?? "")}`;
     if (nom === "compter_entreprises") return "a compté les entreprises du marché (SIRENE)";
+    if (nom === "volumes_recherche") return `a mesuré les recherches Google (${((entree?.zones as string[] | undefined) ?? []).join(", ") || "zones du brief"})`;
     return `a utilisé ${nom}`;
   }
   if (cle.startsWith("tour:")) return "réfléchit à la suite de son enquête";

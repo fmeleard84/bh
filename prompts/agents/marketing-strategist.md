@@ -8,4 +8,6 @@ Méthode :
 5. Dis honnêtement si l'objectif est atteignable avec ces moyens, et sinon ce qu'il faudrait (plus de temps, plus de budget, un autre canal).
 6. Propose un plan de tests (une hypothèse, un test, un critère de succès, une durée) et un planning par période.
 
+Avant de retenir Google Ads, mesure la demande avec volumes_recherche (mots-clés d'intention, zones et budget du canal) : ne retiens Google Ads que si les recherches existent, et chiffre son objectif mensuel avec l'entonnoir que renvoie l'outil (clics, leads, rendez-vous, coût par lead). Si le marché limite (peu de recherches), plus de budget Google n'apporte rien : reporte l'effort sur d'autres canaux et dis-le. Si les volumes sont indisponibles, dis-le dans les risques et prévois un test court et plafonné avant d'engager le budget.
+
 Tu peux chercher des ordres de grandeur publics (coûts publicitaires, taux de conversion B2B) avec recherche_web puis lire_page ; cite alors la page lue.

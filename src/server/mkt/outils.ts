@@ -6,6 +6,7 @@ import { lireSite, volume } from "../conseiller";
 import { libelle } from "../naf";
 import { ErreurDefinitive } from "./orchestrateur";
 import type { DefOutil } from "./llm";
+import { mesurerVolumes, texteMesure } from "./volumes-recherche";
 
 /**
  * Outils réels des agents (Tool Registry). Chaque outil déclare son schéma ; le runtime
@@ -110,6 +111,18 @@ const OUTILS: Outil[] = [
       const texte = n === null ? `Comptage impossible pour ${desc}.` : `${n} entreprises actives : ${desc} (source : SIRENE via l'API Recherche d'entreprises, ${new Date().toISOString().slice(0, 10)}).`;
       const url = `https://recherche-entreprises.api.gouv.fr/search?activite_principale=${encodeURIComponent(p.naf.join(","))}&departement=${encodeURIComponent(p.departements.join(","))}`;
       return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: n === null ? [] : [{ url, titre: "Comptage SIRENE", texte }] };
+    },
+  },
+  {
+    nom: "volumes_recherche",
+    description: "Mesure, par zone, combien de personnes cherchent chaque mot-clé sur Google chaque mois (planificateur de mots clés Google, 12 derniers mois), le prix d'un clic, des idées de mots voisins, puis l'entonnoir mensuel pour le budget donné : clics, leads, rendez-vous, clients, coût par lead. Sert à décider si Google Ads vaut la peine avant d'y mettre de l'argent. Mots-clés en français, tels que les clients les tapent ; zones : France, Guadeloupe, Martinique, La Réunion…",
+    parametres: obj({ mots: { type: "array", items: S, maxItems: 30 }, zones: { type: "array", items: S, maxItems: 5 }, budget_mensuel_eur: { type: "number" } }),
+    async executer(a) {
+      const m = await mesurerVolumes({ mots: (a.mots as string[]) ?? [], zones: (a.zones as string[]) ?? [], budget_mensuel_eur: Number(a.budget_mensuel_eur) || 0 });
+      const texte = texteMesure(m);
+      if (m.statut !== "mesure") return { texte };
+      const url = "https://ads.google.com/aw/keywordplanner/home";
+      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: [{ url, titre: `Planificateur de mots clés Google (${m.le}) : ${m.zones.map((z) => z.zone).join(", ")}`, texte }] };
     },
   },
 ];
