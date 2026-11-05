@@ -16,6 +16,22 @@ export async function annoncer(sql: Sql, dep: string, texte: string, onglet: str
   await sql`insert into mkt.messages (departement_id, auteur, contenu) values (${dep}, 'systeme', ${`${texte.trim()}\n[[lien:${lien}|${libelle}]]`})`;
 }
 
+/** Stratégie proposée : la faisabilité vient du calcul, dite par le code pour que le modèle ne puisse pas la contredire. */
+export function texteStrategieProposee(version: number, calculs: { atteignable?: boolean; raisons?: string[] }, reserves: number): string {
+  const faisabilite = calculs.atteignable
+    ? "D'après le calcul, l'objectif est atteignable."
+    : `Attention : d'après le calcul, l'objectif n'est pas atteignable tel quel${calculs.raisons?.length ? ` (${calculs.raisons.join(" ; ")})` : ""}.`;
+  const avis = reserves ? ` J'ai ${pluriel(reserves, "réserve")} à vous signaler, détaillée${reserves > 1 ? "s" : ""} dans l'onglet Stratégie.` : "";
+  return `La stratégie v${version} est prête. ${faisabilite}${avis} À vous : la valider pour lancer l'équipe, ou demander des modifications.`;
+}
+
+/** Retire d'un message du directeur toute phrase qui dit l'objectif atteignable quand le calcul dit le contraire. */
+export function sansFaisabiliteContraire(texte: string, calculs: { atteignable?: boolean } | undefined): string {
+  if (!calculs || calculs.atteignable !== false) return texte;
+  const contraire = (p: string) => /\batteignables?\b/i.test(p) && !/\b(pas|non|jamais|plus)\b[^.!?]{0,30}atteignable/i.test(p);
+  return texte.split("\n").map((l) => l.split(/(?<=[.!?])\s+/).filter((p) => !contraire(p)).join(" ")).join("\n").trim();
+}
+
 /** Sépare le texte et le lien d'une annonce. */
 export function lireAnnonce(contenu: string): { texte: string; lien: string | null; libelle: string | null } {
   const m = String(contenu).match(MARQUE_LIEN);
@@ -26,10 +42,7 @@ const pluriel = (n: number, s: string, p = `${s}s`) => `${n} ${n > 1 ? p : s}`;
 
 /** Annonce de ce qu'un livrable accepté demande au propriétaire. */
 export async function annoncerLivrable(sql: Sql, dep: string, slug: string, missionId: string): Promise<void> {
-  if (slug === "marketing-strategist") {
-    const [s] = await sql`select version, statut from mkt.strategies where mission_id = ${missionId} order by version desc limit 1`;
-    if (s?.statut === "proposee") await annoncer(sql, dep, `La stratégie v${s.version} est prête. À vous : la valider pour lancer l'équipe, ou demander des modifications.`, "strategie", "Voir la stratégie");
-  } else if (slug === "copywriter") {
+  if (slug === "copywriter") {
     const [n] = await sql`select count(*)::int as n from mkt.contenus where mission_id = ${missionId} and statut = 'a_valider'`;
     if (n?.n) await annoncer(sql, dep, `Le Copywriter a rédigé ${pluriel(n.n, "message")}. À vous : valider ou refuser chacun (valider ne publie ni n'envoie rien).`, "contenus", "Valider les messages");
   } else if (/-ads-expert$/.test(slug)) {

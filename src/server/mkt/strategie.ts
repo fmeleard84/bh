@@ -10,7 +10,7 @@ import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
 import type { ValidationCanal } from "./controles-mesures";
-import { annoncer } from "./annonces";
+import { annoncer, texteStrategieProposee } from "./annonces";
 import { creerMission } from "./orchestrateur";
 
 /**
@@ -304,10 +304,12 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
 /** Livrable du stratège accepté : nouvelle version de stratégie et demande d'approbation au propriétaire. */
 export async function proposerStrategie(sql: Sql, m: { id: string; departement_id: string; contexte: Record<string, unknown> }, livrableId: string, l: Livrable, calculs: Entonnoir, reserves: string[] = []): Promise<void> {
   const d = l.donnees as unknown as DonneesStrategie;
+  let version = 0;
   await sql.begin(async (tx) => {
     const [deja] = await tx`select 1 from mkt.strategies where mission_id = ${m.id}`;
     if (deja) return;
     const [{ v }] = await tx`select coalesce(max(version), 0)::int + 1 as v from mkt.strategies where departement_id = ${m.departement_id}`;
+    version = v;
     // Une proposition restée sans décision est remplacée ; une version commentée garde sa trace (modifications demandées).
     await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${m.departement_id} and statut = 'proposee'`;
     await tx`update mkt.approbations set statut = 'expiree' where departement_id = ${m.departement_id} and type = 'strategie' and statut = 'demandee'`;
@@ -321,6 +323,7 @@ export async function proposerStrategie(sql: Sql, m: { id: string; departement_i
     await tx`update mkt.departements set statut = 'strategie_proposee', maj_le = now() where id = ${m.departement_id}`;
     await journaliser(tx, { departementId: m.departement_id, acteurType: "directeur", action: "strategie.proposee", cibleType: "strategie", cibleId: s.id, metadonnees: { version: v } });
   });
+  if (version) await annoncer(sql, m.departement_id, texteStrategieProposee(version, calculs as never, reserves.length), "strategie", "Voir la stratégie");
   await signaler(m.departement_id, "strategie_proposee", {}, sql);
 }
 

@@ -7,6 +7,7 @@ import { brancherLLM, type FournisseurLLM, type Message } from "../src/server/mk
 import { brancherConnexions } from "../src/server/mkt/runtime-agent";
 import { brancherConnexionDirecteur, retirerDeListe, utile, type Tour } from "../src/server/mkt/directeur";
 import { BLOQUANTS, manquantsBloquants } from "../src/server/mkt/decouverte";
+import { sansFaisabiliteContraire, texteStrategieProposee } from "../src/server/mkt/annonces";
 import { controlerMoyens, specialistesDesMoyens } from "../src/server/mkt/moyens";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { envoyerMessage, validerProfil } from "../src/server/mkt/conversation";
@@ -30,6 +31,16 @@ const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategi
 });
 
 describe("entonnoir calculé par le code", () => {
+  it("la faisabilité annoncée vient du calcul, le directeur ne peut pas la contredire", () => {
+    const non = { atteignable: false, raisons: ["80 contacts pour un marché de 96"] };
+    expect(texteStrategieProposee(4, non, 2)).toMatch(/v4 est prête\. Attention : .*n'est pas atteignable tel quel \(80 contacts.*\)\. J'ai 2 réserves/);
+    expect(texteStrategieProposee(4, { atteignable: true, raisons: [] }, 0)).toMatch(/l'objectif est atteignable\. À vous/);
+    expect(sansFaisabiliteContraire("La v4 est prête. L'objectif de 2 clients est atteignable par ce biais. Voyez l'onglet.", non)).toBe("La v4 est prête. Voyez l'onglet.");
+    expect(sansFaisabiliteContraire("L'objectif n'est pas atteignable.", non)).toBe("L'objectif n'est pas atteignable.");
+    expect(sansFaisabiliteContraire("L'objectif est atteignable.", { atteignable: true })).toBe("L'objectif est atteignable.");
+    expect(sansFaisabiliteContraire("Premier.\nSecond.", undefined)).toBe("Premier.\nSecond.");
+  });
+
   it("dit atteignable quand capacité, budget et marché suffisent", () => {
     const k = calculerEntonnoir(strategie());
     expect(k).toMatchObject({ demos_necessaires: 20, contacts_necessaires: 200, atteignable: true });
@@ -94,6 +105,8 @@ describe("découverte", () => {
     expect(manquantsBloquants({ ...complet, marge: {} })).toEqual(["la marge"]);
     expect(manquantsBloquants({ ...complet, marge: { texte: "[inconnu]" } })).toEqual(["la marge"]);
     expect(manquantsBloquants({ ...complet, marge: { texte: "Non précisé." } })).toEqual(["la marge"]);
+    expect(manquantsBloquants({ ...complet, marge: { texte: "[inconnu] Marge à établir" } })).toEqual(["la marge"]);
+    expect(manquantsBloquants({ ...complet, marge: { texte: "Je ne sais pas" } })).toEqual([]);
     expect(utile("[inconnu]")).toBe(false);
   });
   it("ce qui s'est révélé faux sort du profil", () => {

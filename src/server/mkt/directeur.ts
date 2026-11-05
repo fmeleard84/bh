@@ -13,7 +13,7 @@ import { assurerEquipe } from "./equipe";
 import { texteRapport, totaux } from "./campagnes";
 import { chiffresEditoriaux, proximite } from "./redaction";
 import { sansMarqueur } from "./controles";
-import { lireAnnonce } from "./annonces";
+import { lireAnnonce, sansFaisabiliteContraire } from "./annonces";
 import { inventaireMoyens, texteMoyens } from "./moyens";
 import { mesureDuSite, texteMesure } from "./umami";
 import { entonnoirReel, texteEntonnoir } from "./leads";
@@ -336,7 +336,7 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     }
     // Deux tours rapprochés (ex. validation du profil et fin d'audit à quelques secondes) voient le même
     // état : le second ne répète pas au propriétaire ce que le premier vient de lui dire.
-    let annonce = tour.message_proprietaire.trim();
+    let annonce = sansFaisabiliteContraire(tour.message_proprietaire.trim(), c.strategie?.calculs as { atteignable?: boolean } | undefined);
     if (annonce.split(/\s+/).length >= 8) { // un accusé de réception court peut légitimement se répéter
       const [dernier] = await tx`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' and cree_le > now() - interval '15 minutes' order by cree_le desc limit 1`;
       if (dernier && proximite(annonce, String(dernier.contenu)) >= 0.6) annonce = "";
