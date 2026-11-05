@@ -19,6 +19,11 @@ const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCas
 const cleMot = (m: string) => norm(m).replace(/\b(\w+?)s\b/g, "$1");
 const reussies = <T>(ms: MesureEnregistree[], type: MesureEnregistree["type"]) => ms.filter((m) => m.type === type && m.statut === "mesure").map((m) => m.resultat as T);
 
+/** Mots courts du métier à mesurer avant de conclure à une demande nulle. */
+export const MOTS_COURTS_MIN = 3, MOTS_COURTS_LONGUEUR = 2;
+/** Au-delà de ce nombre de membres par compte visé, un ciblage LinkedIn sort du segment ; tolérance pour les petits marchés. */
+export const MEMBRES_PAR_COMPTE_MAX = 100, AUDIENCE_LARGE_TOLEREE = 5000;
+
 export interface ValidationCanal {
   moyen: string; mesure: string; demande_mesuree: number; pertinent: boolean; suffit_objectif: boolean;
   resultats_attendus_mois?: { leads: number; rendez_vous: number; cout_par_lead_eur: number }; verdict: string;
@@ -32,10 +37,16 @@ function demandeMax(moyen: string, ms: MesureEnregistree[]): number {
 }
 
 /** Stratégie : chaque régie payante retenue est mesurée, jugée pertinente, et complétée si elle ne suffit pas. */
-export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string; moyens?: string[] }[]; validation_canaux_payants?: ValidationCanal[] }, ms: MesureEnregistree[]): string[] {
+export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string; moyens?: string[] }[]; validation_canaux_payants?: ValidationCanal[]; entonnoir?: { taille_marche_cible?: number } }, ms: MesureEnregistree[]): string[] {
   const problemes: string[] = [];
   const canaux = d.canaux_retenus ?? [];
   const validations = d.validation_canaux_payants ?? [];
+  // Zéro recherche sur des expressions longues ne prouve pas l'absence de demande : il faut aussi les mots courts du métier.
+  const google = reussies<Extract<Mesure, { statut: "mesure" }>>(ms, "volumes_google");
+  if (google.length && validations.some((v) => v.moyen === "google_ads") && demandeMax("google_ads", ms) === 0) {
+    const courts = new Set(google.flatMap((m) => m.zones.flatMap((z) => z.demandes.map((x) => cleMot(x.mot)))).filter((m) => m.split(" ").length <= MOTS_COURTS_LONGUEUR));
+    if (courts.size < MOTS_COURTS_MIN) problemes.push(`Google Ads : toutes les expressions mesurées donnent 0 recherche, ce qui ne prouve rien. Mesure aussi au moins ${MOTS_COURTS_MIN} mots courts du métier (1 ou 2 mots) avec volumes_recherche, puis dis qui les cherche (acheteurs, candidats, particuliers, clients de tes clients) avant de conclure.`);
+  }
   for (const [moyen, o] of Object.entries(OUTIL)) {
     const retenus = canaux.filter((c) => c.moyens?.includes(moyen));
     const v = validations.find((x) => x.moyen === moyen);
@@ -50,6 +61,12 @@ export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string;
     if (!mesuree && !/indisponible|non mesur|pas mesur|en attente/i.test(v.verdict)) problemes.push(`${o.nom} : la mesure était indisponible ; dis-le dans le verdict et limite le canal à un test court et plafonné.`);
     if (v.pertinent === false) problemes.push(`${o.nom} jugé non pertinent dans ta validation, mais retenu dans les canaux : écarte-le (dans canaux_ecartes, avec les chiffres mesurés) et reporte son budget.`);
     if (mesuree && v.demande_mesuree > demandeMax(moyen, ms) * 1.05 + 10) problemes.push(`${o.nom} : demande d'acheteurs annoncée (${v.demande_mesuree}) au-delà de ce qui a été mesuré (${demandeMax(moyen, ms)}) ; reprends le chiffre de la mesure.`);
+    const marche = d.entonnoir?.taille_marche_cible ?? 0;
+    const audiences = reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin").map((m) => m.total).filter((n) => n > 0);
+    if (moyen === "linkedin_ads" && mesuree && marche > 0 && audiences.length) {
+      const plusEtroite = Math.min(...audiences), plafond = Math.max(marche * MEMBRES_PAR_COMPTE_MAX, AUDIENCE_LARGE_TOLEREE);
+      if (plusEtroite > plafond) problemes.push(`LinkedIn Ads : l'audience mesurée (${plusEtroite} membres) dépasse de loin le marché visé (${marche} comptes, soit ${plafond} membres au plus) : ce ciblage touche surtout des gens hors cible. Mesure le ciblage du segment prioritaire (ses zones, ses secteurs), et chiffre coût et leads sur cette audience. Si LinkedIn ne permet pas de cibler ce segment, écarte le canal.`);
+    }
     if (v.suffit_objectif === false && canaux.length <= retenus.length) problemes.push(`${o.nom} ne suffit pas à atteindre l'objectif selon ta validation : propose une ou d'autres actions (autre canal, prospection directe…) qui comblent l'écart, chiffrées.`);
   }
   return problemes;

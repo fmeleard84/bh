@@ -69,6 +69,12 @@ export function lireEcheance(t: string, maintenant = new Date()): Date | null {
   return jour >= 1 && jour <= 31 && !/fin/.test(n) ? new Date(Date.UTC(annee, i, jour)) : new Date(Date.UTC(annee, i + 1, 0));
 }
 
+/** Le calcul a le dernier mot : une stratégie ne se dit pas atteignable quand l'entonnoir dit le contraire. */
+export function faisabiliteCalculee(f: DonneesStrategie["faisabilite"], calculs: Pick<Entonnoir, "atteignable" | "raisons">): DonneesStrategie["faisabilite"] {
+  if (calculs.atteignable || !f?.atteignable) return f;
+  return { atteignable: false, explication: `Non atteignable d'après le calcul : ${calculs.raisons.join(" ; ")}.` };
+}
+
 /** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */
 export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()): Entonnoir {
   const e = d.entonnoir;
@@ -258,7 +264,7 @@ export async function proposerStrategie(sql: Sql, m: { id: string; departement_i
     await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${m.departement_id} and statut = 'proposee'`;
     await tx`update mkt.approbations set statut = 'expiree' where departement_id = ${m.departement_id} and type = 'strategie' and statut = 'demandee'`;
     const [s] = await tx`insert into mkt.strategies (departement_id, version, mission_id, livrable_id, contenu, calculs, budget_mensuel_cents)
-                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d, reserves_directeur: reserves } as never)},
+                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d, faisabilite: faisabiliteCalculee(d.faisabilite, calculs), reserves_directeur: reserves } as never)},
                                  ${tx.json(calculs as never)}, ${Math.round(d.budget_mensuel_total_eur * 100)}) returning id`;
     await tx`insert into mkt.approbations (departement_id, type, objet_type, objet_id, objet_version, titre, perimetre, montant_cents, demandee_par_type, justification)
              values (${m.departement_id}, 'strategie', 'strategie', ${s.id}, ${v}, ${`Stratégie d'acquisition v${v}`},

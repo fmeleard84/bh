@@ -30,6 +30,9 @@ export interface Outil {
   executer(args: Record<string, unknown>, ctx?: ContexteOutil): Promise<ResultatOutil>;
 }
 
+/** Au-delà, une liste de départements vaut toute la France (l'API refuse les listes trop longues). */
+const DEPARTEMENTS_LISTE_MAX = 30;
+
 const S = { type: "string" };
 const obj = (props: Record<string, object>, requis = Object.keys(props)) => ({ type: "object", additionalProperties: false, required: requis, properties: props });
 
@@ -109,10 +112,11 @@ const OUTILS: Outil[] = [
   },
   {
     nom: "compter_entreprises",
-    description: "Compte les entreprises françaises actives par codes NAF (format 62.01Z), départements (01 à 976) et tranches d'effectif INSEE (00, 01, 02, 03, 11, 12, 21, 22, 31, 32, 41…). Sert à dimensionner un marché.",
+    description: "Compte les entreprises françaises actives par codes NAF (format 62.01Z), départements (01 à 976 ; liste VIDE pour toute la France, ne jamais énumérer les départements) et tranches d'effectif INSEE (00, 01, 02, 03, 11, 12, 21, 22, 31, 32, 41…). Un filtre d'effectif exclut les entreprises sans salarié ou d'effectif non déclaré : dis-le en citant le chiffre. Sert à dimensionner un marché.",
     parametres: obj({ naf: { type: "array", items: S }, departements: { type: "array", items: S }, effectif_min: S, effectif_max: S }),
     async executer(a) {
-      const p = { naf: (a.naf as string[]) ?? [], departements: (a.departements as string[]) ?? [], effectif_min: String(a.effectif_min ?? ""), effectif_max: String(a.effectif_max ?? "") };
+      const deps = [...new Set((a.departements as string[]) ?? [])], nafs = [...new Set((a.naf as string[]) ?? [])];
+      const p = { naf: nafs, departements: deps.length > DEPARTEMENTS_LISTE_MAX ? [] : deps, effectif_min: String(a.effectif_min ?? ""), effectif_max: String(a.effectif_max ?? "") };
       const n = await volume(p);
       const desc = `NAF ${p.naf.map((c) => `${c} (${libelle(c) ?? "code inconnu"})`).join(", ") || "?"} ; départements ${p.departements.join(", ") || "toute la France"} ; effectif ${p.effectif_min || "?"} à ${p.effectif_max || "?"}`;
       const texte = n === null ? `Comptage impossible pour ${desc}.` : `${n} entreprises actives : ${desc} (source : SIRENE via l'API Recherche d'entreprises, ${new Date().toISOString().slice(0, 10)}).`;

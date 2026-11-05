@@ -71,7 +71,9 @@ export async function mesurerAudienceLinkedin(o: { ciblage: CiblageLinkedin; obj
     const a = await audienceLinkedin(jeton, t.criteres);
     const quotidien = Math.max(1000, Math.round((o.budget_mensuel_eur / 30) * 100));
     const prix = async (enchere: "CPC" | "CPM") => prixLinkedin(jeton, { compte: c.compte, criteres: t.criteres, objectif, enchere, quotidienCentimes: quotidien, devise: c.devise }).catch(() => null);
-    const [cpc, cpm] = a.total >= 300 ? [await prix("CPC"), await prix("CPM")] : [null, null];
+    const [cpc, cpmBrut] = a.total >= 300 ? [await prix("CPC"), await prix("CPM")] : [null, null];
+    // LinkedIn peut rendre la même enchère pour les deux types : ce chiffre ne vaut alors pas pour les mille affichages.
+    const cpm = cpc && cpmBrut && cpmBrut.suggere === cpc.suggere ? null : cpmBrut;
     const audience = a.actifs || a.total;
     return {
       statut: "mesure", le: new Date().toISOString().slice(0, 10), ciblage: o.ciblage, libelles: t.libelles, introuvables: t.introuvables,

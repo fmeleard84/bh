@@ -9,7 +9,7 @@ import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
 import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
-import { assurerMissionStrategie, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
+import { assurerMissionStrategie, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
 
 const volumes = (mots: [string, number][], zone = "France"): MesureEnregistree => ({
   type: "volumes_google", statut: "mesure", entree: {},
@@ -62,11 +62,32 @@ describe("stratégie : une régie payante retenue est mesurée et jugée", () =>
     expect(controlerValidationCanaux({ canaux_retenus: canaux(["google_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ demande_mesuree: 5000 })] }, [volumes([["audit seo", 800]])]).join(" "))
       .toMatch(/demande d'acheteurs annoncée \(5000\) au-delà de ce qui a été mesuré \(800\)/);
   });
+  it("Google écarté sur 0 recherche : les mots courts du métier doivent avoir été mesurés", () => {
+    const ecarte = { canaux_retenus: canaux(["prospection_directe"]), validation_canaux_payants: [valide({ pertinent: false, demande_mesuree: 0 })] };
+    expect(controlerValidationCanaux(ecarte, [volumes([["service dédouanement prestataire", 0], ["sous-traitance douane", 0]])]).join(" ")).toMatch(/ne prouve rien/);
+    expect(controlerValidationCanaux(ecarte, [volumes([["dédouanement", 0], ["transitaire", 0], ["agence douane", 0]])])).toEqual([]);
+  });
+  it("LinkedIn : audience sans commune mesure avec le marché visé refusée, même si une mesure plus large existe à côté", () => {
+    const d = { canaux_retenus: canaux(["linkedin_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 1_300_000 })], entonnoir: { taille_marche_cible: 96 } };
+    expect(controlerValidationCanaux(d, [audience({ zones: ["France"] }, 1_300_000)]).join(" ")).toMatch(/hors cible/);
+    expect(controlerValidationCanaux({ ...d, validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 3000 })] }, [audience({ zones: ["France"] }, 1_300_000), audience({ zones: ["Guadeloupe"] }, 3000)])).toEqual([]);
+    expect(controlerValidationCanaux({ ...d, entonnoir: { taille_marche_cible: 30_000 } }, [audience({ zones: ["France"] }, 1_300_000)])).toEqual([]);
+  });
   it("mesure indisponible : acceptée si le verdict le dit", () => {
     const ms: MesureEnregistree[] = [{ type: "volumes_google", statut: "acces_en_attente", entree: {}, resultat: {} }];
     const d = (verdict: string) => ({ canaux_retenus: canaux(["google_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ verdict })] });
     expect(controlerValidationCanaux(d("Bon canal."), ms).join(" ")).toMatch(/la mesure était indisponible/);
     expect(controlerValidationCanaux(d("Demande non mesurée (accès Google en attente) : test court plafonné."), ms)).toEqual([]);
+  });
+});
+
+describe("faisabilité : le calcul a le dernier mot", () => {
+  it("annoncée atteignable contre le calcul : corrigée ; sinon inchangée", () => {
+    const f = { atteignable: true, explication: "Tout va bien." };
+    expect(faisabiliteCalculee(f, { atteignable: false, raisons: ["3 démos sur 8 nécessaires"] })).toEqual({ atteignable: false, explication: "Non atteignable d'après le calcul : 3 démos sur 8 nécessaires." });
+    expect(faisabiliteCalculee(f, { atteignable: true, raisons: [] })).toBe(f);
+    const non = { atteignable: false, explication: "Il faudrait plus de temps." };
+    expect(faisabiliteCalculee(non, { atteignable: false, raisons: ["x"] })).toBe(non);
   });
 });
 
@@ -96,6 +117,7 @@ describe("plans : mots-clés et ciblages mesurés", () => {
 });
 
 /** Faux LinkedIn : référentiels de ciblage, taille d'audience, prix suggérés. */
+let prixIdentiques = false;
 function fauxLinkedin() {
   const recus: string[] = [];
   const lire = (req: IncomingMessage) => new Promise<string>((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); });
@@ -116,7 +138,7 @@ function fauxLinkedin() {
     }
     if (p === "/audienceCounts") return json(200, { elements: [{ total: 1200, active: 900 }] });
     if (p === "/adBudgetPricing") {
-      const cpc = u.searchParams.get("bidType") === "CPC";
+      const cpc = prixIdentiques || u.searchParams.get("bidType") === "CPC";
       return json(200, { elements: [{ suggestedBid: { default: { amount: cpc ? "4.20" : "38.00", currencyCode: "EUR" }, min: { amount: cpc ? "3.10" : "30.00", currencyCode: "EUR" }, max: { amount: cpc ? "6.00" : "50.00", currencyCode: "EUR" } }, bidLimits: { min: { amount: "2.00", currencyCode: "EUR" } } }] });
     }
     return json(404, { message: `route inconnue ${p}` });
@@ -154,6 +176,15 @@ describe.skipIf(!ADMIN_URL)("mesures : LinkedIn réel (faux serveur) et réexame
     expect(prix).toContain("account=urn%3Ali%3AsponsoredAccount%3A5001");
     expect(prix).toContain("dailyBudget=(amount:10.00,currencyCode:EUR)");
     expect(texteMesureLinkedin(m)).toMatch(/1\u202f200 membres correspondent, dont 900 actifs/);
+  });
+
+  it("LinkedIn rend la même enchère au clic et aux mille affichages : le chiffre vaut pour le clic seul", async () => {
+    prixIdentiques = true;
+    const m = await mesurerAudienceLinkedin({ ciblage: { zones: ["Guadeloupe"] }, budget_mensuel_eur: 300 }, b.sql, dep);
+    prixIdentiques = false;
+    if (m.statut !== "mesure") throw new Error(m.motif);
+    expect(m).toMatchObject({ cpc: { suggere: 4.2 }, cpm: null });
+    expect(texteMesureLinkedin(m)).not.toMatch(/mille affichages/);
   });
 
   it("stratégie proposée qui retient Google Ads sans mesure : le directeur la refait, prévient, et le stratège reçoit la consigne", async () => {
