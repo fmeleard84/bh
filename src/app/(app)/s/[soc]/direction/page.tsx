@@ -127,7 +127,12 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
           {travaille && messages.length > 0 && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 size={14} className="animate-spin text-primary" /> Le directeur réfléchit…</div>
           )}
-          <DefilerEnBas n={messages.length + (travaille ? 1 : 0)} />
+          {!travaille && enAttente > 0 && (
+            <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
+              <Loader2 size={15} className="animate-spin text-primary" /> En cours : {travailleurs.join(", ") || `${enAttente} mission${enAttente > 1 ? "s" : ""}`}. Vous n'avez rien à faire, le résultat arrivera ici.
+            </div>
+          )}
+          <DefilerEnBas n={messages.length + (travaille ? 1 : 0) + (enAttente ? 1 : 0)} />
         </div>
 
         <div className="sticky bottom-4 mt-6 space-y-2">

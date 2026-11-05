@@ -35,13 +35,14 @@ export default async function StrategiePage({ params, searchParams }: { params: 
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, { versions, enCours, mesures }] = await Promise.all([
+  const [gerer, { versions, enCours, tourEnCours, mesures }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       versions: await sql`select s.*, u.nom as decideur from mkt.strategies s left join hub.utilisateurs u on u.id = s.decidee_par
                           where s.departement_id = ${d.id} order by s.version desc`,
       enCours: (await sql`select id, titre, statut from mkt.missions where departement_id = ${d.id} and contexte->>'agent_slug' = 'marketing-strategist'
                           and statut in ('queued', 'running', 'waiting') order by cree_le desc limit 1`)[0],
+      tourEnCours: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and type = 'tour_directeur' and statut in ('queued', 'running')`)[0].n > 0,
       mesures: await sql`select m.mission_id, m.type, m.statut, m.resultat, m.cree_le from mkt.mesures m join mkt.strategies s on s.mission_id = m.mission_id
                          where s.departement_id = ${d.id} order by m.cree_le`,
     })),
@@ -73,9 +74,16 @@ export default async function StrategiePage({ params, searchParams }: { params: 
   const st = STATUT[s.statut] ?? { libelle: s.statut, variant: "neutre" as const };
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
 
+  // Entre la demande et le lancement du stratège, le directeur travaille : l'écran le dit, et dit aussi si rien n'a démarré.
+  const derniere = versions[0];
+  const demandeNonLancee = !enCours && derniere?.statut === "modifications_demandees";
+  const demandeRecente = demandeNonLancee && !!derniere.decidee_le && Date.now() - new Date(derniere.decidee_le).getTime() < 2 * 60_000;
+  const relanceEnCours = !enCours && (tourEnCours || demandeRecente);
+  const relanceBloquee = demandeNonLancee && !relanceEnCours;
+
   return (
     <div className="space-y-6">
-      <Rafraichir actif={!!enCours} intervalle={5000} />
+      <Rafraichir actif={!!enCours || relanceEnCours} intervalle={3000} />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -102,7 +110,17 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       )}
       {enCours && (
         <Link href={`/s/${soc}/missions/${enCours.id}`} className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
-          <Loader2 size={15} className="animate-spin text-primary" /> Une nouvelle version est en cours de rédaction{s.statut === "modifications_demandees" ? " (suite à votre demande)" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}.
+          <Loader2 size={15} className="animate-spin text-primary" /> Le Marketing Strategist rédige une nouvelle version{s.statut === "modifications_demandees" ? " suite à votre demande" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}. Comptez quelques minutes, jusqu'à une dizaine s'il doit la reprendre. Vous n'avez rien à faire, cette page se met à jour seule. <span className="text-primary">Voir le détail</span>
+        </Link>
+      )}
+      {!enCours && relanceEnCours && (
+        <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
+          <Loader2 size={15} className="animate-spin text-primary" /> Demande reçue : le directeur la lit et relance la rédaction.
+        </div>
+      )}
+      {relanceBloquee && (
+        <Link href={`/s/${soc}/direction`} className="flex items-center gap-2 rounded-lg border border-warning/50 px-4 py-3 text-sm">
+          <AlertTriangle size={15} className="text-warning" /> Rien ne tourne pour l'instant : votre demande n'a pas relancé la rédaction. Voyez la conversation avec le directeur.
         </Link>
       )}
 
