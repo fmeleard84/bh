@@ -44,7 +44,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
                           and statut in ('queued', 'running', 'waiting') order by cree_le desc limit 1`)[0],
       tourEnCours: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and type = 'tour_directeur' and statut in ('queued', 'running')`)[0].n > 0,
       mesures: await sql`select m.mission_id, m.type, m.statut, m.resultat, m.cree_le from mkt.mesures m join mkt.strategies s on s.mission_id = m.mission_id
-                         where s.departement_id = ${d.id} order by m.cree_le`,
+                         where s.departement_id = ${d.id} and m.type <> 'comptage_entreprises' order by m.cree_le`,
     })),
   ]);
   const s = versions.find((x) => String(x.version) === sp.v) ?? versions[0];

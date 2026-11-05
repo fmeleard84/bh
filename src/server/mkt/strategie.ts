@@ -100,8 +100,11 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   // Le plan lui-même : les objectifs mensuels des canaux qui visent des rendez-vous ou des démos
   // doivent produire, d'ici l'échéance, les démos que l'entonnoir exige.
   const canauxDemos = (d.canaux_retenus ?? []).filter((c) => /rendez|d[ée]mo|rdv/i.test(c.indicateur ?? ""));
-  const rythme = canauxDemos.reduce((a, c) => a + Math.max(0, Number(c.objectif_mensuel) || 0), 0);
-  const prevues = canauxDemos.length ? Math.floor(rythme * mois) : null;
+  // Une régie payante suivie en leads apporte aussi des rendez-vous : ceux de sa validation comptent.
+  const rdvRegies = (d.canaux_retenus ?? []).filter((c) => !canauxDemos.includes(c))
+    .map((c) => d.validation_canaux_payants?.find((v) => v.pertinent && c.moyens?.includes(v.moyen))?.resultats_attendus_mois?.rendez_vous ?? 0);
+  const rythme = [...canauxDemos.map((c) => Number(c.objectif_mensuel) || 0), ...rdvRegies].reduce((a, n) => a + Math.max(0, n), 0);
+  const prevues = canauxDemos.length || rythme > 0 ? Math.floor(rythme * mois) : null;
   if (prevues !== null && Number.isFinite(demos) && prevues < demos * 0.9) {
     raisons.push(`les objectifs des canaux (${rythme} démos par mois) donnent ${prevues} démos d'ici l'échéance, il en faut ${demos}`);
   }

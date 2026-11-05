@@ -8,7 +8,7 @@ import { HYPOTHESES } from "./volumes-recherche";
  * mots-clés ou un ciblage mesurés, une estimation qui ne dépasse pas la mesure, et un budget que le
  * marché peut absorber. Une mesure indisponible (accès refusé) ne bloque pas : elle doit être dite.
  */
-export interface MesureEnregistree { type: "volumes_google" | "audience_linkedin"; statut: string; entree: Record<string, unknown>; resultat: unknown }
+export interface MesureEnregistree { type: "volumes_google" | "audience_linkedin" | "comptage_entreprises"; statut: string; entree: Record<string, unknown>; resultat: unknown }
 
 const OUTIL: Record<string, { type: MesureEnregistree["type"]; outil: string; nom: string }> = {
   google_ads: { type: "volumes_google", outil: "volumes_recherche", nom: "Google Ads" },
@@ -36,9 +36,22 @@ function demandeMax(moyen: string, ms: MesureEnregistree[]): number {
   return Math.max(0, ...reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin").map((m) => m.total));
 }
 
-/** Stratégie : chaque régie payante retenue est mesurée, jugée pertinente, et complétée si elle ne suffit pas. */
-export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string; moyens?: string[] }[]; validation_canaux_payants?: ValidationCanal[]; entonnoir?: { taille_marche_cible?: number } }, ms: MesureEnregistree[]): string[] {
+/** Le marché se compte en entreprises : ni une audience LinkedIn en membres, ni plus que ce que le registre a compté. */
+function controlerMarche(d: { entonnoir?: { taille_marche_cible?: number }; diagnostic_achat?: { nombre_comptes?: number } }, ms: MesureEnregistree[]): string[] {
   const problemes: string[] = [];
+  const comptages = reussies<{ total: number }>(ms, "comptage_entreprises").map((m) => m.total);
+  const registre = comptages.reduce((a, n) => a + n, 0);
+  const audiences = reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin").map((m) => m.total).filter((n) => n >= AUDIENCE_LARGE_TOLEREE);
+  for (const [nom, n] of [["taille_marche_cible", d.entonnoir?.taille_marche_cible ?? 0], ["nombre_comptes", d.diagnostic_achat?.nombre_comptes ?? 0]] as const) {
+    if (audiences.some((a) => n >= a * 0.5)) problemes.push(`${nom} = ${n} : c'est l'ordre de grandeur de l'audience LinkedIn, en membres. Le marché se compte en ENTREPRISES : reprends le résultat de compter_entreprises.`);
+    else if (comptages.length && n > registre * 1.05) problemes.push(`${nom} = ${n} : au-delà des ${registre} entreprises comptées au registre. Reprends le chiffre du comptage, ou compte le marché visé avec compter_entreprises.`);
+  }
+  return problemes;
+}
+
+/** Stratégie : chaque régie payante retenue est mesurée, jugée pertinente, et complétée si elle ne suffit pas. */
+export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string; moyens?: string[] }[]; validation_canaux_payants?: ValidationCanal[]; entonnoir?: { taille_marche_cible?: number }; diagnostic_achat?: { nombre_comptes?: number } }, ms: MesureEnregistree[]): string[] {
+  const problemes: string[] = controlerMarche(d, ms);
   const canaux = d.canaux_retenus ?? [];
   const validations = d.validation_canaux_payants ?? [];
   // Zéro recherche sur des expressions longues ne prouve pas l'absence de demande : il faut aussi les mots courts du métier.

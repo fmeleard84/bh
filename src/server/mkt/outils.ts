@@ -19,7 +19,7 @@ import { sysSql } from "../db";
  */
 export interface PageSource { url: string; titre?: string; texte: string }
 /** Mesure de marché rendue par un outil : gardée par mission (preuve vérifiée par les contrôles). */
-export interface MesureOutil { type: "volumes_google" | "audience_linkedin"; statut: string; entree: Record<string, unknown>; resultat: unknown }
+export interface MesureOutil { type: "volumes_google" | "audience_linkedin" | "comptage_entreprises"; statut: string; entree: Record<string, unknown>; resultat: unknown }
 export interface ResultatOutil { texte: string; sources?: PageSource[]; mesure?: MesureOutil }
 /** Contexte d'exécution : la direction et la mission qui appellent l'outil. */
 export interface ContexteOutil { departementId?: string; missionId?: string }
@@ -115,13 +115,15 @@ const OUTILS: Outil[] = [
     description: "Compte les entreprises françaises actives par codes NAF (format 62.01Z), départements (01 à 976 ; liste VIDE pour toute la France, ne jamais énumérer les départements) et tranches d'effectif INSEE (00, 01, 02, 03, 11, 12, 21, 22, 31, 32, 41…). Un filtre d'effectif exclut les entreprises sans salarié ou d'effectif non déclaré : dis-le en citant le chiffre. Sert à dimensionner un marché.",
     parametres: obj({ naf: { type: "array", items: S }, departements: { type: "array", items: S }, effectif_min: S, effectif_max: S }),
     async executer(a) {
-      const deps = [...new Set((a.departements as string[]) ?? [])], nafs = [...new Set((a.naf as string[]) ?? [])];
+      // Tout ce qui n'est pas un numéro de département (vide, « France ») vaut toute la France.
+      const deps = [...new Set(((a.departements as string[]) ?? []).map((x) => String(x).trim()).filter((x) => /^(\d{2,3}|2[AB])$/i.test(x)))], nafs = [...new Set((a.naf as string[]) ?? [])];
       const p = { naf: nafs, departements: deps.length > DEPARTEMENTS_LISTE_MAX ? [] : deps, effectif_min: String(a.effectif_min ?? ""), effectif_max: String(a.effectif_max ?? "") };
       const n = await volume(p);
       const desc = `NAF ${p.naf.map((c) => `${c} (${libelle(c) ?? "code inconnu"})`).join(", ") || "?"} ; départements ${p.departements.join(", ") || "toute la France"} ; effectif ${p.effectif_min || "?"} à ${p.effectif_max || "?"}`;
       const texte = n === null ? `Comptage impossible pour ${desc}.` : `${n} entreprises actives : ${desc} (source : SIRENE via l'API Recherche d'entreprises, ${new Date().toISOString().slice(0, 10)}).`;
       const url = `https://recherche-entreprises.api.gouv.fr/search?activite_principale=${encodeURIComponent(p.naf.join(","))}&departement=${encodeURIComponent(p.departements.join(","))}`;
-      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: n === null ? [] : [{ url, titre: "Comptage SIRENE", texte }] };
+      const mesure: MesureOutil = { type: "comptage_entreprises", statut: n === null ? "erreur" : "mesure", entree: p, resultat: { total: n } };
+      return { texte: `<source url="${url}">\n${texte}\n</source>`, sources: n === null ? [] : [{ url, titre: "Comptage SIRENE", texte }], mesure };
     },
   },
   {
