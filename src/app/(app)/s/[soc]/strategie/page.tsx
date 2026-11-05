@@ -21,6 +21,7 @@ const STATUT: Record<string, { libelle: string; variant: "alerte" | "succes" | "
   proposee: { libelle: "à valider", variant: "alerte" }, validee: { libelle: "validée", variant: "succes" },
   refusee: { libelle: "refusée", variant: "danger" }, modifications_demandees: { libelle: "modifications demandées", variant: "info" },
   remplacee: { libelle: "remplacée", variant: "neutre" }, a_reexaminer: { libelle: "refaite par le directeur", variant: "info" },
+  non_aboutie: { libelle: "non aboutie", variant: "danger" },
 };
 const eur = (n: number) => `${Math.round(n).toLocaleString("fr-FR")} €`;
 const pct = (n: number) => `${Math.round(n * 1000) / 10} %`;
@@ -67,7 +68,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       </div>
     );
   }
-  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[]; validation_canaux_payants?: ValidationCanal[]; ajustement_de?: { version: number; reallocations: { de: string; vers: string; montant_mensuel_eur: number }[] } };
+  const c = s.contenu as DonneesStrategie & { resume: string; reserves_directeur?: string[]; echecs?: string[]; validation_canaux_payants?: ValidationCanal[]; ajustement_de?: { version: number; reallocations: { de: string; vers: string; montant_mensuel_eur: number }[] } };
   const k = s.calculs as Entonnoir;
   const st = STATUT[s.statut] ?? { libelle: s.statut, variant: "neutre" as const };
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -109,6 +110,25 @@ export default async function StrategiePage({ params, searchParams }: { params: 
         <Card className="border-warning/50 shadow-[0_0_30px_var(--c-warning-soft)]">
           <CardHeader><CardTitle>Votre décision</CardTitle><CardDescription>{c.resume}</CardDescription></CardHeader>
           <CardContent><DecisionStrategie strategieId={s.id} budget={eur(c.budget_mensuel_total_eur)} /></CardContent>
+        </Card>
+      )}
+      {s.statut === "non_aboutie" && (
+        <Card className="border-danger/50">
+          <CardHeader><CardTitle>Je n'ai pas réussi à établir une stratégie fiable</CardTitle><CardDescription>Cette version ne passe pas les contrôles : elle n'est pas proposée à la validation et n'engage aucune dépense. Elle reste affichée pour comprendre ce qui bloque.</CardDescription></CardHeader>
+          <CardContent className="space-y-4">
+            <ul className="list-disc space-y-1 pl-5 text-sm text-text-2">{c.echecs?.map((x, i) => <li key={i}>{x}</li>)}</ul>
+            {gerer && <DecisionStrategie strategieId={s.id} budget={eur(c.budget_mensuel_total_eur)} modificationsSeules />}
+          </CardContent>
+        </Card>
+      )}
+      {c.diagnostic_achat && (
+        <Card>
+          <CardHeader><CardTitle>Comment vos clients achètent</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p>{c.diagnostic_achat.comment_ils_achetent}</p>
+            <p className="text-text-2">{c.diagnostic_achat.familles_de_canaux}</p>
+            {c.economie && <p className="text-text-2">Un client : {eur(c.economie.valeur_client_annuelle_eur)} par an, marge {c.economie.marge_pct} %, coût maximal {eur(c.economie.cout_max_par_client_eur)}. {c.economie.base}</p>}
+          </CardContent>
         </Card>
       )}
       {s.commentaire_proprietaire && <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm"><span className="text-muted-foreground">Votre commentaire : </span>{s.commentaire_proprietaire}</p>}

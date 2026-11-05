@@ -14,17 +14,19 @@ import { mesureDuSite } from "./umami";
  */
 type Sql = postgres.Sql;
 
-export type IdMoyen = "mesure_audience" | "prospection_directe" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "chatgpt_ads" | "linkedin_organique";
+export type IdMoyen = "mesure_audience" | "prospection_directe" | "signaux_achat" | "messages" | "redaction" | "linkedin_ads" | "google_ads" | "chatgpt_ads" | "linkedin_organique"
+  | "reseau_proprietaire" | "telephone" | "salons_evenements" | "partenaires";
 export interface Moyen {
-  id: IdMoyen; nom: string; permet: string; etat: "reel" | "simulation" | "non_connecte";
+  id: IdMoyen; nom: string; permet: string; etat: "reel" | "simulation" | "non_connecte" | "humain";
   /** Spécialiste qui le met en œuvre (null : pas encore d'équipe). */
   specialiste: string | null; detail?: string;
 }
 
 export const SPECIALISTE_DU_MOYEN: Record<IdMoyen, string | null> = {
   mesure_audience: null,
-  prospection_directe: "lead-generation-expert", messages: "copywriter", redaction: "editorial-manager",
+  prospection_directe: "lead-generation-expert", signaux_achat: "lead-generation-expert", messages: "copywriter", redaction: "editorial-manager",
   linkedin_ads: "linkedin-ads-expert", google_ads: "google-ads-expert", chatgpt_ads: "chatgpt-ads-expert", linkedin_organique: null,
+  reseau_proprietaire: null, telephone: null, salons_evenements: null, partenaires: null,
 };
 
 export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> {
@@ -49,6 +51,9 @@ export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> 
       detail: mesure ? `${mesure.pages_vues} pages vues et ${mesure.visiteurs} visiteurs sur ${mesure.jours} jours` : "lien de lecture non configuré" },
     { id: "prospection_directe", nom: "Prospection directe BH", specialiste: "lead-generation-expert", etat: "reel",
       permet: "cible d'entreprises réelles (codes NAF, registre SIRENE), comptes trouvés et enrichis, décideurs, séquences d'approche ; volume compté avant de promettre" },
+    { id: "signaux_achat", nom: "Signaux d'achat", specialiste: "lead-generation-expert", etat: "reel",
+      permet: "repérer par recherche web et lecture de pages les entreprises de la cible qui montrent un besoin maintenant (offre d'emploi, déménagement, nouvelle activité…), avec la page qui le prouve ; pour cette société uniquement, sans aucune donnée d'une autre société",
+      detail: "liste faite à la demande, pas de surveillance automatique" },
     { id: "messages", nom: "Messages et annonces", specialiste: "copywriter", etat: "reel",
       permet: "emails et messages LinkedIn de prospection, accroches, annonces, pages ; variantes à tester ; aucun chiffre sans source" },
     redaction,
@@ -63,11 +68,19 @@ export async function inventaireMoyens(sql: Sql, dep: string): Promise<Moyen[]> 
       detail: "simulateur ; le connecteur réel attend un compte Ads Manager OpenAI (libre-service ouvert en France depuis fin août 2026, vérification d'entreprise) et sa clé d'API" },
     { id: "linkedin_organique", nom: "Publication LinkedIn organique (page entreprise)", specialiste: null, etat: "non_connecte",
       permet: "publication directe des posts de la Rédaction sur la page", detail: "non connecté : les posts sont produits par la Rédaction, publiés à la main" },
+    { id: "reseau_proprietaire", nom: "Réseau du propriétaire", specialiste: null, etat: "humain",
+      permet: "anciens collègues, anciens clients, partenaires : souvent le plus rapide quand la vente repose sur la confiance", detail: "chiffre le temps que le propriétaire doit y consacrer" },
+    { id: "telephone", nom: "Appels téléphoniques", specialiste: null, etat: "humain",
+      permet: "appels directs aux comptes visés, en complément des messages", detail: "chiffre le nombre d'appels par semaine et qui les passe" },
+    { id: "salons_evenements", nom: "Salons et événements", specialiste: null, etat: "humain",
+      permet: "rencontrer la cible sur ses salons, clubs et réunions professionnelles", detail: "cite un événement réel, avec une page lue et sa date" },
+    { id: "partenaires", nom: "Partenaires et recommandations", specialiste: null, etat: "humain",
+      permet: "fédérations, prescripteurs, entreprises qui parlent déjà à la cible", detail: "nomme le type de partenaire et ce qu'il y gagne" },
   ];
 }
 
 export function texteMoyens(ms: Moyen[]): string {
-  const etat = { reel: "RÉEL", simulation: "SIMULÉ", non_connecte: "NON CONNECTÉ" } as const;
+  const etat = { reel: "RÉEL", simulation: "SIMULÉ", non_connecte: "NON CONNECTÉ", humain: "ACTION HUMAINE, À FAIRE PAR LE PROPRIÉTAIRE" } as const;
   return ms.map((m) => `- ${m.id} — ${m.nom} [${etat[m.etat]}] : ${m.permet}${m.detail ? ` (${m.detail})` : ""}`).join("\n");
 }
 

@@ -60,7 +60,9 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
   const lignes: [string, string][] = profil ? [
     ["Offre", liste(profil.offre).join(" · ")], ["Modèle économique", texte(profil.modele_economique)],
     ["Segments", liste(profil.segments).join(" · ")], ["Zones", liste(profil.marches).join(" · ")],
-    ["Cycle de vente", texte(profil.cycle_vente)], ["Valeur d'un client", texte(profil.valeur_client)],
+    ["Clients actuels", texte(profil.clients_actuels)], ["Réseau", texte(profil.reseau)],
+    ["Cycle de vente", texte(profil.cycle_vente)], ["Valeur d'un client", texte(profil.valeur_client)], ["Marge", texte(profil.marge)],
+    ["Capacité de production", texte(profil.capacite_production)], ["Ce qui fait hésiter", texte(profil.frein_achat)],
     ["Capacité commerciale", texte(profil.capacite_commerciale)], ["Objectifs", texte(profil.objectifs)],
     ["Budget", texte(profil.budget)], ["Contraintes", liste(profil.contraintes).join(" · ")],
   ] : [];
@@ -160,6 +162,12 @@ export default async function Conversation({ params }: { params: Promise<{ soc: 
                 <div className={v ? "text-text-2" : "italic text-muted-foreground/70"}>{v || "à établir"}</div>
               </div>
             ))}
+            {liste(profil?.hypotheses).length > 0 && (
+              <div>
+                <div className="text-muted-foreground">Hypothèses à confirmer</div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-text-2">{liste(profil.hypotheses).map((q) => <li key={q}>{q}</li>)}</ul>
+              </div>
+            )}
             {liste(profil?.questions_ouvertes).length > 0 && (
               <div>
                 <div className="text-xs text-muted-foreground">Questions ouvertes</div>

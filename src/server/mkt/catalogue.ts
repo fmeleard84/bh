@@ -66,15 +66,21 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.6.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.7.0", nom: "Marketing Strategist", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
-    outils: ["volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
+    outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
     donnees: obj({
+      // D'abord comment les clients achètent et ce qu'un client peut coûter : le reste en découle.
+      diagnostic_achat: obj({
+        comment_ils_achetent: T(600), recherche_active: { type: "boolean" }, declencheurs: arr(S, 5),
+        acheteurs_nommables: { type: "boolean" }, nombre_comptes: N, freins: arr(S, 4), familles_de_canaux: T(400),
+      }),
+      economie: obj({ valeur_client_annuelle_eur: N, marge_pct: N, cout_max_par_client_eur: N, base: T(400) }),
       segments_prioritaires: arr(obj({ segment: T(160), pourquoi: S }), 4),
       positionnement: T(600),
       propositions_valeur: arr(S, 4),
-      canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, moyens: arr({ type: "string", enum: ["prospection_directe", "messages", "redaction", "linkedin_ads", "google_ads", "chatgpt_ads", "linkedin_organique"] }, 4), budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
+      canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, moyens: arr({ type: "string", enum: ["prospection_directe", "signaux_achat", "messages", "redaction", "linkedin_ads", "google_ads", "chatgpt_ads", "linkedin_organique", "reseau_proprietaire", "telephone", "salons_evenements", "partenaires"] }, 4), budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
       canaux_ecartes: arr(obj({ canal: T(80), pourquoi: S }), 6),
       entonnoir: obj({
         objectif_clients: N, echeance: { type: "string", pattern: "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$" }, taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,
@@ -107,7 +113,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "lead-generation-expert", version: "1.2.0", nom: "Lead Generation Expert", categorie: "Prospection",
+    slug: "lead-generation-expert", version: "1.3.0", nom: "Lead Generation Expert", categorie: "Prospection",
     specialite: "Cible de prospection directe sourçable dans SIRENE, reliée à l'équipe prospection de BH",
     competences: ["ciblage NAF et effectifs", "dimensionnement SIRENE", "vérification au registre"],
     outils: ["compter_entreprises", "entreprise_registre", "recherche_web", "lire_page"],

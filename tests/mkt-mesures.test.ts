@@ -9,6 +9,7 @@ import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
 import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
+import { BLOQUANTS } from "../src/server/mkt/decouverte";
 import { assurerMissionStrategie, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
 
 const volumes = (mots: [string, number][], zone = "France"): MesureEnregistree => ({
@@ -188,7 +189,8 @@ describe.skipIf(!ADMIN_URL)("mesures : LinkedIn réel (faux serveur) et réexame
   });
 
   it("stratégie proposée qui retient Google Ads sans mesure : le directeur la refait, prévient, et le stratège reçoit la consigne", async () => {
-    await b.sql`update mkt.profils set valide_le = now() where departement_id = ${dep}`;
+    const achat = Object.fromEntries(BLOQUANTS.map(([c]) => [c, b.sql.json({ texte: "connu" })]));
+    await b.sql`update mkt.profils set ${b.sql(achat)}, valide_le = now() where departement_id = ${dep}`;
     const [s] = await b.sql`insert into mkt.strategies (departement_id, version, statut, contenu, budget_mensuel_cents)
                             values (${dep}, 1, 'proposee', ${b.sql.json({ resume: "r", canaux_retenus: [{ canal: "Recherche Google", moyens: ["google_ads"], budget_mensuel_eur: 250 }] } as never)}, 25000) returning id`;
     await b.sql`insert into mkt.approbations (departement_id, type, objet_type, objet_id, objet_version, titre, montant_cents, demandee_par_type) values (${dep}, 'strategie', 'strategie', ${s.id}, 1, 'Stratégie v1', 25000, 'directeur')`;
@@ -209,7 +211,7 @@ describe.skipIf(!ADMIN_URL)("mesures : LinkedIn réel (faux serveur) et réexame
     await b.sql`insert into mkt.mesures (departement_id, mission_id, type, statut, entree, resultat) values (${dep}, ${mi.id}, 'volumes_google', 'mesure', '{}', '{}')`;
     await b.sql`update mkt.strategies set statut = 'remplacee' where departement_id = ${dep}`;
     await b.sql`insert into mkt.strategies (departement_id, version, statut, mission_id, contenu, budget_mensuel_cents)
-                values (${dep}, 2, 'proposee', ${mi.id}, ${b.sql.json({ resume: "r", canaux_retenus: [{ canal: "Recherche Google", moyens: ["google_ads"], budget_mensuel_eur: 250 }], validation_canaux_payants: [valide()] } as never)}, 25000)`;
+                values (${dep}, 2, 'proposee', ${mi.id}, ${b.sql.json({ resume: "r", canaux_retenus: [{ canal: "Recherche Google", moyens: ["google_ads"], budget_mensuel_eur: 250 }], validation_canaux_payants: [valide()], diagnostic_achat: { comment_ils_achetent: "x" } } as never)}, 25000)`;
     expect(await reexaminerSiNonMesuree(b.sql, dep)).toBe(false);
   });
 });

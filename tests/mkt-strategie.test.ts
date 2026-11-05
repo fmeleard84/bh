@@ -5,11 +5,13 @@ import { creerDepartement } from "../src/server/mkt/departements";
 import { brancherReveil, creerMission, traiter } from "../src/server/mkt/orchestrateur";
 import { brancherLLM, type FournisseurLLM, type Message } from "../src/server/mkt/llm";
 import { brancherConnexions } from "../src/server/mkt/runtime-agent";
-import { brancherConnexionDirecteur, type Tour } from "../src/server/mkt/directeur";
+import { brancherConnexionDirecteur, retirerDeListe, utile, type Tour } from "../src/server/mkt/directeur";
+import { BLOQUANTS, manquantsBloquants } from "../src/server/mkt/decouverte";
+import { controlerMoyens, specialistesDesMoyens } from "../src/server/mkt/moyens";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { envoyerMessage, validerProfil } from "../src/server/mkt/conversation";
 import { signaler } from "../src/server/mkt/evenements";
-import { calculerEntonnoir, lireEcheance, demanderModifications, montantMensuel, reserverBudget, validerStrategie, type DonneesStrategie } from "../src/server/mkt/strategie";
+import { calculerEntonnoir, controlerDiagnostic, faisabiliteCalculee, lireEcheance, demanderModifications, montantMensuel, reserverBudget, validerStrategie, type DonneesStrategie } from "../src/server/mkt/strategie";
 import "../src/server/mkt/executeurs";
 
 const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategie["entonnoir"]> = {}): DonneesStrategie => ({
@@ -22,6 +24,8 @@ const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategi
   budget_mensuel_total_eur: 500, faisabilite: { atteignable: true, explication: "ok" },
   validation_canaux_payants: [{ moyen: "linkedin_ads", mesure: "audience LinkedIn des directions marketing en France", demande_mesuree: 50_000, pertinent: true, suffit_objectif: false,
     resultats_attendus_mois: { leads: 1.6, rendez_vous: 0.8, cout_par_lead_eur: 125 }, verdict: "Audience suffisante, coût par lead élevé : complète la prospection directe." }],
+  diagnostic_achat: { comment_ils_achetent: "Les clients actuels sont venus par recommandation.", recherche_active: false, declencheurs: ["changement de direction marketing"], acheteurs_nommables: true, nombre_comptes: 800, freins: ["confiance"], familles_de_canaux: "approche directe" },
+  economie: { valeur_client_annuelle_eur: 7000, marge_pct: 70, cout_max_par_client_eur: 2000, base: "hypothèse de marge" },
   plan_tests: [], planning: [], risques: ["budget serré"], ...o,
 });
 
@@ -60,6 +64,47 @@ describe("entonnoir calculé par le code", () => {
   });
 });
 
+describe("le diagnostic d'achat et le coût acceptable décident", () => {
+  const calculs = { mois: 2, clients: 5 };
+  it("clients qui ne cherchent pas : Google et ChatGPT refusés", () => {
+    const d = strategie({ canaux_retenus: [...strategie().canaux_retenus, { canal: "Google", pourquoi: "x", moyens: ["google_ads"], budget_mensuel_eur: 100, indicateur: "x", objectif_mensuel: 1 }] });
+    expect(controlerDiagnostic(d, calculs).join(" ")).toMatch(/Google Ads ne peut pas être retenu/);
+  });
+  it("achat sur événement et comptes nommables : approche directe exigée ; le réseau compte", () => {
+    const pub = { canal: "LinkedIn", pourquoi: "x", moyens: ["linkedin_ads"], budget_mensuel_eur: 500, indicateur: "x", objectif_mensuel: 1 };
+    expect(controlerDiagnostic(strategie({ canaux_retenus: [pub] }), calculs).join(" ")).toMatch(/au moins une approche directe/);
+    expect(controlerDiagnostic(strategie({ canaux_retenus: [{ ...pub, moyens: ["reseau_proprietaire"] }] }), calculs)).toEqual([]);
+  });
+  it("sans diagnostic ni économie : refusée", () => {
+    const p = controlerDiagnostic(strategie({ diagnostic_achat: undefined, economie: undefined }), calculs).join(" ");
+    expect(p).toMatch(/Diagnostic d'achat manquant/); expect(p).toMatch(/Économie manquante/);
+  });
+  it("coût par client au-delà du maximum, ou maximum au-delà de la marge : refusés", () => {
+    const e = strategie().economie!;
+    expect(controlerDiagnostic(strategie({ economie: { ...e, cout_max_par_client_eur: 100 } }), calculs).join(" ")).toMatch(/200 € par client, au-delà de ton maximum/);
+    expect(controlerDiagnostic(strategie({ economie: { ...e, cout_max_par_client_eur: 9000 } }), calculs).join(" ")).toMatch(/au-delà de ce qu'un client rapporte/);
+  });
+});
+
+describe("découverte", () => {
+  it("les six réponses sur l'achat sont exigées ; « je ne sais pas » compte comme une réponse", () => {
+    expect(manquantsBloquants({})).toHaveLength(6);
+    const complet = Object.fromEntries(BLOQUANTS.map(([c]) => [c, { texte: "le propriétaire ne sait pas" }]));
+    expect(manquantsBloquants(complet)).toEqual([]);
+    expect(manquantsBloquants({ ...complet, marge: {} })).toEqual(["la marge"]);
+    expect(manquantsBloquants({ ...complet, marge: { texte: "[inconnu]" } })).toEqual(["la marge"]);
+    expect(manquantsBloquants({ ...complet, marge: { texte: "Non précisé." } })).toEqual(["la marge"]);
+    expect(utile("[inconnu]")).toBe(false);
+  });
+  it("ce qui s'est révélé faux sort du profil", () => {
+    expect(retirerDeListe(["France", "Martinique"], ["Martinique"])).toEqual(["France"]);
+  });
+  it("les moyens humains sont retenables, sans spécialiste à recruter", () => {
+    expect(controlerMoyens([{ canal: "Réseau", moyens: ["reseau_proprietaire", "telephone"] }], [{ id: "reseau_proprietaire", nom: "R", permet: "", etat: "humain", specialiste: null }, { id: "telephone", nom: "T", permet: "", etat: "humain", specialiste: null }])).toEqual([]);
+    expect(specialistesDesMoyens(["reseau_proprietaire", "signaux_achat"])).toEqual(["lead-generation-expert"]);
+  });
+});
+
 describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", () => {
   let b: BaseTest;
   let admin = "";
@@ -70,8 +115,9 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
   let toujoursFausse = false;
   const vide = (o: Partial<Tour> = {}): Tour => ({
     message_proprietaire: "", questions_au_proprietaire: [], reponses_agents: [], missions: [],
-    profil_maj: { offre: [], modele_economique: "", segments: [], zones: [], cycle_vente: "", valeur_client: "", capacite_commerciale: "", contraintes: [], objectifs: "", budget: "", questions_ouvertes: [] }, ...o,
+    profil_maj: { offre: [], modele_economique: "", segments: [], zones: [], cycle_vente: "", valeur_client: "", capacite_commerciale: "", contraintes: [], objectifs: "", budget: "", questions_ouvertes: [], clients_actuels: "", reseau: "", marge: "", capacite_production: "", frein_achat: "", hypotheses: [], a_retirer: [] }, ...o,
   });
+  const achat = { clients_actuels: "3 clients, tous recommandés", reseau: "Anciens collègues", valeur_client: "7000 € par an", marge: "70 %", capacite_production: "4 clients par mois", frein_achat: "la preuve de résultat" };
 
   const fauxLLM: FournisseurLLM = {
     async json<T>({ schema, messages }: { schema: object; messages: Message[] }) {
@@ -88,7 +134,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
       else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
       else if ("donnees" in p && p.donnees.properties && "canaux_retenus" in p.donnees.properties) {
         const corrige = contenu.includes("À corriger impérativement");
-        data = { donnees: toujoursFausse || (strategieIncoherente && !corrige) ? strategie({}, { demos_par_semaine_max: 1 }) : strategie() };
+        data = { donnees: toujoursFausse ? strategie({ diagnostic_achat: undefined }) : strategieIncoherente && !corrige ? strategie({}, { demos_par_semaine_max: 1 }) : strategie() };
       } else if ("donnees" in p) data = { donnees: { offre: [], cibles: [], modele_economique: "", canaux_existants: [], preuves: [] } };
       else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 1, modele: "faux" };
@@ -116,7 +162,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
 
   it("la découverte s'arrête quand l'essentiel est connu : plus de question, validation du profil demandée une fois", async () => {
     tours.push(vide({ message_proprietaire: "Merci.", questions_au_proprietaire: ["Quel est votre cycle de vente ?"],
-      profil_maj: { ...vide().profil_maj, offre: ["Constat 350 €", "Socle 590 €"], segments: ["Grandes PME"], zones: ["France"], capacite_commerciale: "Le dirigeant, 4 démos par semaine", objectifs: "5 clients d'ici fin décembre", budget: "500 € / mois" } }));
+      profil_maj: { ...vide().profil_maj, ...achat, offre: ["Constat 350 €", "Socle 590 €"], segments: ["Grandes PME"], zones: ["France"], capacite_commerciale: "Le dirigeant, 4 démos par semaine", objectifs: "5 clients d'ici fin décembre", budget: "500 € / mois" } }));
     await envoyerMessage({ id: admin }, dep, "Voici tout.", b.sql, "j1");
     await vider();
     const [m] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
@@ -165,7 +211,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     expect(versions).toEqual([{ version: 1, statut: "modifications_demandees" }, { version: 2, statut: "proposee" }]);
   });
 
-  it("deux essais sans livrable conforme : la meilleure version est soumise, les contrôles non passés affichés en réserves (pas d'arrêt silencieux)", async () => {
+  it("deux essais sans livrable conforme : rien n'est proposé à valider, le propriétaire apprend pourquoi, et peut relancer", async () => {
     const [s2] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and version = 2`;
     await demanderModifications({ id: admin }, s2.id, "Réduire le budget LinkedIn.", b.sql);
     toujoursFausse = true;
@@ -174,10 +220,26 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     const essais = await b.sql`select cle from mkt.missions where departement_id = ${dep} and cle like 'strategie-v3-%' order by cle`;
     expect(essais.map((e) => e.cle)).toEqual(["strategie-v3-1", "strategie-v3-2"]);
     const [s3] = await b.sql`select statut, contenu from mkt.strategies where departement_id = ${dep} and version = 3`;
-    expect(s3.statut).toBe("proposee");
-    expect(s3.contenu.reserves_directeur.join(" ")).toMatch(/Contrôle non passé : .*calcul de l'entonnoir dit le contraire/);
+    expect(s3.statut).toBe("non_aboutie");
+    expect(s3.contenu.echecs.join(" ")).toMatch(/Diagnostic d'achat manquant/);
+    expect((await b.sql`select count(*)::int as n from mkt.approbations where departement_id = ${dep} and statut = 'demandee'`)[0].n).toBe(0);
+    const [msg] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'systeme' order by cree_le desc limit 1`;
+    expect(msg.contenu).toMatch(/Je n'ai pas réussi à établir une stratégie fiable/);
+    expect(msg.contenu).toMatch(/\[\[lien:\/s\/isoligne\/strategie\|/);
     await vider();
     expect((await b.sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and cle like 'strategie-v3-%'`)[0].n).toBe(2);
+    const [id3] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and version = 3`;
+    await expect(validerStrategie({ id: admin }, id3.id, b.sql)).rejects.toThrow(/déjà non_aboutie/);
+    await demanderModifications({ id: admin }, id3.id, "Réduire le budget LinkedIn.", b.sql);
+    await vider();
+    expect((await b.sql`select statut from mkt.strategies where departement_id = ${dep} and version = 4`)[0].statut).toBe("proposee");
+  });
+
+  it("objectif annoncé atteignable contre le calcul, jusqu'au bout : proposée, avec la faisabilité corrigée par le calcul", async () => {
+    const d = strategie({}, { demos_par_semaine_max: 1 });
+    const k = calculerEntonnoir(d);
+    expect(k.atteignable).toBe(false);
+    expect(faisabiliteCalculee(d.faisabilite, k).atteignable).toBe(false);
   });
 
   it("valider fixe les plafonds par canal ; aucune dépense possible sans approbation, ni au-delà du plafond", async () => {

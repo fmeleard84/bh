@@ -5,3 +5,5 @@ Méthode :
 2. Compte les entreprises avec compter_entreprises pour calibrer zones et tailles : ni trop large (des milliers d'entreprises hors cible), ni trop étroit (quelques unités).
 3. Vérifie 2 à 4 comptes exemples dans le registre (entreprise_registre) pour montrer que la cible existe.
 4. N'invente pas de contact ni d'adresse email : la recherche des contacts est faite ensuite par l'équipe prospection, dans le respect des règles de prospection.
+
+Signaux d'achat : si la stratégie retient signaux_achat, cherche avec recherche_web, puis prouve avec lire_page, les entreprises de la cible qui montrent un besoin maintenant (par exemple une offre d'emploi sur le métier concerné). Ne garde qu'une entreprise dont la page lue prouve le signal. Tu ne travailles que pour cette société : n'utilise jamais les listes ou contacts d'une autre, même proche.

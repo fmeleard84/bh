@@ -1,3 +1,4 @@
+import { BLOQUANTS, manquantsBloquants, remplissage } from "./decouverte";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type postgres from "postgres";
@@ -35,6 +36,7 @@ export const SCHEMA_TOUR = obj({
   profil_maj: obj({
     offre: arr(S), modele_economique: S, segments: arr(S), zones: arr(S), cycle_vente: S, valeur_client: S,
     capacite_commerciale: S, contraintes: arr(S), objectifs: S, budget: S, questions_ouvertes: arr(S),
+    clients_actuels: S, reseau: S, marge: S, capacite_production: S, frein_achat: S, hypotheses: arr(S), a_retirer: arr(S),
   }),
   missions: arr(obj({
     cle: S, agent: S, titre: S, objectif: S, perimetre: S, questions_cles: arr(S), criteres: arr(S), depend_de: arr(S), justification: S,
@@ -47,7 +49,8 @@ export interface Tour {
   message_proprietaire: string;
   questions_au_proprietaire: string[];
   profil_maj: { offre: string[]; modele_economique: string; segments: string[]; zones: string[]; cycle_vente: string; valeur_client: string;
-    capacite_commerciale: string; contraintes: string[]; objectifs: string; budget: string; questions_ouvertes: string[] };
+    capacite_commerciale: string; contraintes: string[]; objectifs: string; budget: string; questions_ouvertes: string[];
+    clients_actuels?: string; reseau?: string; marge?: string; capacite_production?: string; frein_achat?: string; hypotheses?: string[]; a_retirer?: string[] };
   missions: { cle: string; agent: string; titre: string; objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; depend_de: string[]; justification: string }[];
   reponses_agents: { mission_id: string; reponse: string }[];
   plafonds_pub?: { regie: PorteePlafond; montant_mensuel_eur: number; motif: string }[];
@@ -56,7 +59,7 @@ export interface Tour {
 const DIRECTEUR = () => readFileSync(path.join(process.cwd(), "prompts", "directeur.md"), "utf8").trim();
 /** Valeurs de remplissage que le modèle recopie parfois (« à établir ») : jamais enregistrées. */
 const VIDE = /^(à|a) établir$|^a etablir$|^inconnue?s?$|^non (renseigné|connu|précisé)e?s?$|^n\/a$|^[-—?.\s]*$|^aucune?$/i;
-export const utile = (v: string) => !VIDE.test(v.trim());
+export const utile = (v: string) => !VIDE.test(v.trim()) && !remplissage(v);
 const texte = (x: unknown) => (typeof x === "object" && x && "texte" in x ? String((x as { texte: string }).texte) : "");
 const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(String) : []);
 
@@ -79,10 +82,16 @@ export function semblables(a: string, b: string): boolean {
   return communs / Math.min(x.size, y.size) >= 0.5;
 }
 
+/** Retire d'une liste les éléments désignés (même formulation, ou très proche). */
+export function retirerDeListe(l: string[], retires: string[]): string[] {
+  return l.filter((x) => !retires.some((r) => r.trim().toLowerCase() === x.trim().toLowerCase() || semblables(x, r)));
+}
+
 /** Ce qu'il faut savoir pour proposer une stratégie. Au-delà, l'entretien de découverte s'arrête. */
 export const ESSENTIEL: [string, string][] = [
   ["offre", "l'offre et ses prix"], ["segments", "la cible"], ["marches", "la zone"],
   ["capacite_commerciale", "la capacité commerciale"], ["objectifs", "l'objectif chiffré"], ["budget", "le budget marketing"],
+  ...BLOQUANTS,
 ];
 export const MAX_QUESTIONS_DECOUVERTE = 9;
 export function completude(p: Record<string, unknown> | undefined): { complet: boolean; manquants: string[] } {
@@ -105,11 +114,17 @@ export function profilTexte(p: Record<string, unknown> | undefined, d: Record<st
     `Segments : ${liste(p.segments).join(" ; ") || "à établir"}`,
     `Zones : ${liste(p.marches).join(" ; ") || "à établir"}`,
     `Cycle de vente : ${texte(p.cycle_vente) || "à établir"}`,
+    `Clients actuels et comment ils ont été gagnés : ${texte(p.clients_actuels) || "à établir"}`,
+    `Réseau du propriétaire : ${texte(p.reseau) || "à établir"}`,
     `Valeur d'un client : ${texte(p.valeur_client) || "à établir"}`,
+    `Marge : ${texte(p.marge) || "à établir"}`,
+    `Capacité de production : ${texte(p.capacite_production) || "à établir"}`,
+    `Ce qui fait hésiter un client : ${texte(p.frein_achat) || "à établir"}`,
     `Capacité commerciale : ${texte(p.capacite_commerciale) || "à établir"}`,
     `Contraintes : ${liste(p.contraintes).join(" ; ") || "—"}`,
     `Objectifs : ${texte(p.objectifs) || "à établir"}`,
     `Budget marketing : ${texte(p.budget) || "à établir"}`,
+    `Hypothèses à confirmer (ni dites par le propriétaire, ni prouvées : ne jamais les traiter comme des faits) : ${liste(p.hypotheses).join(" ; ") || "—"}`,
     `Questions ouvertes : ${liste(p.questions_ouvertes).join(" ; ") || "—"}`,
     `Profil v${p.version}${p.valide_le ? " validé par le propriétaire" : " non validé"}.`,
   ].join("\n");
@@ -186,10 +201,13 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `STATUT DE LA DIRECTION : ${c.d.statut}`,
       (() => {
         const k = completude(c.p);
+        const bloquants = manquantsBloquants(c.p);
+        if (bloquants.length) return `ENTRETIEN DE DÉCOUVERTE : pas de stratégie tant qu'il manque ${bloquants.join(", ")}. Pose ces questions au propriétaire, 3 au plus à la fois, les plus utiles d'abord, y compris si le profil est déjà validé. S'il ne sait pas, range sa réponse telle quelle dans le profil.`;
         const fin = k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE;
         return `ENTRETIEN DE DÉCOUVERTE : ${k.complet ? "le profil contient l'essentiel" : `il manque ${k.manquants.join(", ")}`} ; ${c.questionsPosees} question(s) déjà posée(s) sur ${MAX_QUESTIONS_DECOUVERTE}. ${
           c.profilValide ? `Profil v${c.profilValide.version} validé par le propriétaire.` : fin ? "La découverte est TERMINÉE : ne pose plus de question, demande au propriétaire de valider le profil (bouton « Valider ce profil »)" + (k.complet ? "." : `, en disant les hypothèses que tu poses pour : ${k.manquants.join(", ")}.`) : "Pose seulement les questions qui comblent l'essentiel manquant."}`;
       })(),
+      c.strategie?.statut === "non_aboutie" ? "STRATÉGIE NON ABOUTIE : le travail est ARRÊTÉ, personne ne la refait tant que le propriétaire ne l'a pas demandé. Ne dis jamais que le stratège y travaille. Dis une seule fois ce qui a bloqué et ce qu'il te faudrait, puis tais-toi." : "",
       c.strategie ? `STRATÉGIE v${c.strategie.version} : ${c.strategie.statut}${c.strategie.commentaire_proprietaire ? ` (commentaire du propriétaire : ${c.strategie.commentaire_proprietaire})` : ""}. Entonnoir calculé : ${(c.strategie.calculs as { atteignable?: boolean; raisons?: string[] }).atteignable ? "atteignable" : `non atteignable (${((c.strategie.calculs as { raisons?: string[] }).raisons ?? []).join(" ; ")})`}. La stratégie est rédigée par le Marketing Strategist et se relance automatiquement : ne crée pas toi-même de mission de stratégie.${c.strategie.statut === "validee" ? " Stratégie validée : l'équipe est recrutée automatiquement selon les moyens choisis pour chaque canal (Copywriter, Lead Generation Expert, Responsable éditorial, experts LinkedIn Ads, Google Ads, publicité ChatGPT) ; tu suis leurs livrables et en rends compte." : ""}` : c.profilValide ? "STRATÉGIE : la mission du Marketing Strategist se lance automatiquement à la fin de l'audit." : "",
       `CATALOGUE DES SPÉCIALISTES\n${c.catalogue.map((a) => `- ${a.slug} : ${a.nom}, ${a.specialite}`).join("\n")}`,
       `MISSIONS\n${c.missions.map((m) => `- clé « ${m.cle} » (id ${m.id}) · ${m.agent} · ${m.titre} · statut ${m.statut}${m.motif_statut ? ` (${m.motif_statut})` : ""}${m.livrable ? `\n  Livrable ${m.livrable_statut} :\n  <source url="livrable:${m.cle}">\n${resumeLivrable(m.livrable as Record<string, unknown>)}\n  </source>` : ""}`).join("\n") || "Aucune."}`,
@@ -255,25 +273,32 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     // Les listes s'enrichissent : ce qui était acquis (offre et prix établis par un audit…) n'est
     // pas perdu quand le directeur ajoute un élément. Les questions ouvertes, elles, sont remplacées.
     const actuel = (c.p ?? {}) as Record<string, unknown>;
-    for (const [k, col] of [["offre", "offre"], ["segments", "segments"], ["zones", "marches"], ["contraintes", "contraintes"], ["questions_ouvertes", "questions_ouvertes"]] as const) {
-      const l = garder(pm[k]);
+    // Ce qui s'est révélé faux sort du profil : une liste qui ne fait que s'enrichir garderait l'erreur.
+    const retires = garder(pm.a_retirer ?? []);
+    if (retires.length) for (const col of ["offre", "segments", "marches", "contraintes", "hypotheses"] as const) {
+      const avant = liste(actuel[col]), apres = retirerDeListe(avant, retires);
+      if (apres.length !== avant.length) { champs[col] = apres; actuel[col] = apres; }
+    }
+    for (const [k, col] of [["offre", "offre"], ["segments", "segments"], ["zones", "marches"], ["contraintes", "contraintes"], ["hypotheses", "hypotheses"], ["questions_ouvertes", "questions_ouvertes"]] as const) {
+      const l = garder(pm[k] ?? []);
       if (!l.length) continue;
       champs[col] = col === "questions_ouvertes" ? l : fusionnerListes(liste(actuel[col]), l);
     }
-    for (const k of ["modele_economique", "cycle_vente", "valeur_client", "capacite_commerciale", "objectifs", "budget"] as const) {
-      if (utile(pm[k])) champs[k] = { texte: sansMarqueur(pm[k]) };
+    for (const k of ["modele_economique", "cycle_vente", "valeur_client", "capacite_commerciale", "objectifs", "budget", "clients_actuels", "reseau", "marge", "capacite_production", "frein_achat"] as const) {
+      const v = pm[k] ?? "";
+      if (utile(v)) champs[k] = { texte: sansMarqueur(v) };
     }
     if (Object.keys(champs).length) {
       const p = c.p as Record<string, unknown> | undefined;
       const fusion = { ...(p ?? {}), ...champs } as Record<string, unknown>;
-      const cols = ["description", "offre", "modele_economique", "marches", "segments", "cycle_vente", "valeur_client", "capacite_commerciale", "contraintes", "questions_ouvertes", "objectifs", "budget"];
+      const cols = ["description", "offre", "modele_economique", "marches", "segments", "cycle_vente", "valeur_client", "capacite_commerciale", "contraintes", "questions_ouvertes", "objectifs", "budget", "clients_actuels", "reseau", "marge", "capacite_production", "frein_achat", "hypotheses"];
       if (p && !p.valide_le && p.cree_par_type === "directeur") {
         for (const col of cols.filter((x) => x in champs)) {
           await tx`update mkt.profils set ${tx(col)} = ${tx.json(fusion[col] as never)} where id = ${p.id as string}`;
         }
       } else {
         const v = ((p?.version as number) ?? 0) + 1;
-        const valeurs = Object.fromEntries(cols.map((col) => [col, col === "description" ? (fusion.description ?? null) : tx.json((fusion[col] ?? (["offre", "marches", "segments", "contraintes", "questions_ouvertes"].includes(col) ? [] : {})) as never)]));
+        const valeurs = Object.fromEntries(cols.map((col) => [col, col === "description" ? (fusion.description ?? null) : tx.json((fusion[col] ?? (["offre", "marches", "segments", "contraintes", "questions_ouvertes", "hypotheses"].includes(col) ? [] : {})) as never)]));
         await tx`insert into mkt.profils ${tx({ departement_id: dep, version: v, cree_par_type: "directeur", cree_par_id: tourId, ...valeurs } as never)}`;
       }
       await decision(tx, "mettre_a_jour_profil", champs, "appliquee");
@@ -283,9 +308,10 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     // Fin de la découverte : profil essentiel connu, ou plafond de questions atteint, ou profil validé.
     const apres = { ...((c.p ?? {}) as Record<string, unknown>), ...champs };
     const k = completude(apres);
-    const decouverteFinie = k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE || !!c.profilValide;
+    const bloquants = manquantsBloquants(apres);
+    const decouverteFinie = !bloquants.length && (k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE || !!c.profilValide);
     const questions = decouverteFinie && !c.strategie ? [] : tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile)
-      .filter((q) => !c.sansReponse.some((x) => semblables(x, q))).slice(0, Math.max(0, Math.min(3, MAX_QUESTIONS_DECOUVERTE - c.questionsPosees)));
+      .filter((q) => !c.sansReponse.some((x) => semblables(x, q))).slice(0, bloquants.length ? 3 : Math.max(0, Math.min(3, MAX_QUESTIONS_DECOUVERTE - c.questionsPosees)));
     if (decouverteFinie && !c.strategie && tour.questions_au_proprietaire.length) {
       await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length }, "refusee_politique", "découverte terminée : validation du profil attendue");
     }
