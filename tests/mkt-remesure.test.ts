@@ -38,6 +38,8 @@ describe.skipIf(!ADMIN_URL)("mkt : nouvelles mesures avant réécriture", () => 
   let b: BaseTest;
   let dep = "";
   let atteignable = true;
+  let repli = false;
+  let revues = 0;
   const ciblagesMesures: string[][] = [];
   const appel = (args: object, id: string): Reponse => ({ message: { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "audience_linkedin", arguments: JSON.stringify(args) } }] }, jetons: 1, modele: "faux" });
   const fini: Reponse = { message: { role: "assistant", content: "Fini." }, jetons: 1, modele: "faux" };
@@ -49,12 +51,17 @@ describe.skipIf(!ADMIN_URL)("mkt : nouvelles mesures avant réécriture", () => 
       let data: unknown;
       if ("comprehension" in p) data = { comprehension: "c", plan: ["p"], hypotheses: [], questions: [] };
       else if ("questions_pour_le_proprietaire" in p) data = { decision: "valider", consignes: "", reponses: [], questions_pour_le_proprietaire: [] };
-      else if ("points_forts" in p) data = { decision: "accepter", points_forts: [], a_corriger: [], synthese: "ok" };
-      else if ("affirmations" in p) data = { resume: "Stratégie.", affirmations: ["a", "b", "c"].map((enonce) => ({ enonce, statut: "hypothese", sources: [], confiance: 0.5 })) };
+      else if ("points_forts" in p) {
+        revues++;
+        data = repli ? { decision: "renvoyer", points_forts: [], a_corriger: [`remarque de la revue ${revues}`], synthese: "réserves" } : { decision: "accepter", points_forts: [], a_corriger: [], synthese: "ok" };
+      }
+      else if ("affirmations" in p) data = { resume: "Stratégie. L'objectif est réalisable.", affirmations: ["a", "b", "c"].map((enonce) => ({ enonce, statut: "hypothese", sources: [], confiance: 0.5 })) };
       else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
       else if ("donnees" in p) {
         // Le modèle reprend l'audience qu'il voit dans ses notes : la plus étroite mesurée.
-        data = { donnees: strategie(contenu.includes("Audience factice : 20000") ? 20_000 : 500_000, atteignable) };
+        const d = strategie(contenu.includes("Audience factice : 10000") ? 10_000 : 500_000, atteignable);
+        // Mode repli : la révision demandée par le directeur rend des données vides.
+        data = { donnees: repli && contenu.includes("remarque de la revue") ? { ...d, canaux_retenus: [] } : d };
       } else throw new Error("schéma inattendu");
       return { data: data as T, jetons: 1, modele: "faux" };
     },
@@ -76,7 +83,7 @@ describe.skipIf(!ADMIN_URL)("mkt : nouvelles mesures avant réécriture", () => 
     remplacerOutil("audience_linkedin", async (a) => {
       const secteurs = (a.secteurs as string[]) ?? [];
       ciblagesMesures.push(secteurs);
-      const total = secteurs.includes("Services aux entreprises") ? 500_000 : 20_000;
+      const total = secteurs.includes("Services aux entreprises") ? 500_000 : 10_000;
       const resultat = { statut: "mesure", le: "2026-11-08", ciblage: { zones: a.zones, secteurs, fonctions: a.fonctions }, libelles: {}, introuvables: [], total, actifs: 0, cpc: null, cpm: null, objectif: "WEBSITE_VISIT", budget_mensuel_eur: 200, projection: {} };
       return { texte: `Audience factice : ${total} membres.`, mesure: { type: "audience_linkedin", statut: "mesure", entree: a, resultat } };
     });
@@ -88,7 +95,7 @@ describe.skipIf(!ADMIN_URL)("mkt : nouvelles mesures avant réécriture", () => 
     dep = await creerDepartement({ id: admin }, { societe: { code: "isoligne" } }, b.sql);
     const achat = Object.fromEntries(BLOQUANTS.map(([c]) => [c, b.sql.json({ texte: "connu" })]));
     await b.sql`update mkt.profils set ${b.sql(achat)}, valide_le = now() where departement_id = ${dep}`;
-  }, 120_000);
+  }, 110_000);
   afterAll(async () => { brancherLLM(null); await b?.fermer(); });
 
   it("ciblage LinkedIn trop large : le stratège mesure de nouveau, resserré, et la version passe les contrôles", async () => {
@@ -99,7 +106,7 @@ describe.skipIf(!ADMIN_URL)("mkt : nouvelles mesures avant réécriture", () => 
     expect(l.at(-1)!.controles.ok).toBe(true);
     expect(ciblagesMesures).toEqual([["Transport et logistique", "Services aux entreprises"], ["Fret et transit"]]);
     const mesures = await b.sql`select resultat->>'total' as total from mkt.mesures where mission_id = ${mission} order by cree_le`;
-    expect(mesures.map((x) => Number(x.total))).toEqual([500_000, 20_000]);
+    expect(mesures.map((x) => Number(x.total))).toEqual([500_000, 10_000]);
     expect((await b.sql`select statut from mkt.strategies where departement_id = ${dep} order by version desc limit 1`)[0].statut).toBe("proposee");
   });
 
@@ -115,5 +122,18 @@ describe.skipIf(!ADMIN_URL)("mkt : nouvelles mesures avant réécriture", () => 
     expect(s.statut).toBe("proposee");
     expect(s.contenu.faisabilite.atteignable).toBe(false);
     expect(s.contenu.faisabilite.explication).toMatch(/Il faudrait pouvoir tenir .* démos par semaine/);
+    expect(s.contenu.resume).toMatch(/^Stratégie\. Non atteignable d'après le calcul/);
+  });
+
+  it("révision ratée après la revue : la version conforme est soumise avec les remarques faites sur ELLE, pas sur la révision ratée", async () => {
+    await b.sql`update mkt.strategies set statut = 'modifications_demandees', commentaire_proprietaire = 'refaire' where departement_id = ${dep}`;
+    atteignable = true; repli = true; revues = 0;
+    const mission = (await assurerMissionStrategie(b.sql, dep, "profil", { type: "directeur", id: "t" }))!;
+    expect(await traiter("w", b.sql, mission)).toBe("succeeded");
+    repli = false;
+    const [s] = await b.sql`select statut, contenu from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;
+    expect(s.statut).toBe("proposee");
+    expect(s.contenu.canaux_retenus.length).toBe(2);
+    expect(s.contenu.reserves_directeur).toEqual([expect.stringMatching(/la version \d, conforme, est soumise/), "remarque de la revue 1"]);
   });
 });

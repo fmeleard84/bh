@@ -10,7 +10,8 @@ import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
 import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
 import { BLOQUANTS } from "../src/server/mkt/decouverte";
-import { assurerMissionStrategie, ceQuIlFaudrait, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
+import { assurerMissionStrategie, ceQuIlFaudrait, controlerStrategie, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
+import { sansFaisabiliteContraire } from "../src/server/mkt/annonces";
 import { demandeUneMesure } from "../src/server/mkt/runtime-agent";
 
 const volumes = (mots: [string, number][], zone = "France"): MesureEnregistree => ({
@@ -73,7 +74,9 @@ describe("stratégie : une régie payante retenue est mesurée et jugée", () =>
     const d = { canaux_retenus: canaux(["linkedin_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 1_300_000 })], entonnoir: { taille_marche_cible: 96 } };
     expect(controlerValidationCanaux(d, [audience({ zones: ["France"] }, 1_300_000)]).join(" ")).toMatch(/hors cible/);
     expect(controlerValidationCanaux({ ...d, validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 3000 })] }, [audience({ zones: ["France"] }, 1_300_000), audience({ zones: ["Guadeloupe"] }, 3000)])).toEqual([]);
-    expect(controlerValidationCanaux({ ...d, entonnoir: { taille_marche_cible: 30_000 } }, [audience({ zones: ["France"] }, 1_300_000)])).toEqual([]);
+    expect(controlerValidationCanaux({ ...d, entonnoir: { taille_marche_cible: 70_000 } }, [audience({ zones: ["France"] }, 1_300_000)])).toEqual([]);
+    // 6 478 transitaires : 450 000 membres, c'est 69 par entreprise, bien plus que ses décideurs.
+    expect(controlerValidationCanaux({ ...d, entonnoir: { taille_marche_cible: 6478 } }, [audience({ zones: ["France"], secteurs: ["Transport et logistique", "Fret et transit"] }, 450_000)]).join(" ")).toMatch(/hors cible/);
   });
   it("LinkedIn trop large : le contrôle rappelle le ciblage mesuré et demande de resserrer ; après 3 mesures trop larges, d'écarter le canal", () => {
     const d = { canaux_retenus: canaux(["linkedin_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 740_000 })], entonnoir: { taille_marche_cible: 6478 } };
@@ -98,6 +101,28 @@ describe("stratégie : une régie payante retenue est mesurée et jugée", () =>
     const d = (verdict: string) => ({ canaux_retenus: canaux(["google_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ verdict })] });
     expect(controlerValidationCanaux(d("Bon canal."), ms).join(" ")).toMatch(/la mesure était indisponible/);
     expect(controlerValidationCanaux(d("Demande non mesurée (accès Google en attente) : test court plafonné."), ms)).toEqual([]);
+  });
+});
+
+describe("entonnoir plausible", () => {
+  const livrable = (e: Record<string, unknown>, budget = 500) => ({ resume: "r", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [],
+    donnees: { canaux_retenus: [{ canal: "c", moyens: ["prospection_directe"], budget_mensuel_eur: budget, indicateur: "rendez-vous", objectif_mensuel: 4 }], canaux_ecartes: [{ canal: "x", pourquoi: "y" }],
+      budget_mensuel_total_eur: budget, faisabilite: { atteignable: false, explication: "" },
+      entonnoir: { objectif_clients: 2, echeance: "2099-12-31", taux_contact_demo: 0.05, taux_demo_client: 0.25, cout_par_contact_eur: 10, demos_par_semaine_max: 4, taille_marche_cible: 6478, bases: [], ...e } } }) as never;
+  it("50 % des contacts en démos sans chiffre réel : refusé ; avec le chiffre du propriétaire : accepté", () => {
+    expect(controlerStrategie(livrable({ taux_contact_demo: 0.5 }), null).problemes.join(" ")).toMatch(/50 % des contacts deviendraient des démos/);
+    expect(controlerStrategie(livrable({ taux_contact_demo: 0.5, bases: ["taux réel constaté par le propriétaire sur ses appels"] }), null).problemes.join(" ")).not.toMatch(/deviendraient des démos/);
+  });
+  it("coût par contact nul avec un budget dépensé : refusé", () => {
+    expect(controlerStrategie(livrable({ cout_par_contact_eur: 0 }), null).problemes.join(" ")).toMatch(/coût par contact nul alors que 500 €/);
+    expect(controlerStrategie(livrable({ cout_par_contact_eur: 0 }, 0), null).problemes.join(" ")).not.toMatch(/coût par contact nul/);
+  });
+  it("un résumé qui dit « réalisable » contre le calcul perd cette phrase", () => {
+    expect(sansFaisabiliteContraire("Approche directe. L'objectif de 2 clients est réalisable en combinant les canaux. Budget concentré.", { atteignable: false })).toBe("Approche directe. Budget concentré.");
+    expect(sansFaisabiliteContraire("Ce n'est pas réalisable en l'état.", { atteignable: false })).toBe("Ce n'est pas réalisable en l'état.");
+  });
+  it("ce qu'il faudrait quand les canaux ne produisent pas assez de démos", () => {
+    expect(ceQuIlFaudrait({ demos_prevues: 7, demos_necessaires: 8, mois: 1.7 })).toBe("des canaux qui produisent environ 5 démos par mois (au lieu de 4,1)");
   });
 });
 

@@ -28,7 +28,7 @@ export function texteStrategieProposee(version: number, calculs: { atteignable?:
 /** Retire d'un message du directeur toute phrase qui dit l'objectif atteignable quand le calcul dit le contraire. */
 export function sansFaisabiliteContraire(texte: string, calculs: { atteignable?: boolean } | undefined): string {
   if (!calculs || calculs.atteignable !== false) return texte;
-  const contraire = (p: string) => /\batteignables?\b/i.test(p) && !/\b(pas|non|jamais|plus)\b[^.!?]{0,30}atteignable/i.test(p);
+  const contraire = (p: string) => /\b(atteignables?|r[ée]alisables?|faisables?)\b/i.test(p) && !/\b(pas|non|jamais|plus)\b[^.!?]{0,30}(atteignable|r[ée]alisable|faisable)/i.test(p);
   return texte.split("\n").map((l) => l.split(/(?<=[.!?])\s+/).filter((p) => !contraire(p)).join(" ")).join("\n").trim();
 }
 

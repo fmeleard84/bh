@@ -23,7 +23,7 @@ const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategi
   entonnoir: { objectif_clients: 5, echeance: new Date(Date.now() + 8 * 7 * 86_400_000).toISOString().slice(0, 10), taux_contact_demo: 0.1, taux_demo_client: 0.25,
     cout_par_contact_eur: 4, demos_par_semaine_max: 4, taille_marche_cible: 800, bases: ["hypothèse"], ...e },
   budget_mensuel_total_eur: 500, faisabilite: { atteignable: true, explication: "ok" },
-  validation_canaux_payants: [{ moyen: "linkedin_ads", mesure: "audience LinkedIn des directions marketing en France", demande_mesuree: 50_000, pertinent: true, suffit_objectif: false,
+  validation_canaux_payants: [{ moyen: "linkedin_ads", mesure: "audience LinkedIn des directions marketing en France", demande_mesuree: 10_000, pertinent: true, suffit_objectif: false,
     resultats_attendus_mois: { leads: 1.6, rendez_vous: 0.8, cout_par_lead_eur: 125 }, verdict: "Audience suffisante, coût par lead élevé : complète la prospection directe." }],
   diagnostic_achat: { comment_ils_achetent: "Les clients actuels sont venus par recommandation.", recherche_active: false, declencheurs: ["changement de direction marketing"], acheteurs_nommables: true, nombre_comptes: 800, freins: ["confiance"], familles_de_canaux: "approche directe" },
   economie: { valeur_client_annuelle_eur: 7000, marge_pct: 70, cout_max_par_client_eur: 2000, base: "hypothèse de marge" },
@@ -159,7 +159,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
   beforeAll(async () => {
     brancherReveil(async () => {});
     brancherLLM(fauxLLM);
-    brancherMesuresFactices();
+    brancherMesuresFactices({ audience: 10_000 }); // 800 comptes visés : au plus 16 000 décideurs
     b = await creerBaseTest();
     brancherConnexions({ proprietaire: () => b.sql, agent: (d, fn) => b.commeAgent(d, fn) });
     brancherConnexionDirecteur(() => b.sql);

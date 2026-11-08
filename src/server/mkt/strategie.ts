@@ -10,7 +10,7 @@ import type { Livrable } from "./controles";
 import { ErreurDroit, ErreurMetier, peutGerer } from "./departements";
 import { signaler } from "./evenements";
 import type { ValidationCanal } from "./controles-mesures";
-import { annoncer, texteStrategieProposee } from "./annonces";
+import { annoncer, sansFaisabiliteContraire, texteStrategieProposee } from "./annonces";
 import { creerMission } from "./orchestrateur";
 
 /**
@@ -86,6 +86,8 @@ export function ceQuIlFaudrait(k: Partial<Entonnoir>): string {
     p.push(`environ ${Math.ceil(k.budget_necessaire_eur / Math.max(k.mois, 1) / 10) * 10} € par mois de budget d'acquisition (au lieu de ${Math.round(k.budget_disponible_eur / Math.max(k.mois, 1))} €), ou une échéance plus lointaine`);
   if (k.demos_necessaires && Number.isFinite(k.demos_necessaires) && k.capacite_demos !== undefined && k.demos_necessaires > k.capacite_demos && k.semaines)
     p.push(`pouvoir tenir ${(Math.ceil((k.demos_necessaires / k.semaines) * 10) / 10).toLocaleString("fr-FR")} démos par semaine (capacité actuelle : ${k.capacite_demos} d'ici l'échéance)`);
+  if (k.demos_prevues != null && k.demos_necessaires && Number.isFinite(k.demos_necessaires) && k.demos_prevues < k.demos_necessaires * 0.9 && k.mois)
+    p.push(`des canaux qui produisent environ ${Math.ceil(k.demos_necessaires / Math.max(k.mois, 1))} démos par mois (au lieu de ${(Math.round((k.demos_prevues / Math.max(k.mois, 1)) * 10) / 10).toLocaleString("fr-FR")})`);
   return p.join(" ; ");
 }
 
@@ -99,7 +101,9 @@ export function rectifierFaisabilite(l: Livrable): { livrable: Livrable; rectifi
   const k = calculerEntonnoir(d);
   if (k.atteignable) return { livrable: l, rectification: null };
   const faisabilite = faisabiliteCalculee(d.faisabilite, k);
-  return { livrable: { ...l, donnees: { ...l.donnees, faisabilite } }, rectification: `Faisabilité réécrite par le calcul : ${faisabilite.explication}` };
+  // Le résumé ne doit plus dire le contraire : ses phrases « atteignable / réalisable » sont remplacées par le calcul.
+  const resume = `${sansFaisabiliteContraire(l.resume ?? "", k)} ${faisabilite.explication}`.trim();
+  return { livrable: { ...l, resume, donnees: { ...l.donnees, faisabilite } }, rectification: `Faisabilité réécrite par le calcul : ${faisabilite.explication}` };
 }
 
 /** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */
@@ -189,6 +193,10 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
       problemes.push(`Canal « ${c.canal} » : indicateur de vanité (${c.indicateur}) ; donne un indicateur de résultat (rendez-vous, démos, clients).`);
     }
   }
+  if (e.taux_contact_demo > TAUX_CONTACT_DEMO_MAX && !/propri[ée]taire|mesur|r[ée]el|constat/i.test((e.bases ?? []).join(" ")))
+    problemes.push(`Entonnoir : ${Math.round(e.taux_contact_demo * 100)} % des contacts deviendraient des démos ; en prospection B2B, c'est plutôt 2 à 10 %. Reprends un taux prudent, ou cite dans « bases » le chiffre réel du propriétaire qui le justifie.`);
+  if (d.budget_mensuel_total_eur > 0 && !(e.cout_par_contact_eur > 0))
+    problemes.push(`Entonnoir : coût par contact nul alors que ${d.budget_mensuel_total_eur} € par mois sont dépensés. Divise le budget mensuel par les contacts obtenus par mois.`);
   const fin = lireEcheance(e.echeance);
   if (!fin) problemes.push(`Échéance illisible (« ${e.echeance} ») : donne-la au format AAAA-MM-JJ.`);
   else if (fin.getTime() < Date.now()) problemes.push(`Échéance ${e.echeance} déjà passée : nous sommes le ${new Date().toISOString().slice(0, 10)}. Reprends l'échéance du profil avec la bonne année.`);
@@ -215,6 +223,8 @@ function annexe(cle: string, contenu: Record<string, unknown>): string {
  */
 /** Moyens d'approche directe, pour une clientèle qu'on peut nommer et qui achète sur un événement. */
 const ECART_FAISABILITE = "Tu annonces l'objectif atteignable";
+/** Au-delà, un taux contact → démo doit venir d'un chiffre réel du propriétaire. */
+const TAUX_CONTACT_DEMO_MAX = 0.25;
 const DIRECTS = ["prospection_directe", "signaux_achat", "reseau_proprietaire", "telephone"];
 
 /** Régies payantes et la mesure qui les justifie. */

@@ -373,6 +373,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     return { sortie: { ...r.data, decision }, ...modele(r) };
   });
   let revue: Awaited<ReturnType<typeof revoir>> & { reserves?: string[] } = await revoir(1);
+  const revueAvantRevision = revue;
   await poster(sql, m, "directeur", "revue", "revue:1", revue);
   if (revue.decision === "renvoyer") {
     await remesurer(n, controle.problemes);
@@ -390,7 +391,9 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const repli = conforme as { n: number; l: Livrable; c: ResultatControle } | null;
   if (!controle.ok && repli && repli.n !== n && DECIDE_PAR_LE_PROPRIETAIRE.has(v.slug) && v.slug !== "lead-generation-expert") {
     await sql`update mkt.livrables set statut = 'renvoye' where mission_id = ${m.id} and version = ${n}`;
-    revue = { ...revue, decision: "renvoyer", a_corriger: [`La dernière révision ne passait plus les contrôles ; la version ${repli.n}, conforme, est soumise.`, ...revue.a_corriger] };
+    // Les remarques de la dernière revue portent sur la révision ratée : on garde celles faites sur la version soumise.
+    const surSoumise = repli.n === n - 1 ? revueAvantRevision.a_corriger : [];
+    revue = { ...revue, decision: "renvoyer", a_corriger: [`La dernière révision ne passait plus les contrôles ; la version ${repli.n}, conforme, est soumise.`, ...surSoumise] };
     n = repli.n; livrable = repli.l; controle = repli.c;
   }
   const avecReserves = revue.decision === "renvoyer" && controle.ok && DECIDE_PAR_LE_PROPRIETAIRE.has(v.slug);

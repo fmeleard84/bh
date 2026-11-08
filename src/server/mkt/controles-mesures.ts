@@ -22,7 +22,7 @@ const reussies = <T>(ms: MesureEnregistree[], type: MesureEnregistree["type"]) =
 /** Mots courts du métier à mesurer avant de conclure à une demande nulle. */
 export const MOTS_COURTS_MIN = 3, MOTS_COURTS_LONGUEUR = 2;
 /** Au-delà de ce nombre de membres par compte visé, un ciblage LinkedIn sort du segment ; tolérance pour les petits marchés. */
-export const MEMBRES_PAR_COMPTE_MAX = 100, AUDIENCE_LARGE_TOLEREE = 5000;
+export const MEMBRES_PAR_COMPTE_MAX = 20, AUDIENCE_LARGE_TOLEREE = 5000;
 
 export interface ValidationCanal {
   moyen: string; mesure: string; demande_mesuree: number; pertinent: boolean; suffit_objectif: boolean;
