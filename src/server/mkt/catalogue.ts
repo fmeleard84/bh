@@ -66,7 +66,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.9.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.10.0", nom: "Marketing Strategist", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
     outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],

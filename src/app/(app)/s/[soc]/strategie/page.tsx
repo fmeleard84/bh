@@ -179,7 +179,8 @@ export default async function StrategiePage({ params, searchParams }: { params: 
               {[["Objectif", `${k.clients} clients`], ["Échéance", `${c.entonnoir.echeance} (${k.semaines} sem.)`],
                 ["Démos nécessaires", String(k.demos_necessaires)], ["Capacité de démos", String(k.capacite_demos)],
                 ["Contacts nécessaires", String(k.contacts_necessaires)], ["Taille du marché visé", c.entonnoir.taille_marche_cible ? String(c.entonnoir.taille_marche_cible) : "—"],
-                ["Budget nécessaire", eur(k.budget_necessaire_eur)], ["Budget disponible", eur(k.budget_disponible_eur)],
+                ["Dont par la publicité", k.contacts_payants === undefined ? "—" : String(k.contacts_payants)], ["À la main, par semaine", k.contacts_main_par_semaine === undefined ? "—" : `${k.contacts_main_par_semaine} contacts`],
+                ["Budget publicitaire nécessaire", eur(k.budget_necessaire_eur)], ["Budget disponible", eur(k.budget_disponible_eur)],
                 ["Contact → démo", pct(c.entonnoir.taux_contact_demo)], ["Démo → client", pct(c.entonnoir.taux_demo_client)]].map(([a, b]) => (
                 <div key={a} className="contents"><dt className="text-muted-foreground">{a}</dt><dd className="text-right font-medium tabular-nums">{b}</dd></div>
               ))}

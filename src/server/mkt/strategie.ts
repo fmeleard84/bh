@@ -43,6 +43,8 @@ export interface DonneesStrategie {
 export interface Entonnoir {
   semaines: number; mois: number; clients: number; demos_necessaires: number; contacts_necessaires: number;
   capacite_demos: number; budget_necessaire_eur: number; budget_disponible_eur: number; saturation_marche: number | null;
+  /** Contacts obtenus par la publicité (ils coûtent de l'argent) et contacts faits à la main par semaine (ils coûtent du temps). */
+  contacts_payants?: number; contacts_main_par_semaine?: number;
   /** Démos que les objectifs mensuels des canaux produisent d'ici l'échéance (null : aucun canal ne vise des démos). */
   demos_prevues?: number | null;
   atteignable: boolean; raisons: string[];
@@ -76,7 +78,8 @@ export function lireEcheance(t: string, maintenant = new Date()): Date | null {
 export function faisabiliteCalculee(f: DonneesStrategie["faisabilite"], calculs: Pick<Entonnoir, "atteignable" | "raisons"> & Partial<Entonnoir>): DonneesStrategie["faisabilite"] {
   if (calculs.atteignable) return f;
   const faudrait = ceQuIlFaudrait(calculs);
-  return { atteignable: false, explication: `Non atteignable d'après le calcul : ${calculs.raisons.join(" ; ")}.${faudrait ? ` Il faudrait ${faudrait}.` : ""}` };
+  const main = calculs.contacts_main_par_semaine ? ` Le plan suppose aussi environ ${calculs.contacts_main_par_semaine} contacts par semaine faits à la main (réseau, messages, téléphone).` : "";
+  return { atteignable: false, explication: `Non atteignable d'après le calcul : ${calculs.raisons.join(" ; ")}.${faudrait ? ` Il faudrait ${faudrait}.` : ""}${main}` };
 }
 
 /** Ce qui rendrait l'objectif atteignable, d'après l'entonnoir : budget mensuel, rythme de démos. */
@@ -144,7 +147,7 @@ export function resumeSelonCalcul(resume: string, k: Entonnoir): string {
   if (k.atteignable) return resume;
   const explication = faisabiliteCalculee({ atteignable: true, explication: "" }, k).explication;
   const nettoye = sansFaisabiliteContraire(resume, k).split(/(?<=[.!?])\s+/)
-    .filter((p) => !/^(Non atteignable d'après le calcul|Il faudrait (environ|pouvoir|des canaux))/.test(p.trim())).join(" ").trim();
+    .filter((p) => !/^(Non atteignable d'après le calcul|Il faudrait (environ|pouvoir|des canaux)|Le plan suppose aussi environ)/.test(p.trim())).join(" ").trim();
   return `${nettoye} ${explication}`.trim();
 }
 
@@ -158,30 +161,39 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   const demos = e.taux_demo_client > 0 ? Math.ceil(clients / e.taux_demo_client) : Infinity;
   const contacts = e.taux_contact_demo > 0 ? Math.ceil(demos / e.taux_contact_demo) : Infinity;
   const capacite = Math.floor(e.demos_par_semaine_max * semaines);
-  const budgetNecessaire = contacts * Math.max(0, e.cout_par_contact_eur);
+  // Les canaux du plan disent d'où viennent les démos : seule la part apportée par la publicité coûte
+  // de l'argent ; le reste (réseau, prospection, téléphone) coûte du temps, compté en contacts par semaine.
+  const canaux = d.canaux_retenus ?? [];
+  const payant = (c: { moyens?: string[] }) => (c.moyens ?? []).some((m) => REGIES_PAYANTES.includes(m));
+  const canauxDemos = canaux.filter((c) => /rendez|d[ée]mo|rdv/i.test(c.indicateur ?? ""));
+  // Une régie payante suivie en leads apporte aussi des rendez-vous : ceux de sa validation comptent.
+  const apports = canaux.map((c) => ({ payant: payant(c), n: Math.max(0, canauxDemos.includes(c) ? Number(c.objectif_mensuel) || 0
+    : d.validation_canaux_payants?.find((v) => v.pertinent && c.moyens?.includes(v.moyen))?.resultats_attendus_mois?.rendez_vous ?? 0) }));
+  const rythme = apports.reduce((a, x) => a + x.n, 0);
+  const partPayante = rythme > 0 ? apports.filter((x) => x.payant).reduce((a, x) => a + x.n, 0) / rythme
+    : canaux.some((c) => payant(c) && (c.budget_mensuel_eur ?? 0) > 0) ? 1 : 0;
+  const contactsPayants = Number.isFinite(contacts) ? Math.ceil(contacts * partPayante) : contacts;
+  const contactsMainSemaine = Number.isFinite(contacts) && semaines > 0 ? Math.ceil((contacts - contactsPayants) / semaines) : 0;
+  const budgetNecessaire = contactsPayants * Math.max(0, e.cout_par_contact_eur);
   const budgetDisponible = d.budget_mensuel_total_eur * Math.max(mois, 1);
   const saturation = e.taille_marche_cible > 0 ? contacts / e.taille_marche_cible : null;
   const raisons: string[] = [];
   if (!fin) raisons.push(`échéance illisible (« ${e.echeance} ») : format AAAA-MM-JJ attendu`);
   else if (!semaines) raisons.push(`échéance dépassée (${e.echeance}, nous sommes le ${maintenant.toISOString().slice(0, 10)})`);
   if (demos > capacite) raisons.push(`${Number.isFinite(demos) ? demos : "∞"} démos nécessaires pour ${clients} clients, capacité de ${capacite} démos d'ici l'échéance`);
-  if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contacts} contacts, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
+  if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contactsPayants} contacts obtenus par la publicité, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
   if (saturation !== null && saturation > 0.5) raisons.push(`${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
   // Le plan lui-même : les objectifs mensuels des canaux qui visent des rendez-vous ou des démos
   // doivent produire, d'ici l'échéance, les démos que l'entonnoir exige.
-  const canauxDemos = (d.canaux_retenus ?? []).filter((c) => /rendez|d[ée]mo|rdv/i.test(c.indicateur ?? ""));
-  // Une régie payante suivie en leads apporte aussi des rendez-vous : ceux de sa validation comptent.
-  const rdvRegies = (d.canaux_retenus ?? []).filter((c) => !canauxDemos.includes(c))
-    .map((c) => d.validation_canaux_payants?.find((v) => v.pertinent && c.moyens?.includes(v.moyen))?.resultats_attendus_mois?.rendez_vous ?? 0);
-  const rythme = [...canauxDemos.map((c) => Number(c.objectif_mensuel) || 0), ...rdvRegies].reduce((a, n) => a + Math.max(0, n), 0);
   const prevues = canauxDemos.length || rythme > 0 ? Math.floor(rythme * mois) : null;
   if (prevues !== null && Number.isFinite(demos) && prevues < demos * 0.9) {
-    raisons.push(`les objectifs des canaux (${rythme} démos par mois) donnent ${prevues} démos d'ici l'échéance, il en faut ${demos}`);
+    raisons.push(`les objectifs des canaux (${(Math.round(rythme * 10) / 10).toLocaleString("fr-FR")} démos par mois) donnent ${prevues} démos d'ici l'échéance, il en faut ${demos}`);
   }
   return {
     semaines: Math.round(semaines * 10) / 10, mois: Math.round(mois * 10) / 10, clients,
     demos_necessaires: demos, contacts_necessaires: contacts, capacite_demos: capacite,
     budget_necessaire_eur: Math.round(budgetNecessaire), budget_disponible_eur: Math.round(budgetDisponible),
+    contacts_payants: contactsPayants, contacts_main_par_semaine: contactsMainSemaine,
     saturation_marche: saturation === null ? null : Math.round(saturation * 1000) / 1000,
     demos_prevues: prevues,
     atteignable: raisons.length === 0, raisons,
@@ -265,6 +277,8 @@ function annexe(cle: string, contenu: Record<string, unknown>): string {
  */
 /** Moyens d'approche directe, pour une clientèle qu'on peut nommer et qui achète sur un événement. */
 const ECART_FAISABILITE = "Tu annonces l'objectif atteignable";
+/** Moyens qui achètent des contacts : leur coût par contact s'applique ; les autres coûtent du temps. */
+const REGIES_PAYANTES = ["linkedin_ads", "google_ads", "chatgpt_ads", "meta_ads"];
 /** Au-delà, un taux contact → démo doit venir d'un chiffre réel du propriétaire. */
 const TAUX_CONTACT_DEMO_MAX = 0.25;
 const DIRECTS = ["prospection_directe", "signaux_achat", "reseau_proprietaire", "telephone"];

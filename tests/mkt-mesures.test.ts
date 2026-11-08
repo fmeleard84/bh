@@ -10,7 +10,7 @@ import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
 import { alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
 import { BLOQUANTS } from "../src/server/mkt/decouverte";
-import { assurerMissionStrategie, ceQuIlFaudrait, controlerStrategie, faisabiliteCalculee, reexaminerSiNonMesuree, reprendreManquants, resumeSelonCalcul } from "../src/server/mkt/strategie";
+import { assurerMissionStrategie, calculerEntonnoir, ceQuIlFaudrait, controlerStrategie, faisabiliteCalculee, reexaminerSiNonMesuree, reprendreManquants, resumeSelonCalcul } from "../src/server/mkt/strategie";
 import { sansFaisabiliteContraire } from "../src/server/mkt/annonces";
 import { demandeUneMesure } from "../src/server/mkt/runtime-agent";
 
@@ -302,5 +302,25 @@ describe("v8 : faisabilité et LinkedIn alignés sur le calcul et la mesure", ()
     expect(a.donnees.validation_canaux_payants![0].mesure).toMatch(/53000 membres \(Fret et transit ; Direction générale, Opérations ; France\)/);
     expect(controlerValidationCanaux(a.donnees, ms)).toEqual([]);
     expect(alignerValidationLinkedin(a.donnees, ms).rectifications).toEqual([]);
+  });
+});
+
+describe("entonnoir : la publicité coûte de l'argent, la prospection du temps", () => {
+  const d = (echeance: string) => ({
+    canaux_retenus: [{ canal: "Réseau", moyens: ["reseau_proprietaire"], budget_mensuel_eur: 0, indicateur: "Nombre de RDV", objectif_mensuel: 1 },
+      { canal: "Prospection", moyens: ["prospection_directe", "telephone"], budget_mensuel_eur: 0, indicateur: "Nombre de RDV", objectif_mensuel: 2 },
+      { canal: "LinkedIn Ads", moyens: ["linkedin_ads"], budget_mensuel_eur: 500, indicateur: "Nombre de leads", objectif_mensuel: 1 }],
+    validation_canaux_payants: [{ moyen: "linkedin_ads", pertinent: true, resultats_attendus_mois: { leads: 1, rendez_vous: 0.5, cout_par_lead_eur: 111 } }],
+    budget_mensuel_total_eur: 500,
+    entonnoir: { objectif_clients: 2, echeance, taux_contact_demo: 0.03, taux_demo_client: 0.125, cout_par_contact_eur: 11.11, demos_par_semaine_max: 2.5, taille_marche_cible: 6478, bases: [] },
+  }) as never;
+  const maintenant = new Date("2026-11-08T17:00:00Z");
+  it("v9 DeltaPro : seuls les contacts apportés par LinkedIn coûtent ; la prospection est comptée en contacts par semaine", () => {
+    const dec = calculerEntonnoir(d("2026-12-31"), maintenant);
+    expect(dec).toMatchObject({ contacts_necessaires: 534, contacts_payants: 77, contacts_main_par_semaine: 62, budget_necessaire_eur: 855, atteignable: false });
+    expect(dec.raisons.join(" ")).not.toMatch(/€ nécessaires/);
+    expect(faisabiliteCalculee({ atteignable: true, explication: "" }, dec).explication).toMatch(/environ 62 contacts par semaine faits à la main/);
+    const mars = calculerEntonnoir(d("2027-03-31"), maintenant);
+    expect(mars).toMatchObject({ contacts_main_par_semaine: 23, budget_necessaire_eur: 855, budget_disponible_eur: 2339, atteignable: true });
   });
 });
