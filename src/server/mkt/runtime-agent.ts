@@ -10,8 +10,8 @@ import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
-import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
-import { controlerStrategie, montantMensuel, proposerStrategie, rectifierFaisabilite, type DonneesStrategie, type Entonnoir } from "./strategie";
+import { alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
+import { controlerStrategie, montantMensuel, proposerStrategie, rectifierFaisabilite, reprendreManquants, type DonneesStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondCanal, proposerCampagnes } from "./campagnes";
 import { PLATEFORME_DU_SPECIALISTE } from "./plateformes";
@@ -355,9 +355,10 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     const verifiees = await verifierCitations(n, livrable);
     await remesurer(n, controle.problemes);
     n++;
+    const avantRevision = livrable;
     livrable = await rediger(n, [...controle.problemes,
       ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined));
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
   }
@@ -378,8 +379,9 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (revue.decision === "renvoyer") {
     await remesurer(n, controle.problemes);
     n++;
+    const avantRevision = livrable;
     livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined));
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
@@ -423,14 +425,19 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
  * Dernier recours, transparent : un fait cité sur une page non lue devient une hypothèse, un
  * concurrent sans page lue est marqué non vérifié. Les rectifications sont jointes aux contrôles.
  */
-function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle, slug?: string): { livrable: Livrable; controle: ResultatControle } {
+function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle, strategie?: { precedent: Livrable; mesures: MesureEnregistree[] }): { livrable: Livrable; controle: ResultatControle } {
   let controle = controlerTout(l, lues);
   if (controle.ok) return { livrable: l, controle };
   const r = rectifier(l, lues);
   let livrable = r.livrable;
   const rectifications = [...r.rectifications];
   // Stratégie dite atteignable contre le calcul, même après correction demandée : le code écrit la faisabilité.
-  if (slug === "marketing-strategist") {
+  if (strategie) {
+    // Ce que la révision a perdu (diagnostic, économie, validation d'une régie) est repris de la version précédente.
+    const m = reprendreManquants(livrable, strategie.precedent);
+    livrable = m.livrable; rectifications.push(...m.rectifications);
+    const a = alignerValidationLinkedin(livrable.donnees as never, strategie.mesures);
+    if (a.rectifications.length) { livrable = { ...livrable, donnees: a.donnees }; rectifications.push(...a.rectifications); }
     const f = rectifierFaisabilite(livrable);
     if (f.rectification) { livrable = f.livrable; rectifications.push(f.rectification); }
   }

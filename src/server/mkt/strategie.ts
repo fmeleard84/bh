@@ -74,7 +74,7 @@ export function lireEcheance(t: string, maintenant = new Date()): Date | null {
 
 /** Le calcul a le dernier mot : une stratégie ne se dit pas atteignable quand l'entonnoir dit le contraire. */
 export function faisabiliteCalculee(f: DonneesStrategie["faisabilite"], calculs: Pick<Entonnoir, "atteignable" | "raisons"> & Partial<Entonnoir>): DonneesStrategie["faisabilite"] {
-  if (calculs.atteignable || !f?.atteignable) return f;
+  if (calculs.atteignable) return f;
   const faudrait = ceQuIlFaudrait(calculs);
   return { atteignable: false, explication: `Non atteignable d'après le calcul : ${calculs.raisons.join(" ; ")}.${faudrait ? ` Il faudrait ${faudrait}.` : ""}` };
 }
@@ -92,18 +92,60 @@ export function ceQuIlFaudrait(k: Partial<Entonnoir>): string {
 }
 
 /**
+ * Une révision de stratégie corrige un point et en perd souvent un autre : diagnostic d'achat,
+ * économie, canaux écartés ou validation d'une régie retenue omis alors que la version précédente
+ * les avait. Le code les reprend, et calcule le budget total s'il manque (somme des canaux).
+ */
+export function reprendreManquants(l: Livrable, precedent?: Livrable): { livrable: Livrable; rectifications: string[] } {
+  const d = { ...(l.donnees ?? {}) } as unknown as DonneesStrategie;
+  const p = precedent?.donnees as unknown as DonneesStrategie | undefined;
+  const r: string[] = [];
+  if (p?.diagnostic_achat?.comment_ils_achetent?.trim() && !d.diagnostic_achat?.comment_ils_achetent?.trim()) { d.diagnostic_achat = p.diagnostic_achat; r.push("Diagnostic d'achat omis dans la révision : repris de la version précédente."); }
+  if (p?.economie && p.economie.cout_max_par_client_eur > 0 && !((d.economie?.cout_max_par_client_eur ?? 0) > 0)) { d.economie = p.economie; r.push("Économie omise dans la révision : reprise de la version précédente."); }
+  if (p?.canaux_ecartes?.length && !d.canaux_ecartes?.length) { d.canaux_ecartes = p.canaux_ecartes; r.push("Canaux écartés omis dans la révision : repris de la version précédente."); }
+  const sections: [keyof DonneesStrategie, string][] = [["segments_prioritaires", "Cibles prioritaires"], ["propositions_valeur", "Propositions de valeur"], ["plan_tests", "Plan de tests"], ["planning", "Planning"], ["risques", "Risques"]];
+  for (const [k, nom] of sections) {
+    const avant = p?.[k] as unknown[] | undefined, apres = d[k] as unknown[] | undefined;
+    if (avant?.length && !apres?.length) { (d as unknown as Record<string, unknown>)[k] = avant; r.push(`${nom} omis dans la révision : repris de la version précédente.`); }
+  }
+  if (p?.positionnement?.trim() && !d.positionnement?.trim()) { d.positionnement = p.positionnement; r.push("Positionnement omis dans la révision : repris de la version précédente."); }
+  const retenus = new Set((d.canaux_retenus ?? []).flatMap((c) => c.moyens ?? []));
+  for (const v of p?.validation_canaux_payants ?? []) {
+    if (retenus.has(v.moyen) && !(d.validation_canaux_payants ?? []).some((x) => x.moyen === v.moyen)) {
+      d.validation_canaux_payants = [...(d.validation_canaux_payants ?? []), v];
+      r.push(`Validation de ${v.moyen} omise dans la révision : reprise de la version précédente.`);
+    }
+  }
+  const somme = (d.canaux_retenus ?? []).reduce((a, c) => a + (Number(c.budget_mensuel_eur) || 0), 0);
+  if (!(d.budget_mensuel_total_eur > 0) && somme > 0) { d.budget_mensuel_total_eur = somme; r.push(`Budget mensuel total manquant : ${somme} €, somme des budgets des canaux.`); }
+  return r.length ? { livrable: { ...l, donnees: d as unknown as Livrable["donnees"] }, rectifications: r } : { livrable: l, rectifications: [] };
+}
+
+/**
  * Une stratégie qui se dit encore atteignable contre le calcul, après qu'on le lui a signalé : le code
  * écrit la faisabilité (non atteignable, et ce qu'il faudrait) au lieu de la refuser pour ce seul motif.
  */
 export function rectifierFaisabilite(l: Livrable): { livrable: Livrable; rectification: string | null } {
   const d = l.donnees as unknown as DonneesStrategie | undefined;
-  if (!d?.entonnoir || !d.faisabilite?.atteignable) return { livrable: l, rectification: null };
+  if (!d?.entonnoir) return { livrable: l, rectification: null };
   const k = calculerEntonnoir(d);
   if (k.atteignable) return { livrable: l, rectification: null };
   const faisabilite = faisabiliteCalculee(d.faisabilite, k);
-  // Le résumé ne doit plus dire le contraire : ses phrases « atteignable / réalisable » sont remplacées par le calcul.
-  const resume = `${sansFaisabiliteContraire(l.resume ?? "", k)} ${faisabilite.explication}`.trim();
+  const resume = resumeSelonCalcul(l.resume ?? "", k);
+  if (resume === l.resume && faisabilite.explication === d.faisabilite?.explication && !d.faisabilite?.atteignable) return { livrable: l, rectification: null };
   return { livrable: { ...l, resume, donnees: { ...l.donnees, faisabilite } }, rectification: `Faisabilité réécrite par le calcul : ${faisabilite.explication}` };
+}
+
+/**
+ * Résumé d'une stratégie que le calcul dit non atteignable : sans phrase « atteignable / réalisable »
+ * contraire, sans ancienne explication recopiée (chiffres périmés), et terminé par celle du calcul.
+ */
+export function resumeSelonCalcul(resume: string, k: Entonnoir): string {
+  if (k.atteignable) return resume;
+  const explication = faisabiliteCalculee({ atteignable: true, explication: "" }, k).explication;
+  const nettoye = sansFaisabiliteContraire(resume, k).split(/(?<=[.!?])\s+/)
+    .filter((p) => !/^(Non atteignable d'après le calcul|Il faudrait (environ|pouvoir|des canaux))/.test(p.trim())).join(" ").trim();
+  return `${nettoye} ${explication}`.trim();
 }
 
 /** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */
@@ -351,7 +393,7 @@ export async function proposerStrategie(sql: Sql, m: { id: string; departement_i
     await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${m.departement_id} and statut = 'proposee'`;
     await tx`update mkt.approbations set statut = 'expiree' where departement_id = ${m.departement_id} and type = 'strategie' and statut = 'demandee'`;
     const [s] = await tx`insert into mkt.strategies (departement_id, version, mission_id, livrable_id, contenu, calculs, budget_mensuel_cents)
-                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d, faisabilite: faisabiliteCalculee(d.faisabilite, calculs), reserves_directeur: reserves } as never)},
+                         values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: resumeSelonCalcul(l.resume, calculs), ...d, faisabilite: faisabiliteCalculee(d.faisabilite, calculs), reserves_directeur: reserves } as never)},
                                  ${tx.json(calculs as never)}, ${Math.round(d.budget_mensuel_total_eur * 100)}) returning id`;
     await tx`insert into mkt.approbations (departement_id, type, objet_type, objet_id, objet_version, titre, perimetre, montant_cents, demandee_par_type, justification)
              values (${m.departement_id}, 'strategie', 'strategie', ${s.id}, ${v}, ${`Stratégie d'acquisition v${v}`},
@@ -376,7 +418,7 @@ export async function consignerEchec(sql: Sql, m: { id: string; departement_id: 
     await tx`update mkt.strategies set statut = 'remplacee' where departement_id = ${m.departement_id} and statut = 'proposee'`;
     await tx`update mkt.approbations set statut = 'expiree' where departement_id = ${m.departement_id} and type = 'strategie' and statut = 'demandee'`;
     await tx`insert into mkt.strategies (departement_id, version, mission_id, livrable_id, contenu, calculs, budget_mensuel_cents, statut)
-             values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: l.resume, ...d, faisabilite: faisabiliteCalculee(d.faisabilite, calculs), echecs } as never)},
+             values (${m.departement_id}, ${v}, ${m.id}, ${livrableId}, ${tx.json({ resume: resumeSelonCalcul(l.resume, calculs), ...d, faisabilite: faisabiliteCalculee(d.faisabilite, calculs), echecs } as never)},
                      ${tx.json(calculs as never)}, ${Math.round((d.budget_mensuel_total_eur ?? 0) * 100)}, 'non_aboutie')`;
     await journaliser(tx, { departementId: m.departement_id, acteurType: "directeur", action: "strategie.non_aboutie", cibleType: "mission", cibleId: m.id, metadonnees: { version: v, echecs } });
   });

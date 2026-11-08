@@ -84,6 +84,10 @@ export function controlerValidationCanaux(d: { canaux_retenus?: { canal: string;
       if (plusEtroite > plafond && essais >= 3) problemes.push(`LinkedIn Ads : après ${essais} mesures, l'audience la plus étroite (${plusEtroite} membres) dépasse encore de loin le marché visé (${marche} comptes, soit ${plafond} membres au plus) : LinkedIn ne cible pas assez ce segment. Écarte LinkedIn Ads (dans canaux_ecartes, avec ces chiffres) et reporte son budget.`);
       else if (plusEtroite > plafond) problemes.push(`LinkedIn Ads : l'audience mesurée (${plusEtroite} membres) dépasse de loin le marché visé (${marche} comptes, soit ${plafond} membres au plus) : ce ciblage touche surtout des gens hors cible${deja ? ` (ciblage mesuré : ${deja})` : ""}. Mesure à nouveau avec audience_linkedin un ciblage resserré : UN seul secteur, le plus proche du métier des clients (jamais « Services aux entreprises »), les décideurs de cet achat seulement (Direction générale, plus au plus une fonction opérationnelle), les tailles d'entreprise du segment, et ses zones. Chiffre coût et leads sur cette audience. Si LinkedIn ne permet pas de cibler ce segment, écarte le canal.`);
     }
+    if (moyen === "linkedin_ads" && mesuree && marche > 0 && audiences.length) {
+      const plafond = Math.max(marche * MEMBRES_PAR_COMPTE_MAX, AUDIENCE_LARGE_TOLEREE), dansLaCible = audiences.filter((n) => n <= plafond);
+      if (v.demande_mesuree > plafond && dansLaCible.length) problemes.push(`LinkedIn Ads : ta validation reprend ${v.demande_mesuree} membres, une audience hors cible ; reprends celle du ciblage resserré que tu as mesuré (${Math.max(...dansLaCible)} membres), avec ses leads et son coût par lead.`);
+    }
     if (v.suffit_objectif === false && canaux.length <= retenus.length) problemes.push(`${o.nom} ne suffit pas à atteindre l'objectif selon ta validation : propose une ou d'autres actions (autre canal, prospection directe…) qui comblent l'écart, chiffrées.`);
   }
   return problemes;
@@ -151,4 +155,25 @@ export function audienceMesuree(c: PlanLinkedin, ms: MesureEnregistree[]): numbe
   const m = [...reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin")].reverse()
     .find((x) => (["zones", "fonctions", "seniorites", "secteurs", "tailles"] as const).every((k) => memes(x.ciblage[k], g[k])));
   return m ? m.total : null;
+}
+
+/**
+ * Validation LinkedIn restée sur une audience hors cible alors qu'un ciblage resserré a été mesuré :
+ * le code reprend la mesure resserrée (la plus large dans la cible), ses leads et son coût par lead.
+ */
+export function alignerValidationLinkedin<T extends { validation_canaux_payants?: ValidationCanal[]; entonnoir?: { taille_marche_cible?: number } }>(d: T, ms: MesureEnregistree[]): { donnees: T; rectifications: string[] } {
+  const marche = d.entonnoir?.taille_marche_cible ?? 0;
+  const v = d.validation_canaux_payants?.find((x) => x.moyen === "linkedin_ads");
+  const plafond = Math.max(marche * MEMBRES_PAR_COMPTE_MAX, AUDIENCE_LARGE_TOLEREE);
+  if (!v || marche <= 0 || v.demande_mesuree <= plafond) return { donnees: d, rectifications: [] };
+  const dansLaCible = reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin").filter((m) => m.total >= 300 && m.total <= plafond);
+  if (!dansLaCible.length) return { donnees: d, rectifications: [] };
+  const m = dansLaCible.reduce((a, b) => (b.total > a.total ? b : a));
+  const c = m.ciblage as unknown as Record<string, string[] | undefined>;
+  const decrit = ["secteurs", "fonctions", "seniorites", "tailles", "zones"].filter((k) => c[k]?.length).map((k) => c[k]!.join(", ")).join(" ; ");
+  const p = m.projection as { leads?: number; rendez_vous?: number; cout_par_lead_eur?: number | null } | undefined;
+  const nouvelle: ValidationCanal = { ...v, demande_mesuree: m.total, mesure: `Audience LinkedIn de ${m.total} membres (${decrit}), pour ${m.budget_mensuel_eur} € par mois`,
+    resultats_attendus_mois: p?.leads !== undefined ? { leads: p.leads, rendez_vous: p.rendez_vous ?? 0, cout_par_lead_eur: p.cout_par_lead_eur ?? v.resultats_attendus_mois?.cout_par_lead_eur ?? 0 } : v.resultats_attendus_mois };
+  return { donnees: { ...d, validation_canaux_payants: d.validation_canaux_payants!.map((x) => (x === v ? nouvelle : x)) },
+    rectifications: [`Validation LinkedIn alignée sur le ciblage resserré mesuré : ${m.total} membres au lieu de ${v.demande_mesuree}.`] };
 }

@@ -8,9 +8,9 @@ import { brancherReveil } from "../src/server/mkt/orchestrateur";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
-import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
+import { alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
 import { BLOQUANTS } from "../src/server/mkt/decouverte";
-import { assurerMissionStrategie, ceQuIlFaudrait, controlerStrategie, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
+import { assurerMissionStrategie, ceQuIlFaudrait, controlerStrategie, faisabiliteCalculee, reexaminerSiNonMesuree, reprendreManquants, resumeSelonCalcul } from "../src/server/mkt/strategie";
 import { sansFaisabiliteContraire } from "../src/server/mkt/annonces";
 import { demandeUneMesure } from "../src/server/mkt/runtime-agent";
 
@@ -136,7 +136,9 @@ describe("faisabilité : le calcul a le dernier mot", () => {
     expect(ceQuIlFaudrait(k)).toBe("environ 770 € par mois de budget d'acquisition (au lieu de 506 €), ou une échéance plus lointaine ; pouvoir tenir 1,1 démos par semaine (capacité actuelle : 5 d'ici l'échéance)");
     expect(faisabiliteCalculee(f, k).explication).toMatch(/Il faudrait environ 770 € par mois/);
     const non = { atteignable: false, explication: "Il faudrait plus de temps." };
-    expect(faisabiliteCalculee(non, { atteignable: false, raisons: ["x"] })).toBe(non);
+    // Le calcul a le dernier mot même quand le stratège dit non : son explication peut être périmée.
+    expect(faisabiliteCalculee({ atteignable: false, explication: "0 € disponibles." }, { atteignable: false, raisons: ["x"] })).toEqual({ atteignable: false, explication: "Non atteignable d'après le calcul : x." });
+    expect(faisabiliteCalculee(non, { atteignable: true, raisons: [] })).toBe(non);
   });
 });
 
@@ -261,5 +263,44 @@ describe.skipIf(!ADMIN_URL)("mesures : LinkedIn réel (faux serveur) et réexame
     await b.sql`insert into mkt.strategies (departement_id, version, statut, mission_id, contenu, budget_mensuel_cents)
                 values (${dep}, 2, 'proposee', ${mi.id}, ${b.sql.json({ resume: "r", canaux_retenus: [{ canal: "Recherche Google", moyens: ["google_ads"], budget_mensuel_eur: 250 }], validation_canaux_payants: [valide()], diagnostic_achat: { comment_ils_achetent: "x" } } as never)}, 25000)`;
     expect(await reexaminerSiNonMesuree(b.sql, dep)).toBe(false);
+  });
+});
+
+describe("révision : ce qu'elle perd est repris", () => {
+  const precedent = { resume: "r", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [],
+    donnees: { diagnostic_achat: { comment_ils_achetent: "Par recommandation." }, economie: { cout_max_par_client_eur: 36000 }, canaux_ecartes: [{ canal: "Meta", pourquoi: "B2C" }],
+      validation_canaux_payants: [{ moyen: "linkedin_ads", verdict: "test" }], canaux_retenus: [], budget_mensuel_total_eur: 500 } } as never;
+  it("diagnostic, économie, canaux écartés, validation d'une régie retenue et budget total repris ; rien n'est remplacé", () => {
+    const l = { ...(precedent as object), donnees: { canaux_retenus: [{ canal: "LinkedIn", moyens: ["linkedin_ads"], budget_mensuel_eur: 250 }, { canal: "Prospection", moyens: ["prospection_directe"], budget_mensuel_eur: 250 }], budget_mensuel_total_eur: 0 } } as never;
+    const r = reprendreManquants(l, precedent);
+    const d = r.livrable.donnees as Record<string, any>;
+    expect(d.diagnostic_achat.comment_ils_achetent).toBe("Par recommandation.");
+    expect(d.economie.cout_max_par_client_eur).toBe(36000);
+    expect(d.canaux_ecartes).toHaveLength(1);
+    expect(d.validation_canaux_payants).toEqual([{ moyen: "linkedin_ads", verdict: "test" }]);
+    expect(d.budget_mensuel_total_eur).toBe(500);
+    expect(r.rectifications).toHaveLength(5);
+    const complet = { ...(precedent as object), donnees: { ...(precedent as any).donnees, diagnostic_achat: { comment_ils_achetent: "Nouveau." } } } as never;
+    expect(reprendreManquants(complet, precedent).rectifications).toEqual([]);
+  });
+});
+
+describe("v8 : faisabilité et LinkedIn alignés sur le calcul et la mesure", () => {
+  it("le résumé perd l'ancienne explication recopiée et finit par celle du calcul", () => {
+    const k = { atteignable: false, raisons: ["1778 € nécessaires pour 160 contacts, 860 € disponibles d'ici l'échéance"] } as never;
+    expect(resumeSelonCalcul("Mix humain et LinkedIn. Non atteignable d'après le calcul : 0 € disponibles. Il faudrait environ 1050 € par mois.", k))
+      .toBe("Mix humain et LinkedIn. Non atteignable d'après le calcul : 1778 € nécessaires pour 160 contacts, 860 € disponibles d'ici l'échéance.");
+  });
+  it("validation LinkedIn restée à 430 000 membres alors que 53 000 ont été mesurés : refusée, puis alignée par le code", () => {
+    const etroit = audience({ zones: ["France"], secteurs: ["Fret et transit"], fonctions: ["Direction générale", "Opérations"] }, 53_000);
+    (etroit.resultat as any).projection = { leads: 3.1, rendez_vous: 1.5, cout_par_lead_eur: 160 };
+    const ms = [audience({ zones: ["France"], secteurs: ["Transport et logistique"] }, 430_000), etroit];
+    const d = { canaux_retenus: canaux(["linkedin_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 430_000, suffit_objectif: false })], entonnoir: { taille_marche_cible: 6478 } };
+    expect(controlerValidationCanaux(d, ms).join(" ")).toMatch(/ta validation reprend 430000 membres.*53000 membres/);
+    const a = alignerValidationLinkedin(d, ms);
+    expect(a.donnees.validation_canaux_payants![0]).toMatchObject({ demande_mesuree: 53_000, resultats_attendus_mois: { leads: 3.1, rendez_vous: 1.5, cout_par_lead_eur: 160 } });
+    expect(a.donnees.validation_canaux_payants![0].mesure).toMatch(/53000 membres \(Fret et transit ; Direction générale, Opérations ; France\)/);
+    expect(controlerValidationCanaux(a.donnees, ms)).toEqual([]);
+    expect(alignerValidationLinkedin(a.donnees, ms).rectifications).toEqual([]);
   });
 });
