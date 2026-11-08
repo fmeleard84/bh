@@ -113,9 +113,8 @@ describe("entonnoir plausible", () => {
     expect(controlerStrategie(livrable({ taux_contact_demo: 0.5 }), null).problemes.join(" ")).toMatch(/50 % des contacts deviendraient des démos/);
     expect(controlerStrategie(livrable({ taux_contact_demo: 0.5, bases: ["taux réel constaté par le propriétaire sur ses appels"] }), null).problemes.join(" ")).not.toMatch(/deviendraient des démos/);
   });
-  it("coût par contact nul avec un budget dépensé : refusé", () => {
-    expect(controlerStrategie(livrable({ cout_par_contact_eur: 0 }), null).problemes.join(" ")).toMatch(/coût par contact nul alors que 500 €/);
-    expect(controlerStrategie(livrable({ cout_par_contact_eur: 0 }, 0), null).problemes.join(" ")).not.toMatch(/coût par contact nul/);
+  it("coût par contact nul : sans objet pour la prospection, qui coûte du temps", () => {
+    expect(controlerStrategie(livrable({ cout_par_contact_eur: 0 }), null).problemes.join(" ")).not.toMatch(/coût par contact nul/);
   });
   it("un résumé qui dit « réalisable » contre le calcul perd cette phrase", () => {
     expect(sansFaisabiliteContraire("Approche directe. L'objectif de 2 clients est réalisable en combinant les canaux. Budget concentré.", { atteignable: false })).toBe("Approche directe. Budget concentré.");
@@ -315,12 +314,19 @@ describe("entonnoir : la publicité coûte de l'argent, la prospection du temps"
     entonnoir: { objectif_clients: 2, echeance, taux_contact_demo: 0.03, taux_demo_client: 0.125, cout_par_contact_eur: 11.11, demos_par_semaine_max: 2.5, taille_marche_cible: 6478, bases: [] },
   }) as never;
   const maintenant = new Date("2026-11-08T17:00:00Z");
-  it("v9 DeltaPro : seuls les contacts apportés par LinkedIn coûtent ; la prospection est comptée en contacts par semaine", () => {
+  it("v9 DeltaPro : LinkedIn compte pour ses leads et rendez-vous mesurés ; la prospection en contacts par semaine", () => {
     const dec = calculerEntonnoir(d("2026-12-31"), maintenant);
-    expect(dec).toMatchObject({ contacts_necessaires: 534, contacts_payants: 77, contacts_main_par_semaine: 62, budget_necessaire_eur: 855, atteignable: false });
+    // 0,5 rendez-vous par mois mesurés chez LinkedIn pour 500 € : sur 1,7 mois, 2 leads et 860 € ; le reste des 16 démos se fait à la main.
+    expect(dec).toMatchObject({ demos_necessaires: 16, contacts_payants: 2, contacts_main_par_semaine: 68, budget_necessaire_eur: 860, atteignable: false });
     expect(dec.raisons.join(" ")).not.toMatch(/€ nécessaires/);
-    expect(faisabiliteCalculee({ atteignable: true, explication: "" }, dec).explication).toMatch(/environ 62 contacts par semaine faits à la main/);
+    expect(faisabiliteCalculee({ atteignable: true, explication: "" }, dec).explication).toMatch(/environ 68 contacts par semaine faits à la main/);
     const mars = calculerEntonnoir(d("2027-03-31"), maintenant);
-    expect(mars).toMatchObject({ contacts_main_par_semaine: 23, budget_necessaire_eur: 855, budget_disponible_eur: 2339, atteignable: true });
+    expect(mars).toMatchObject({ contacts_payants: 5, contacts_main_par_semaine: 23, budget_necessaire_eur: 2339, budget_disponible_eur: 2339, atteignable: true });
+  });
+  it("v10 DeltaPro : coût par contact à 0 accepté quand LinkedIn a ses résultats mesurés ; refusé pour une régie sans mesure", () => {
+    const l = (validation: unknown[]) => ({ resume: "r", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [],
+      donnees: { ...(d("2027-03-31") as object), validation_canaux_payants: validation, entonnoir: { ...(d("2027-03-31") as any).entonnoir, cout_par_contact_eur: 0 } } }) as never;
+    expect(controlerStrategie(l([{ moyen: "linkedin_ads", pertinent: true, resultats_attendus_mois: { leads: 2.3, rendez_vous: 1.1, cout_par_lead_eur: 111 } }]), 500).problemes.join(" ")).not.toMatch(/coût par contact nul/);
+    expect(controlerStrategie(l([]), 500).problemes.join(" ")).toMatch(/coût par contact nul alors que « LinkedIn Ads » dépense sans leads ni rendez-vous mesurés/);
   });
 });

@@ -159,22 +159,37 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   const mois = Math.max(semaines / 4.345, 0);
   const clients = Math.max(0, e.objectif_clients);
   const demos = e.taux_demo_client > 0 ? Math.ceil(clients / e.taux_demo_client) : Infinity;
-  const contacts = e.taux_contact_demo > 0 ? Math.ceil(demos / e.taux_contact_demo) : Infinity;
   const capacite = Math.floor(e.demos_par_semaine_max * semaines);
-  // Les canaux du plan disent d'où viennent les démos : seule la part apportée par la publicité coûte
-  // de l'argent ; le reste (réseau, prospection, téléphone) coûte du temps, compté en contacts par semaine.
+  // Les canaux du plan disent d'où viennent les démos. Une régie payante mesurée apporte ses rendez-vous
+  // et ses leads mesurés (validation_canaux_payants), pour le budget du canal : elle coûte de l'argent.
+  // Le reste (réseau, prospection, téléphone) coûte du temps : contacts par semaine, au taux contact → démo.
   const canaux = d.canaux_retenus ?? [];
   const payant = (c: { moyens?: string[] }) => (c.moyens ?? []).some((m) => REGIES_PAYANTES.includes(m));
   const canauxDemos = canaux.filter((c) => /rendez|d[ée]mo|rdv/i.test(c.indicateur ?? ""));
-  // Une régie payante suivie en leads apporte aussi des rendez-vous : ceux de sa validation comptent.
-  const apports = canaux.map((c) => ({ payant: payant(c), n: Math.max(0, canauxDemos.includes(c) ? Number(c.objectif_mensuel) || 0
-    : d.validation_canaux_payants?.find((v) => v.pertinent && c.moyens?.includes(v.moyen))?.resultats_attendus_mois?.rendez_vous ?? 0) }));
+  const validation = (c: { moyens?: string[] }) => d.validation_canaux_payants?.find((v) => v.pertinent && c.moyens?.includes(v.moyen))?.resultats_attendus_mois;
+  const apports = canaux.map((c) => ({ payant: payant(c), budget: Math.max(0, Number(c.budget_mensuel_eur) || 0), leads: payant(c) ? validation(c)?.leads ?? 0 : 0,
+    n: Math.max(0, canauxDemos.includes(c) ? Number(c.objectif_mensuel) || 0 : validation(c)?.rendez_vous ?? 0) }));
   const rythme = apports.reduce((a, x) => a + x.n, 0);
-  const partPayante = rythme > 0 ? apports.filter((x) => x.payant).reduce((a, x) => a + x.n, 0) / rythme
-    : canaux.some((c) => payant(c) && (c.budget_mensuel_eur ?? 0) > 0) ? 1 : 0;
-  const contactsPayants = Number.isFinite(contacts) ? Math.ceil(contacts * partPayante) : contacts;
-  const contactsMainSemaine = Number.isFinite(contacts) && semaines > 0 ? Math.ceil((contacts - contactsPayants) / semaines) : 0;
-  const budgetNecessaire = contactsPayants * Math.max(0, e.cout_par_contact_eur);
+  const payants = apports.filter((x) => x.payant && x.budget > 0);
+  const mesures = payants.length > 0 && payants.every((x) => x.n > 0 && x.leads > 0);
+  let demosPayees: number, contactsPayants: number, budgetNecessaire: number;
+  if (mesures) {
+    // Démos apportées par la publicité d'ici l'échéance (au plus celles qu'il faut), leads et dépense correspondants.
+    const rdvMois = payants.reduce((a, x) => a + x.n, 0);
+    demosPayees = Math.min(Number.isFinite(demos) ? demos : 0, rdvMois * mois);
+    const moisPayes = rdvMois > 0 ? demosPayees / rdvMois : 0;
+    contactsPayants = Math.ceil(payants.reduce((a, x) => a + x.leads, 0) * moisPayes);
+    budgetNecessaire = payants.reduce((a, x) => a + x.budget, 0) * moisPayes;
+  } else {
+    // Régie sans mesure : sa part des démos, au coût par contact du stratège.
+    const part = rythme > 0 ? apports.filter((x) => x.payant).reduce((a, x) => a + x.n, 0) / rythme : payants.length ? 1 : 0;
+    demosPayees = Number.isFinite(demos) ? demos * part : 0;
+    contactsPayants = e.taux_contact_demo > 0 ? Math.ceil(demosPayees / e.taux_contact_demo) : 0;
+    budgetNecessaire = contactsPayants * Math.max(0, e.cout_par_contact_eur);
+  }
+  const contactsMain = e.taux_contact_demo > 0 && Number.isFinite(demos) ? Math.ceil(Math.max(0, demos - demosPayees) / e.taux_contact_demo) : Infinity;
+  const contacts = contactsPayants + contactsMain;
+  const contactsMainSemaine = Number.isFinite(contactsMain) && semaines > 0 ? Math.ceil(contactsMain / semaines) : 0;
   const budgetDisponible = d.budget_mensuel_total_eur * Math.max(mois, 1);
   const saturation = e.taille_marche_cible > 0 ? contacts / e.taille_marche_cible : null;
   const raisons: string[] = [];
@@ -249,8 +264,11 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
   }
   if (e.taux_contact_demo > TAUX_CONTACT_DEMO_MAX && !/propri[ée]taire|mesur|r[ée]el|constat/i.test((e.bases ?? []).join(" ")))
     problemes.push(`Entonnoir : ${Math.round(e.taux_contact_demo * 100)} % des contacts deviendraient des démos ; en prospection B2B, c'est plutôt 2 à 10 %. Reprends un taux prudent, ou cite dans « bases » le chiffre réel du propriétaire qui le justifie.`);
-  if (d.budget_mensuel_total_eur > 0 && !(e.cout_par_contact_eur > 0))
-    problemes.push(`Entonnoir : coût par contact nul alors que ${d.budget_mensuel_total_eur} € par mois sont dépensés. Divise le budget mensuel par les contacts obtenus par mois.`);
+  // Le coût par contact ne sert qu'aux régies payantes sans mesure : les autres ont leurs leads et rendez-vous mesurés.
+  const regiesSansMesure = (d.canaux_retenus ?? []).filter((c) => (c.budget_mensuel_eur ?? 0) > 0 && (c.moyens ?? []).some((m) => REGIES_PAYANTES.includes(m))
+    && !d.validation_canaux_payants?.some((v) => v.pertinent && c.moyens?.includes(v.moyen) && (v.resultats_attendus_mois?.rendez_vous ?? 0) > 0 && (v.resultats_attendus_mois?.leads ?? 0) > 0));
+  if (regiesSansMesure.length && !(e.cout_par_contact_eur > 0))
+    problemes.push(`Entonnoir : coût par contact nul alors que ${regiesSansMesure.map((c) => `« ${c.canal} »`).join(", ")} dépense${regiesSansMesure.length > 1 ? "nt" : ""} sans leads ni rendez-vous mesurés. Donne le coût d'un contact obtenu par la publicité, ou ses résultats attendus dans « validation_canaux_payants ».`);
   const fin = lireEcheance(e.echeance);
   if (!fin) problemes.push(`Échéance illisible (« ${e.echeance} ») : donne-la au format AAAA-MM-JJ.`);
   else if (fin.getTime() < Date.now()) problemes.push(`Échéance ${e.echeance} déjà passée : nous sommes le ${new Date().toISOString().slice(0, 10)}. Reprends l'échéance du profil avec la bonne année.`);

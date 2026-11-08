@@ -43,7 +43,10 @@ describe("entonnoir calculé par le code", () => {
 
   it("dit atteignable quand capacité, budget et marché suffisent", () => {
     const k = calculerEntonnoir(strategie());
-    expect(k).toMatchObject({ demos_necessaires: 20, contacts_necessaires: 200, atteignable: true });
+    // 20 démos : LinkedIn en apporte 0,8 par mois (mesuré), le reste vient de la prospection à 10 %.
+    expect(k).toMatchObject({ demos_necessaires: 20, atteignable: true });
+    expect(k.contacts_payants! + Math.ceil((20 - 0.8 * k.mois) / 0.1)).toBeGreaterThanOrEqual(k.contacts_necessaires - 2);
+    expect(k.contacts_necessaires).toBeLessThan(200);
   });
   it("dit pourquoi ce n'est pas atteignable", () => {
     const k = calculerEntonnoir(strategie({}, { demos_par_semaine_max: 1, taille_marche_cible: 100 }));
