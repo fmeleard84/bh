@@ -10,7 +10,8 @@ import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
 import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
 import { BLOQUANTS } from "../src/server/mkt/decouverte";
-import { assurerMissionStrategie, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
+import { assurerMissionStrategie, ceQuIlFaudrait, faisabiliteCalculee, reexaminerSiNonMesuree } from "../src/server/mkt/strategie";
+import { demandeUneMesure } from "../src/server/mkt/runtime-agent";
 
 const volumes = (mots: [string, number][], zone = "France"): MesureEnregistree => ({
   type: "volumes_google", statut: "mesure", entree: {},
@@ -74,6 +75,24 @@ describe("stratégie : une régie payante retenue est mesurée et jugée", () =>
     expect(controlerValidationCanaux({ ...d, validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 3000 })] }, [audience({ zones: ["France"] }, 1_300_000), audience({ zones: ["Guadeloupe"] }, 3000)])).toEqual([]);
     expect(controlerValidationCanaux({ ...d, entonnoir: { taille_marche_cible: 30_000 } }, [audience({ zones: ["France"] }, 1_300_000)])).toEqual([]);
   });
+  it("LinkedIn trop large : le contrôle rappelle le ciblage mesuré et demande de resserrer ; après 3 mesures trop larges, d'écarter le canal", () => {
+    const d = { canaux_retenus: canaux(["linkedin_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ moyen: "linkedin_ads", demande_mesuree: 740_000 })], entonnoir: { taille_marche_cible: 6478 } };
+    const large = audience({ zones: ["France"], secteurs: ["Transport et logistique", "Services aux entreprises"], fonctions: ["Achats"] }, 740_000);
+    const une = controlerValidationCanaux(d, [large]).join(" ");
+    expect(une).toMatch(/ciblage mesuré : zones France ; secteurs Transport et logistique, Services aux entreprises ; fonctions Achats/);
+    expect(une).toMatch(/UN seul secteur/);
+    expect(demandeUneMesure(une)).toBe(true);
+    const trois = controlerValidationCanaux(d, [large, audience({ zones: ["France"] }, 900_000), audience({ zones: ["France"], secteurs: ["Fret et transit"] }, 700_000)]).join(" ");
+    expect(trois).toMatch(/après 3 mesures.*Écarte LinkedIn Ads/);
+    expect(demandeUneMesure(trois)).toBe(false);
+    expect(controlerValidationCanaux({ ...d, canaux_retenus: canaux(["prospection_directe"]) }, [large])).toEqual([]);
+  });
+  it("seuls les contrôles qui demandent une mesure rouvrent les outils de mesure avant la réécriture", () => {
+    expect(demandeUneMesure("Google Ads : toutes les expressions mesurées donnent 0 recherche, ce qui ne prouve rien. Mesure aussi au moins 3 mots courts du métier (1 ou 2 mots) avec volumes_recherche.")).toBe(true);
+    expect(demandeUneMesure("taille_marche_cible = 9000 : au-delà des 6478 entreprises comptées au registre. Reprends le chiffre du comptage, ou compte le marché visé avec compter_entreprises.")).toBe(true);
+    expect(demandeUneMesure("Google Ads : la mesure était indisponible ; dis-le dans le verdict.")).toBe(false);
+    expect(demandeUneMesure("Aucun canal écarté : dis lesquels tu as écartés et pourquoi.")).toBe(false);
+  });
   it("mesure indisponible : acceptée si le verdict le dit", () => {
     const ms: MesureEnregistree[] = [{ type: "volumes_google", statut: "acces_en_attente", entree: {}, resultat: {} }];
     const d = (verdict: string) => ({ canaux_retenus: canaux(["google_ads"], ["prospection_directe"]), validation_canaux_payants: [valide({ verdict })] });
@@ -87,6 +106,10 @@ describe("faisabilité : le calcul a le dernier mot", () => {
     const f = { atteignable: true, explication: "Tout va bien." };
     expect(faisabiliteCalculee(f, { atteignable: false, raisons: ["3 démos sur 8 nécessaires"] })).toEqual({ atteignable: false, explication: "Non atteignable d'après le calcul : 3 démos sur 8 nécessaires." });
     expect(faisabiliteCalculee(f, { atteignable: true, raisons: [] })).toBe(f);
+    const k = { atteignable: false, raisons: ["1296 € nécessaires pour 16 contacts, 861 € disponibles d'ici l'échéance", "8 démos nécessaires pour 2 clients, capacité de 5 démos d'ici l'échéance"],
+      mois: 1.7, semaines: 7.5, budget_necessaire_eur: 1296, budget_disponible_eur: 861, demos_necessaires: 8, capacite_demos: 5 };
+    expect(ceQuIlFaudrait(k)).toBe("environ 770 € par mois de budget d'acquisition (au lieu de 506 €), ou une échéance plus lointaine ; pouvoir tenir 1,1 démos par semaine (capacité actuelle : 5 d'ici l'échéance)");
+    expect(faisabiliteCalculee(f, k).explication).toMatch(/Il faudrait environ 770 € par mois/);
     const non = { atteignable: false, explication: "Il faudrait plus de temps." };
     expect(faisabiliteCalculee(non, { atteignable: false, raisons: ["x"] })).toBe(non);
   });

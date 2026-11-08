@@ -73,9 +73,33 @@ export function lireEcheance(t: string, maintenant = new Date()): Date | null {
 }
 
 /** Le calcul a le dernier mot : une stratégie ne se dit pas atteignable quand l'entonnoir dit le contraire. */
-export function faisabiliteCalculee(f: DonneesStrategie["faisabilite"], calculs: Pick<Entonnoir, "atteignable" | "raisons">): DonneesStrategie["faisabilite"] {
+export function faisabiliteCalculee(f: DonneesStrategie["faisabilite"], calculs: Pick<Entonnoir, "atteignable" | "raisons"> & Partial<Entonnoir>): DonneesStrategie["faisabilite"] {
   if (calculs.atteignable || !f?.atteignable) return f;
-  return { atteignable: false, explication: `Non atteignable d'après le calcul : ${calculs.raisons.join(" ; ")}.` };
+  const faudrait = ceQuIlFaudrait(calculs);
+  return { atteignable: false, explication: `Non atteignable d'après le calcul : ${calculs.raisons.join(" ; ")}.${faudrait ? ` Il faudrait ${faudrait}.` : ""}` };
+}
+
+/** Ce qui rendrait l'objectif atteignable, d'après l'entonnoir : budget mensuel, rythme de démos. */
+export function ceQuIlFaudrait(k: Partial<Entonnoir>): string {
+  const p: string[] = [];
+  if (k.budget_necessaire_eur && k.budget_disponible_eur !== undefined && k.budget_necessaire_eur > k.budget_disponible_eur * 1.05 && k.mois)
+    p.push(`environ ${Math.ceil(k.budget_necessaire_eur / Math.max(k.mois, 1) / 10) * 10} € par mois de budget d'acquisition (au lieu de ${Math.round(k.budget_disponible_eur / Math.max(k.mois, 1))} €), ou une échéance plus lointaine`);
+  if (k.demos_necessaires && Number.isFinite(k.demos_necessaires) && k.capacite_demos !== undefined && k.demos_necessaires > k.capacite_demos && k.semaines)
+    p.push(`pouvoir tenir ${(Math.ceil((k.demos_necessaires / k.semaines) * 10) / 10).toLocaleString("fr-FR")} démos par semaine (capacité actuelle : ${k.capacite_demos} d'ici l'échéance)`);
+  return p.join(" ; ");
+}
+
+/**
+ * Une stratégie qui se dit encore atteignable contre le calcul, après qu'on le lui a signalé : le code
+ * écrit la faisabilité (non atteignable, et ce qu'il faudrait) au lieu de la refuser pour ce seul motif.
+ */
+export function rectifierFaisabilite(l: Livrable): { livrable: Livrable; rectification: string | null } {
+  const d = l.donnees as unknown as DonneesStrategie | undefined;
+  if (!d?.entonnoir || !d.faisabilite?.atteignable) return { livrable: l, rectification: null };
+  const k = calculerEntonnoir(d);
+  if (k.atteignable) return { livrable: l, rectification: null };
+  const faisabilite = faisabiliteCalculee(d.faisabilite, k);
+  return { livrable: { ...l, donnees: { ...l.donnees, faisabilite } }, rectification: `Faisabilité réécrite par le calcul : ${faisabilite.explication}` };
 }
 
 /** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */

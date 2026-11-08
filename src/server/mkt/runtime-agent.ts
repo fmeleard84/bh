@@ -11,7 +11,7 @@ import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
 import { controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
-import { controlerStrategie, montantMensuel, proposerStrategie, type DonneesStrategie, type Entonnoir } from "./strategie";
+import { controlerStrategie, montantMensuel, proposerStrategie, rectifierFaisabilite, type DonneesStrategie, type Entonnoir } from "./strategie";
 import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondCanal, proposerCampagnes } from "./campagnes";
 import { PLATEFORME_DU_SPECIALISTE } from "./plateformes";
@@ -214,7 +214,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const sourcesLues = async () => [...internes, ...(await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string)];
   let lues = await sourcesLues();
   // Mesures de marché faites par les outils pendant la mission : preuves vérifiées par les contrôles.
-  const mesures = (await sql`select type, statut, entree, resultat from mkt.mesures where mission_id = ${m.id} order by cree_le`) as unknown as MesureEnregistree[];
+  const lireMesures = async () => (await sql`select type, statut, entree, resultat from mkt.mesures where mission_id = ${m.id} order by cree_le`) as unknown as MesureEnregistree[];
+  let mesures = await lireMesures();
   // Contrôles communs, plus ceux propres à l'agent (stratégie : entonnoir recalculé par le code).
   const budgetAnnonce = montantMensuel((profil?.budget as { texte?: string } | undefined)?.texte);
   // Corpus des sources (pages lues, sources internes, profil) : un chiffre d'un contenu doit s'y trouver.
@@ -318,16 +319,45 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     const problemes = [...c.problemes, ...cible!.problemes];
     return { ...c, ok: problemes.length === 0, problemes };
   };
+  // Un contrôle qui demande une mesure ne se satisfait qu'en mesurant : avant de réécrire, l'agent
+  // retrouve ses outils de mesure (eux seuls), quelques tours, puis mesures, sources et corpus sont relus.
+  const outilsMesure = accordes.filter((o) => OUTILS_MESURE.includes(o));
+  const remesurer = async (k: number, problemes: string[]) => {
+    const demandes = problemes.filter(demandeUneMesure);
+    if (!demandes.length || !outilsMesure.length) return;
+    messages.push({ role: "user", content: `Avant de réécrire, les contrôles demandent de nouvelles mesures :\n${demandes.map((p) => `- ${p}`).join("\n")}\n\nFais-les maintenant avec ${outilsMesure.join(", ")} (au plus ${TOURS_REMESURE} tours), avec des paramètres différents de ceux déjà mesurés (ciblage resserré sur le segment, mots courts du métier…). Puis dis en une phrase ce que les nouvelles mesures changent.` });
+    const defsMesure = definitions(outilsMesure);
+    for (let tour = 0; tour < TOURS_REMESURE; tour++) {
+      const rep = await ctx.etape(`remesure:${k}:${tour}`, { type: "modele", nom: `nouvelles mesures ${tour + 1}` }, async () => {
+        const r = await llm().outils({ systeme, messages, outils: defsMesure, maxTokens: 1500 });
+        return { sortie: r.message, jetons: r.jetons, modele: r.modele };
+      });
+      messages.push(rep);
+      if (!rep.tool_calls?.length) break;
+      for (const [j, appel] of rep.tool_calls.entries()) {
+        let args: Record<string, unknown> = {};
+        try { args = JSON.parse(appel.function.arguments || "{}"); } catch { /* arguments illisibles : signalés à l'agent */ }
+        const texte = outilsMesure.includes(appel.function.name)
+          ? await executerOutil(`remesure:${k}:${tour}:${j}`, appel.function.name, args)
+          : `Erreur : ici, seuls les outils de mesure sont permis (${outilsMesure.join(", ")}).`;
+        messages.push({ role: "tool", tool_call_id: appel.id, content: texte });
+      }
+    }
+    mesures = await lireMesures();
+    lues = await sourcesLues();
+    await majCorpus();
+  };
   let n = 1;
   let livrable = await rediger(n, []);
   let controle = await avecCible(n, livrable, controlerTout(livrable, lues));
   await enregistrer(n, livrable, controle);
   if (!controle.ok) {
     const verifiees = await verifierCitations(n, livrable);
+    await remesurer(n, controle.problemes);
     n++;
     livrable = await rediger(n, [...controle.problemes,
       ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug));
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
   }
@@ -345,9 +375,10 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   let revue: Awaited<ReturnType<typeof revoir>> & { reserves?: string[] } = await revoir(1);
   await poster(sql, m, "directeur", "revue", "revue:1", revue);
   if (revue.decision === "renvoyer") {
+    await remesurer(n, controle.problemes);
     n++;
     livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug));
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
@@ -389,14 +420,27 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
  * Dernier recours, transparent : un fait cité sur une page non lue devient une hypothèse, un
  * concurrent sans page lue est marqué non vérifié. Les rectifications sont jointes aux contrôles.
  */
-function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle): { livrable: Livrable; controle: ResultatControle } {
+function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle, slug?: string): { livrable: Livrable; controle: ResultatControle } {
   let controle = controlerTout(l, lues);
   if (controle.ok) return { livrable: l, controle };
   const r = rectifier(l, lues);
-  if (!r.rectifications.length) return { livrable: l, controle };
-  controle = { ...controlerTout(r.livrable, lues), rectifications: r.rectifications };
-  return { livrable: r.livrable, controle };
+  let livrable = r.livrable;
+  const rectifications = [...r.rectifications];
+  // Stratégie dite atteignable contre le calcul, même après correction demandée : le code écrit la faisabilité.
+  if (slug === "marketing-strategist") {
+    const f = rectifierFaisabilite(livrable);
+    if (f.rectification) { livrable = f.livrable; rectifications.push(f.rectification); }
+  }
+  if (!rectifications.length) return { livrable: l, controle };
+  controle = { ...controlerTout(livrable, lues), rectifications };
+  return { livrable, controle };
 }
+
+/** Outils de mesure de marché, rouverts avant une révision quand un contrôle demande une mesure. */
+const OUTILS_MESURE = ["compter_entreprises", "volumes_recherche", "audience_linkedin"];
+const TOURS_REMESURE = 3;
+/** Un problème de contrôle qui ne se règle qu'avec une nouvelle mesure. */
+export const demandeUneMesure = (p: string) => /compter_entreprises|volumes_recherche|audience_linkedin|(^|[.:;!?] )Mesure /.test(p);
 
 /** Notes de travail compactes pour la rédaction : réponses des outils, tronquées si besoin. */
 function compacter(messages: Message[]): string {

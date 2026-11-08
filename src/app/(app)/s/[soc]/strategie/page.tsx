@@ -78,7 +78,8 @@ export default async function StrategiePage({ params, searchParams }: { params: 
   const derniere = versions[0];
   const demandeNonLancee = !enCours && derniere?.statut === "modifications_demandees";
   const demandeRecente = demandeNonLancee && !!derniere.decidee_le && Date.now() - new Date(derniere.decidee_le).getTime() < 2 * 60_000;
-  const relanceEnCours = !enCours && (tourEnCours || demandeRecente);
+  // Seulement s'il existe une demande non encore traitée : un tour de routine du directeur n'en est pas une.
+  const relanceEnCours = demandeNonLancee && (tourEnCours || demandeRecente);
   const relanceBloquee = demandeNonLancee && !relanceEnCours;
 
   return (

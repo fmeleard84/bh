@@ -122,7 +122,8 @@ const SECTEURS: Record<string, string[]> = {
   "E-commerce": ["Online and Mail Order Retail"], "Industrie": ["Manufacturing"], "Logiciels et SaaS": ["Software Development"],
   "Services aux entreprises": ["Business Consulting and Services"], "Santé": ["Hospitals and Health Care"], "Énergie": ["Utilities"],
   "Vins et spiritueux": ["Wineries"], "Enseignement supérieur": ["Higher Education"],
-  "Transport et logistique": ["Transportation, Logistics, Supply Chain and Storage"], "Immobilier": ["Real Estate"],
+  "Transport et logistique": ["Transportation, Logistics, Supply Chain and Storage"],
+  "Fret et transit": ["Freight and Package Transportation"], "Immobilier": ["Real Estate"],
   "Agences marketing et communication": ["Advertising Services"],
 };
 const ZONES: Record<string, string[]> = { "Antilles-Guyane": ["Guadeloupe", "Martinique", "Guyane"] };
