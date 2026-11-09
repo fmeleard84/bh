@@ -8,7 +8,7 @@ import { brancherReveil } from "../src/server/mkt/orchestrateur";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { restli } from "../src/server/mkt/regie-linkedin";
 import { mesurerAudienceLinkedin, projeterLinkedin, texteMesureLinkedin } from "../src/server/mkt/audiences-linkedin";
-import { alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
+import { alignerCiblagesLinkedin, alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree, type ValidationCanal } from "../src/server/mkt/controles-mesures";
 import { BLOQUANTS } from "../src/server/mkt/decouverte";
 import { assurerMissionStrategie, calculerEntonnoir, ceQuIlFaudrait, controlerStrategie, faisabiliteCalculee, reexaminerSiNonMesuree, reprendreManquants, resumeSelonCalcul } from "../src/server/mkt/strategie";
 import { sansFaisabiliteContraire } from "../src/server/mkt/annonces";
@@ -163,6 +163,27 @@ describe("plans : mots-clés et ciblages mesurés", () => {
     expect(controlerPlanLinkedin([plan], [audience({ ...ciblage, tailles: [] }, 0)]).join(" ")).toMatch(/moins de 300 membres/);
     expect(controlerPlanLinkedin([{ ...plan, estimation: { audience: 90_000, cpc_eur: 5, clics_mois: 1, leads_mois: 1 } }], [audience(ciblage, 4000)]).join(" ")).toMatch(/audience estimée 90000, mesurée 4000/);
     expect(controlerPlanLinkedin([plan], [audience(ciblage, 4000)])).toEqual([]);
+  });
+  it("LinkedIn (plan DeltaPro v11) : 950 000 membres pour 6 478 entreprises refusés, avec le ciblage resserré mesuré à reprendre", () => {
+    const large = { zones: ["France", "Antilles-Guyane"], secteurs: ["Transport et logistique"], fonctions: ["Direction générale", "Opérations", "Achats"] };
+    const etroit = { zones: ["France"], secteurs: ["Fret et transit"], fonctions: ["Direction générale", "Opérations"] };
+    const plan = { nom: "Renfort", budget_quotidien_eur: 13, duree_jours: 30, ciblage: large };
+    const ms = [audience(etroit, 53_000), audience(large, 950_000)];
+    expect(controlerPlanLinkedin([plan], ms, 6478).join(" ")).toMatch(/950000 membres pour un marché de 6478 entreprises \(129560 membres au plus\).*Reprends le ciblage mesuré dans la cible \(53000 membres : secteurs Fret et transit/);
+    expect(controlerPlanLinkedin([plan], ms)).toEqual([]); // marché inconnu : pas de plafond
+    expect(controlerPlanLinkedin([plan], [audience(large, 950_000)], 6478).join(" ")).toMatch(/Mesure avec audience_linkedin un ciblage resserré/);
+  });
+  it("LinkedIn : dernier recours, la campagne au ciblage non mesuré ou hors cible reprend le ciblage mesuré dans la cible", () => {
+    const etroit = { zones: ["France"], secteurs: ["Fret et transit"], fonctions: ["Direction générale", "Opérations"] };
+    const ms = [audience(etroit, 53_000), audience({ zones: ["France"], secteurs: ["Transport et logistique"] }, 950_000)];
+    const plan = (ciblage: Record<string, string[]>) => ({ nom: "Renfort", budget_quotidien_eur: 13, duree_jours: 30, ciblage, estimation: { audience: 1, cpc_eur: 5, clics_mois: 1, leads_mois: 1 } });
+    const r = alignerCiblagesLinkedin({ campagnes: [plan({ zones: ["France"], secteurs: ["Transport et logistique"], fonctions: ["Achats"] })] }, ms, 6478);
+    expect(r.rectifications.join(" ")).toMatch(/ciblage non mesuré .* remplacé par le ciblage mesuré dans la cible : 53000 membres/);
+    expect(r.donnees.campagnes[0].ciblage).toEqual({ ...etroit, seniorites: [], tailles: [] });
+    expect(r.donnees.campagnes[0].estimation.audience).toBe(53_000);
+    expect(controlerPlanLinkedin(r.donnees.campagnes, ms, 6478)).toEqual([]);
+    expect(alignerCiblagesLinkedin({ campagnes: [plan({ zones: ["France"], secteurs: ["Transport et logistique"] })] }, ms, 6478).rectifications.join(" ")).toMatch(/hors cible \(950000 membres\)/);
+    expect(alignerCiblagesLinkedin({ campagnes: [plan(etroit)] }, ms, 6478).rectifications).toEqual([]);
   });
 });
 

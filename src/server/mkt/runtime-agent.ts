@@ -4,15 +4,15 @@ import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
-import { annoncerLivrable } from "./annonces";
+import { annoncerEchecEquipe, annoncerLivrable } from "./annonces";
 import { controler, normaliserUrl, rectifier, sansReferencesInternes, surSonSite, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
 import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
-import { alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
+import { alignerCiblagesLinkedin, alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
 import { controlerStrategie, montantMensuel, proposerStrategie, rectifierFaisabilite, reprendreManquants, type DonneesStrategie, type Entonnoir } from "./strategie";
-import { controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
+import { ESSAIS_EQUIPE, controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondCanal, proposerCampagnes } from "./campagnes";
 import { PLATEFORME_DU_SPECIALISTE } from "./plateformes";
 import { controlerCalendrier, proposerCalendrier, type EtatMedia } from "./redaction";
@@ -214,7 +214,11 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const sourcesLues = async () => [...internes, ...(await sql`select distinct url from mkt.sources where mission_id = ${m.id}`).map((r) => r.url as string)];
   let lues = await sourcesLues();
   // Mesures de marché faites par les outils pendant la mission : preuves vérifiées par les contrôles.
-  const lireMesures = async () => (await sql`select type, statut, entree, resultat from mkt.mesures where mission_id = ${m.id} order by cree_le`) as unknown as MesureEnregistree[];
+  // Un spécialiste publicitaire reprend aussi les mesures du stratège (ciblages déjà mesurés), avant les siennes.
+  const heritees = ((m.contexte as { mesures_heritees?: string[] }).mesures_heritees ?? []);
+  const lireMesures = async () => (await sql`select type, statut, entree, resultat from mkt.mesures where mission_id = any(${[m.id, ...heritees]})
+                                             order by (mission_id = ${m.id}), cree_le`) as unknown as MesureEnregistree[];
+  const marche = Number((m.contexte as { taille_marche_cible?: number }).taille_marche_cible) || 0;
   let mesures = await lireMesures();
   // Contrôles communs, plus ceux propres à l'agent (stratégie : entonnoir recalculé par le code).
   const budgetAnnonce = montantMensuel((profil?.budget as { texte?: string } | undefined)?.texte);
@@ -231,7 +235,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     const c = controler(l, ls);
     if (regie) {
       const plans = (l.donnees?.campagnes as never[] | undefined) ?? [];
-      const mesurees = regie === "google_ads" ? controlerPlanGoogle(plans, mesures) : regie === "linkedin_ads" ? controlerPlanLinkedin(plans, mesures) : [];
+      const mesurees = regie === "google_ads" ? controlerPlanGoogle(plans, mesures) : regie === "linkedin_ads" ? controlerPlanLinkedin(plans, mesures, marche) : [];
       const problemes = [...c.problemes, ...controlerPlan(l, plafond?.plafond ?? null, regie), ...mesurees];
       return { ...c, ok: problemes.length === 0, problemes };
     }
@@ -358,7 +362,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     const avantRevision = livrable;
     livrable = await rediger(n, [...controle.problemes,
       ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined, regie === "linkedin_ads" ? { mesures, marche } : undefined));
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
   }
@@ -381,7 +385,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     n++;
     const avantRevision = livrable;
     livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined));
+    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined, regie === "linkedin_ads" ? { mesures, marche } : undefined));
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
@@ -417,6 +421,12 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   if (accepte && v.slug === "lead-generation-expert" && c?.proposition) await enregistrerPropositionCible(sql, m, c.proposition, c.volume, c.notes);
   // Ce qui revient au propriétaire lui est annoncé dans la conversation, par le code.
   if (accepte) await annoncerLivrable(sql, m.departement_id, v.slug, m.id).catch((e) => console.error("annonce", e));
+  // Plan de l'équipe sans livrable accepté : le propriétaire le sait (relance au tour suivant, ou fin).
+  const cleMission = String((m as { cle?: string | null }).cle ?? "");
+  if (!accepte && cleMission.startsWith("equipe-")) {
+    const essai = Number(/-essai(\d+)$/.exec(cleMission)?.[1] ?? 1);
+    await annoncerEchecEquipe(sql, m.departement_id, m.titre, essai, ESSAIS_EQUIPE, controle.problemes[0] ?? revue.a_corriger[0] ?? "").catch((e) => console.error("annonce", e));
+  }
   await signaler(m.departement_id, "mission_terminee", { mission_id: m.id, titre: m.titre, agent: v.slug, accepte, livrable_id: l.id }, sql);
   return { statut: "succeeded", resultat: { livrable_id: l.id, version: n, accepte, controles: controle.stats } };
 }
@@ -425,7 +435,8 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
  * Dernier recours, transparent : un fait cité sur une page non lue devient une hypothèse, un
  * concurrent sans page lue est marqué non vérifié. Les rectifications sont jointes aux contrôles.
  */
-function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle, strategie?: { precedent: Livrable; mesures: MesureEnregistree[] }): { livrable: Livrable; controle: ResultatControle } {
+function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livrable, ls: string[]) => ResultatControle, strategie?: { precedent: Livrable; mesures: MesureEnregistree[] },
+  planLinkedin?: { mesures: MesureEnregistree[]; marche: number }): { livrable: Livrable; controle: ResultatControle } {
   let controle = controlerTout(l, lues);
   if (controle.ok) return { livrable: l, controle };
   const r = rectifier(l, lues);
@@ -440,6 +451,11 @@ function rectifierSiBesoin(l: Livrable, lues: string[], controlerTout: (l: Livra
     if (a.rectifications.length) { livrable = { ...livrable, donnees: a.donnees }; rectifications.push(...a.rectifications); }
     const f = rectifierFaisabilite(livrable);
     if (f.rectification) { livrable = f.livrable; rectifications.push(f.rectification); }
+  }
+  // Plan LinkedIn : une campagne au ciblage non mesuré reprend le ciblage mesuré dans la cible.
+  if (planLinkedin) {
+    const a = alignerCiblagesLinkedin(livrable.donnees as never, planLinkedin.mesures, planLinkedin.marche);
+    if (a.rectifications.length) { livrable = { ...livrable, donnees: a.donnees }; rectifications.push(...a.rectifications); }
   }
   if (!rectifications.length) return { livrable: l, controle };
   controle = { ...controlerTout(livrable, lues), rectifications };

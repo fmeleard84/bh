@@ -8,7 +8,8 @@ import { brancherConnexions } from "../src/server/mkt/runtime-agent";
 import { brancherConnexionDirecteur } from "../src/server/mkt/directeur";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { signaler } from "../src/server/mkt/evenements";
-import { chiffres, controlerContenus, deciderContenu, specialistesPourCanal } from "../src/server/mkt/equipe";
+import { chiffres, controlerContenus, deciderContenu, mesuresLinkedinDuStratege, specialistesPourCanal } from "../src/server/mkt/equipe";
+import { parcours } from "../src/server/mkt/parcours";
 import "../src/server/mkt/executeurs";
 
 describe("équipe : règles", () => {
@@ -97,5 +98,37 @@ describe.skipIf(!ADMIN_URL)("mkt : équipe recrutée après la stratégie (lot L
     await signaler(dep, "message_proprietaire", {}, b.sql);
     await traiter("w", b.sql);
     expect((await b.sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and type = 'agent'`)[0].n).toBe(2);
+  });
+
+  it("un plan qui n'aboutit pas est relancé une fois, puis signalé au propriétaire comme non abouti", async () => {
+    const echouer = (cle: string) => b.sql`update mkt.missions set statut = 'succeeded', resultat = ${b.sql.json({ accepte: false } as never)} where departement_id = ${dep} and cle = ${cle}`;
+    const cles = async () => (await b.sql`select cle from mkt.missions where departement_id = ${dep} and cle like 'equipe-editorial-manager-v1%' order by cree_le`).map((x) => x.cle);
+    await echouer("equipe-editorial-manager-v1");
+    await signaler(dep, "mission_terminee", {}, b.sql);
+    await traiter("w", b.sql);
+    expect(await cles()).toEqual(["equipe-editorial-manager-v1", "equipe-editorial-manager-v1-essai2"]);
+    let p = await parcours(b.sql, dep, "isoligne");
+    expect(p.actions.map((a) => a.quoi).join(" ")).not.toMatch(/pas abouti/);
+    await echouer("equipe-editorial-manager-v1-essai2");
+    await signaler(dep, "mission_terminee", {}, b.sql);
+    await traiter("w", b.sql);
+    expect(await cles()).toHaveLength(2); // pas de troisième essai
+    p = await parcours(b.sql, dep, "isoligne");
+    expect(p.actions.find((a) => /pas abouti/.test(a.quoi))).toMatchObject({ quoi: "Un plan de l'équipe n'a pas abouti", facultatif: true });
+    expect(p.etapes.find((e) => e.cle === "equipe")!.detail).toBe("1 plan livré, 1 non abouti");
+  });
+
+  it("le LinkedIn Ads Expert reçoit les ciblages mesurés par le stratège qui restent dans la cible", async () => {
+    const [{ id: ms }] = await b.sql`insert into mkt.missions (departement_id, type, titre, contexte, statut, cree_par_type)
+                                     values (${dep}, 'agent', 'Stratégie', ${b.sql.json({ agent_slug: "marketing-strategist" } as never)}, 'succeeded', 'systeme') returning id`;
+    const mesure = (secteurs: string[], total: number) => b.sql`insert into mkt.mesures (departement_id, mission_id, type, statut, entree, resultat)
+      values (${dep}, ${ms}, 'audience_linkedin', 'mesure', ${b.sql.json({ ciblage: { zones: ["France"], secteurs } } as never)}, ${b.sql.json({ total } as never)})`;
+    await mesure(["Transport et logistique"], 950_000);
+    await mesure(["Fret et transit"], 53_000);
+    const r = await mesuresLinkedinDuStratege(b.sql, dep, 6478);
+    expect(r.missions).toEqual([ms]);
+    expect(r.texte).toMatch(/6478 entreprises, soit 129560 membres/);
+    expect(r.texte).toMatch(/53000 membres : .*Fret et transit/);
+    expect(r.texte).not.toMatch(/950000/);
   });
 });

@@ -63,6 +63,15 @@ export async function annoncerLivrable(sql: Sql, dep: string, slug: string, miss
   }
 }
 
+/** Plan de l'équipe sans livrable accepté : dit au propriétaire, avec la raison et la suite. */
+export async function annoncerEchecEquipe(sql: Sql, dep: string, titre: string, essai: number, essaisMax: number, raison: string): Promise<void> {
+  const pourquoi = raison ? ` Raison principale : ${raison.replace(/\s+/g, " ").slice(0, 300)}` : "";
+  await annoncer(sql, dep, essai < essaisMax
+    ? `« ${titre} » n'a pas abouti : aucune version ne passait les contrôles.${pourquoi} Je le relance une fois ; rien à faire de votre côté.`
+    : `« ${titre} » n'a pas abouti après ${essai} essais : rien n'est proposé ni dépensé pour ce canal.${pourquoi} Dites-moi ici si vous voulez le relancer autrement ou renoncer à ce canal.`,
+    "equipe", "Voir l'équipe");
+}
+
 /** Annonce du lancement de l'équipe, après validation d'une stratégie. */
 export async function annoncerEquipe(sql: Sql, dep: string, noms: string[]): Promise<void> {
   if (!noms.length) return;

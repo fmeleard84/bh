@@ -16,6 +16,7 @@ import { PLATEFORME_DU_SPECIALISTE, plateforme } from "./plateformes";
 import { clientRedaction, connexionRedaction, texteEtat } from "./redaction";
 import { specialistesDesMoyens } from "./moyens";
 import { texteApprentissages } from "./analyse";
+import { AUDIENCE_LARGE_TOLEREE, MEMBRES_PAR_COMPTE_MAX } from "./controles-mesures";
 
 /**
  * Équipe (lot L7). Une fois la stratégie validée, le directeur recrute les spécialistes que ses
@@ -47,6 +48,12 @@ const TITRES: Record<string, string> = {
   "editorial-manager": "Calendrier éditorial commandé à la Rédaction",
 };
 
+/** Nombre d'essais d'un plan de l'équipe avant d'en informer le propriétaire. */
+export const ESSAIS_EQUIPE = 2;
+/** Mission de l'équipe terminée sans livrable accepté (ou en échec technique). */
+export const nAPasAbouti = (x: { statut: string; resultat?: { accepte?: boolean } | null }) =>
+  ["failed", "cancelled", "expired", "rejected"].includes(x.statut) || (x.statut === "succeeded" && x.resultat?.accepte === false);
+
 /** Recrute l'équipe de la stratégie validée (une fois par version de stratégie). Renvoie les missions créées. */
 export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, acteur: { type: "directeur"; id: string }): Promise<string[]> {
   const [s] = await sql`select s.id, s.version, s.contenu, m.cle as mission_cle from mkt.strategies s left join mkt.missions m on m.id = s.mission_id
@@ -73,10 +80,15 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
     .map((x) => `- ${x.titre} : ${x.texte} (${x.appel_action})`).join("\n");
   const crees: string[] = [];
   const noms: string[] = [];
+  const li = voulus.has("linkedin-ads-expert") ? await mesuresLinkedinDuStratege(sql, dep, d.entonnoir?.taille_marche_cible ?? 0) : null;
   for (const [slug, canaux] of voulus) {
-    const cle = `equipe-${slug}-v${s.version}`;
-    const [deja] = await sql`select 1 from mkt.missions where departement_id = ${dep} and cle = ${cle}`;
-    if (deja) continue;
+    // Un plan qui n'a pas abouti (aucune version ne passait contrôles et revue) est relancé une
+    // fois, au tour suivant du directeur ; après deux essais, le propriétaire en est informé.
+    const base = `equipe-${slug}-v${s.version}`;
+    const essais = await sql`select statut, resultat from mkt.missions where departement_id = ${dep} and (cle = ${base} or cle like ${`${base}-essai%`})`;
+    if (essais.some((x) => !nAPasAbouti(x as never))) continue; // en cours ou livré
+    if (essais.length >= ESSAIS_EQUIPE) continue;
+    const cle = essais.length ? `${base}-essai${essais.length + 1}` : base;
     const v = await versionPubliee(slug, sql);
     if (!v) continue; // spécialiste pas encore au catalogue (ex. LinkedIn Ads avant le lot L9)
     // Responsable éditorial : l'état de la Rédaction est lu maintenant et figé dans la mission
@@ -102,7 +114,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
       contexte_entreprise: apprentissages ? `${profilTexte}\n\n${apprentissages}` : profilTexte,
       annexes: slug === "editorial-manager" ? `${annexeStrategie}\n\n<source url="redaction:${redaction!.media}">\n${redaction!.texte}\n</source>`
         : PLATEFORME_DU_SPECIALISTE[slug]
-        ? `${annexeStrategie}\n\nPlafond mensuel du canal : ${(d.canaux_retenus ?? []).filter((c) => c.moyens?.includes(PLATEFORME_DU_SPECIALISTE[slug]) || canaux.includes(c.canal)).map((c) => `${c.canal} : ${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nRègles de la régie ${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).nom} (SIMULÉE pour l'instant) :\n${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).regles()}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`
+        ? `${annexeStrategie}\n\n${slug === "linkedin-ads-expert" && li ? `${li.texte}\n\n` : ""}Plafond mensuel du canal : ${(d.canaux_retenus ?? []).filter((c) => c.moyens?.includes(PLATEFORME_DU_SPECIALISTE[slug]) || canaux.includes(c.canal)).map((c) => `${c.canal} : ${c.budget_mensuel_eur} €`).join(", ") || "voir stratégie"}.\nRègles de la régie ${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).nom} (SIMULÉE pour l'instant) :\n${plateforme(PLATEFORME_DU_SPECIALISTE[slug]).regles()}\n${contenusValides ? `Contenus validés du Copywriter :\n${contenusValides}` : ""}`
         : annexeStrategie,
     };
     const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)
@@ -111,6 +123,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
     crees.push(await creerMission({
       departementId: dep, type: "agent", titre: TITRES[slug] ?? slug, cle, affectationId: aff.id, brief, criteres: brief.criteres, outils: v.outils,
       contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version, strategie_id: s.id, canaux,
+                  ...(slug === "linkedin-ads-expert" && li ? { mesures_heritees: li.missions, taille_marche_cible: li.marche } : {}),
                   sources_internes: redaction ? [...internes, `redaction:${redaction.media}`] : internes,
                   ...(redaction ? { redaction: { media: redaction.media, mode: redaction.mode, etat: redaction.etat }, canaux_strategie: (d.canaux_retenus ?? []).map((c) => c.canal) } : {}) },
       plafonds: { pas: v.plafonds.pas, jetons: v.plafonds.jetons, duree_s: v.plafonds.duree_s }, enFile: true, acteur,
@@ -118,6 +131,28 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
   }
   await annoncerEquipe(sql, dep, noms).catch((e) => console.error("annonce", e));
   return crees;
+}
+
+/**
+ * Ciblages LinkedIn que le stratège a mesurés et qui restent dans la cible (au plus 20 membres par
+ * entreprise visée) : donnés au LinkedIn Ads Expert comme point de départ, et comptés comme mesures
+ * de sa mission (il n'a pas à les refaire s'il les reprend tels quels).
+ */
+export async function mesuresLinkedinDuStratege(sql: Sql, dep: string, marche: number): Promise<{ texte: string; missions: string[]; marche: number }> {
+  const plafond = marche > 0 ? Math.max(marche * MEMBRES_PAR_COMPTE_MAX, AUDIENCE_LARGE_TOLEREE) : Infinity;
+  const ms = await sql`select me.mission_id, me.entree, (me.resultat->>'total')::int as total, me.cree_le from mkt.mesures me join mkt.missions mi on mi.id = me.mission_id
+                       where me.departement_id = ${dep} and me.type = 'audience_linkedin' and me.statut = 'mesure' and mi.contexte->>'agent_slug' = 'marketing-strategist'
+                         and me.cree_le > now() - interval '60 days' order by me.cree_le desc`;
+  const dansLaCible = ms.filter((m) => m.total >= 300 && m.total <= plafond);
+  const plafondTexte = marche > 0 ? `Marché visé : ${marche} entreprises, soit ${plafond} membres LinkedIn au plus (20 décideurs par entreprise) ; au-delà, la campagne paie surtout des gens hors cible.` : "";
+  if (!dansLaCible.length) return { texte: plafondTexte, missions: [], marche };
+  const vus = new Set<string>();
+  const lignes = dansLaCible.filter((m) => { const k = JSON.stringify(m.entree.ciblage); if (vus.has(k)) return false; vus.add(k); return true; }).slice(0, 5)
+    .map((m) => `- ${m.total} membres : ${JSON.stringify(m.entree.ciblage)}`);
+  return {
+    texte: `${plafondTexte}\nCiblages LinkedIn déjà mesurés par le stratège, dans la cible (du plus récent au plus ancien) ; pars de l'un d'eux et recopie-le À L'IDENTIQUE dans ta campagne (zones, fonctions, séniorités, secteurs, tailles), ou mesure toute variante avec audience_linkedin :\n${lignes.join("\n")}`.trim(),
+    missions: [...new Set(dansLaCible.map((m) => String(m.mission_id)))], marche,
+  };
 }
 
 // ─── Contrôles propres ─────────────────────────────────────────────────────

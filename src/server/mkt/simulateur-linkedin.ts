@@ -12,7 +12,7 @@
 export const FACETTES = {
   fonctions: ["Marketing", "Direction générale", "Commercial", "Informatique", "Communication", "Achats", "Finance", "Ressources humaines", "Opérations", "Produit"],
   seniorites: ["Directeur", "Vice-président", "Cadre dirigeant", "Responsable", "Senior", "Confirmé", "Débutant"],
-  secteurs: ["Assurance", "Mutuelles et prévoyance", "Banque", "Commerce de détail", "E-commerce", "Industrie", "Logiciels et SaaS", "Services aux entreprises", "Santé", "Énergie", "Vins et spiritueux", "Enseignement supérieur", "Transport et logistique", "Immobilier", "Agences marketing et communication"],
+  secteurs: ["Assurance", "Mutuelles et prévoyance", "Banque", "Commerce de détail", "E-commerce", "Industrie", "Logiciels et SaaS", "Services aux entreprises", "Santé", "Énergie", "Vins et spiritueux", "Enseignement supérieur", "Transport et logistique", "Fret et transit", "Immobilier", "Agences marketing et communication"],
   tailles: ["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5001-10000", "10001+"],
   zones: ["France", "Île-de-France", "Auvergne-Rhône-Alpes", "Provence-Alpes-Côte d'Azur", "Occitanie", "Nouvelle-Aquitaine", "Hauts-de-France", "Grand Est", "Pays de la Loire", "Bretagne", "Normandie", "Bourgogne-Franche-Comté", "Centre-Val de Loire", "La Réunion", "Antilles-Guyane"],
 } as const;

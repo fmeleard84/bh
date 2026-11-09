@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import { ESSAIS_EQUIPE } from "./equipe";
 
 /**
  * Parcours d'une direction marketing, calculé depuis l'état réel : où en est-on, qu'est-ce qui
@@ -12,6 +13,9 @@ export interface ActionProprietaire { quoi: string; pourquoi: string; lien: stri
 
 export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ etapes: Etape[]; actions: ActionProprietaire[] }> {
   const b = `/s/${soc}`;
+  // Missions de l'équipe de la dernière stratégie validée (essais compris) : equipe-<spécialiste>-v<version>[-essaiN].
+  const [v] = await sql`select version from mkt.strategies where departement_id = ${dep} and statut = 'validee' order by version desc limit 1`;
+  const reEquipe = `^equipe-.+-v${v?.version ?? 0}(-essai[0-9]+)?$`;
   const [r] = await sql`select
       exists (select 1 from mkt.profils where departement_id = ${dep} and valide_le is not null) as profil_valide,
       (select valide_le is null from mkt.profils where departement_id = ${dep} order by version desc limit 1) as profil_maj_a_relire,
@@ -21,7 +25,11 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
       (select statut from mkt.strategies where departement_id = ${dep} order by version desc limit 1) as strategie,
       (select version from mkt.strategies where departement_id = ${dep} and statut = 'validee' order by version desc limit 1) as strategie_validee,
       (select count(*)::int from mkt.missions where departement_id = ${dep} and cle like 'equipe-%' and statut in ('planned', 'queued', 'running', 'waiting')) as equipe_en_cours,
-      (select count(*)::int from mkt.missions where departement_id = ${dep} and cle like 'equipe-%' and statut = 'succeeded') as equipe_finie,
+      (select count(*)::int from mkt.missions where departement_id = ${dep} and cle ~ ${reEquipe} and statut = 'succeeded' and coalesce(resultat->>'accepte', 'true') <> 'false') as equipe_finie,
+      (select count(*)::int from (select bool_or(not (statut in ('failed', 'cancelled', 'expired', 'rejected') or (statut = 'succeeded' and resultat->>'accepte' = 'false')))
+                                         as vivant, count(*) as n
+                                  from mkt.missions where departement_id = ${dep} and cle ~ ${reEquipe} group by regexp_replace(cle, '-essai[0-9]+$', '')) g
+       where not g.vivant and g.n >= ${ESSAIS_EQUIPE}) as equipe_non_aboutie,
       (select count(*)::int from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('planned', 'queued', 'running', 'waiting')) as strategie_en_cours,
       (select count(*)::int from mkt.contenus where departement_id = ${dep} and statut = 'a_valider') as contenus,
       (select count(*)::int from mkt.commandes_editoriales where departement_id = ${dep} and statut = 'proposee') as sujets,
@@ -45,6 +53,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible" });
   if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider" });
   if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction`, libelle: "Relire", facultatif: true });
+  if (r.equipe_non_aboutie) actions.push({ quoi: `${r.equipe_non_aboutie > 1 ? `${r.equipe_non_aboutie} plans de l'équipe n'ont` : "Un plan de l'équipe n'a"} pas abouti`, pourquoi: "Rien n'est proposé ni dépensé pour ce canal : dites au directeur si vous voulez le relancer autrement ou y renoncer.", lien: `${b}/direction`, libelle: "En parler", facultatif: true });
   if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour" });
 
   const e = (cle: string, titre: string, detail: string, etat: EtatEtape, lien: string): Etape => ({ cle, titre, detail, etat, lien });
@@ -54,7 +63,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
     e("profil", "Profil", r.profil_valide ? (r.profil_maj_a_relire ? `validé (v${r.profil_version} à relire)` : "validé") : r.questions ? "questions du directeur" : "à valider", r.profil_valide ? "fait" : "a_vous", `${b}/direction`),
     e("audit", "Audit", r.audits ? `${r.audits_finis}/${r.audits} études terminées` : "à lancer par le directeur", r.audits && r.audits_finis === r.audits ? "fait" : r.audits ? "en_cours" : "a_venir", b),
     e("strategie", "Stratégie", strategieFaite ? `v${r.strategie_validee} validée` : r.strategie === "proposee" ? "à décider" : r.strategie_en_cours ? "en préparation" : "après le profil", strategieFaite ? "fait" : r.strategie === "proposee" ? "a_vous" : r.strategie_en_cours ? "en_cours" : "a_venir", `${b}/strategie`),
-    e("equipe", "Équipe et plans", !strategieFaite ? "après la stratégie" : r.equipe_en_cours ? "les spécialistes préparent leurs plans" : `${r.equipe_finie} plan${r.equipe_finie > 1 ? "s" : ""} livré${r.equipe_finie > 1 ? "s" : ""}`, !strategieFaite ? "a_venir" : r.equipe_en_cours ? "en_cours" : (r.campagnes + r.sujets + r.contenus + r.cibles) ? "a_vous" : "fait", `${b}/equipe`),
+    e("equipe", "Équipe et plans", !strategieFaite ? "après la stratégie" : r.equipe_en_cours ? "les spécialistes préparent leurs plans" : `${r.equipe_finie} plan${r.equipe_finie > 1 ? "s" : ""} livré${r.equipe_finie > 1 ? "s" : ""}${r.equipe_non_aboutie ? `, ${r.equipe_non_aboutie} non abouti${r.equipe_non_aboutie > 1 ? "s" : ""}` : ""}`, !strategieFaite ? "a_venir" : r.equipe_en_cours ? "en_cours" : (r.campagnes + r.sujets + r.contenus + r.cibles) ? "a_vous" : "fait", `${b}/equipe`),
     e("execution", "Exécution", execution ? `${r.campagnes_lancees} campagne${r.campagnes_lancees > 1 ? "s" : ""}, ${r.sujets_lances} sujet${r.sujets_lances > 1 ? "s" : ""} lancés` : "après vos approbations", execution ? "en_cours" : "a_venir", `${b}/campagnes`),
     e("pilotage", "Résultats et pilotage", r.analyses ? `${r.analyses} analyse${r.analyses > 1 ? "s" : ""}${r.reallocations ? ", réallocation à décider" : ""}` : "analyse mensuelle", r.reallocations ? "a_vous" : r.analyses ? "fait" : execution ? "en_cours" : "a_venir", `${b}/resultats`),
   ];

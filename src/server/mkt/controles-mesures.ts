@@ -132,8 +132,22 @@ export function controlerPlanGoogle(plans: PlanGoogle[], ms: MesureEnregistree[]
 
 const memes = (a: string[] = [], b: string[] = []) => { const x = new Set(a.map(norm)), y = new Set(b.map(norm)); return x.size === y.size && [...x].every((v) => y.has(v)); };
 
-/** Plan LinkedIn Ads : chaque ciblage exact mesuré, au moins 300 membres, estimation dans la mesure. */
-export function controlerPlanLinkedin(plans: PlanLinkedin[], ms: MesureEnregistree[]): string[] {
+const FACETTES_LI = ["zones", "fonctions", "seniorites", "secteurs", "tailles"] as const;
+type CiblageLi = PlanLinkedin["ciblage"];
+const decrireCiblage = (c: CiblageLi) => (["secteurs", "fonctions", "seniorites", "tailles", "zones"] as const).filter((k) => c[k]?.length).map((k) => `${k} ${c[k]!.join(", ")}`).join(" ; ");
+/** Audience au plus admise pour un marché de « marche » comptes (0 : marché inconnu, pas de plafond). */
+const plafondAudience = (marche: number) => (marche > 0 ? Math.max(marche * MEMBRES_PAR_COMPTE_MAX, AUDIENCE_LARGE_TOLEREE) : Infinity);
+/** Ciblages mesurés diffusables (300 membres au moins) et dans la cible, du plus récent au plus ancien. */
+function ciblagesDansLaCible(ms: MesureEnregistree[], marche: number) {
+  return [...reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin")].reverse().filter((m) => m.total >= 300 && m.total <= plafondAudience(marche));
+}
+
+/**
+ * Plan LinkedIn Ads : chaque ciblage exact mesuré, au moins 300 membres, estimation dans la mesure,
+ * et, si le marché visé est connu, au plus 20 membres par entreprise visée (sinon la campagne paie
+ * surtout des gens hors cible).
+ */
+export function controlerPlanLinkedin(plans: PlanLinkedin[], ms: MesureEnregistree[], marche = 0): string[] {
   const faites = ms.filter((m) => m.type === "audience_linkedin");
   if (!faites.length) return ["Ciblage non mesuré : appelle audience_linkedin sur le ciblage de chaque campagne (avec son budget mensuel) et règle-le sur ces chiffres."];
   const mesures = reussies<Extract<MesureLinkedin, { statut: "mesure" }>>(ms, "audience_linkedin");
@@ -144,9 +158,33 @@ export function controlerPlanLinkedin(plans: PlanLinkedin[], ms: MesureEnregistr
     const m = [...mesures].reverse().find((x) => (["zones", "fonctions", "seniorites", "secteurs", "tailles"] as const).every((k) => memes(x.ciblage[k], g[k])));
     if (!m) { problemes.push(`Campagne « ${c.nom} » : ce ciblage exact n'a pas été mesuré ; appelle audience_linkedin avec ses zones, fonctions, séniorités, secteurs et tailles.`); continue; }
     if (m.total < 300) problemes.push(`Campagne « ${c.nom} » : moins de 300 membres mesurés, LinkedIn ne diffusera pas ; élargis le ciblage.`);
+    if (m.total > plafondAudience(marche)) {
+      const etroit = ciblagesDansLaCible(ms, marche)[0];
+      problemes.push(`Campagne « ${c.nom} » : ${m.total} membres pour un marché de ${marche} entreprises (${plafondAudience(marche)} membres au plus) : ce ciblage paie surtout des gens hors cible. ${etroit ? `Reprends le ciblage mesuré dans la cible (${etroit.total} membres : ${decrireCiblage(etroit.ciblage as CiblageLi)}).` : "Mesure avec audience_linkedin un ciblage resserré : un seul secteur, le plus proche du métier des clients (« Fret et transit » pour les transitaires), la Direction générale plus au plus une fonction opérationnelle, les tailles du segment."}`);
+    }
     if (c.estimation && c.estimation.audience > m.total * 1.05 + 10) problemes.push(`Campagne « ${c.nom} » : audience estimée ${c.estimation.audience}, mesurée ${m.total} ; reprends la mesure.`);
   }
   return problemes;
+}
+
+/**
+ * Dernier recours pour un plan LinkedIn : une campagne dont le ciblage n'a pas été mesuré (ou l'a
+ * été hors cible) reprend le ciblage mesuré dans la cible le plus récent, avec son audience. Le
+ * modèle mesure souvent le bon ciblage puis en recopie un autre dans son plan.
+ */
+export function alignerCiblagesLinkedin<T extends { campagnes?: PlanLinkedin[] }>(d: T, ms: MesureEnregistree[], marche = 0): { donnees: T; rectifications: string[] } {
+  const cible = ciblagesDansLaCible(ms, marche)[0];
+  if (!cible || !d.campagnes?.length) return { donnees: d, rectifications: [] };
+  const rectifications: string[] = [];
+  const campagnes = d.campagnes.map((c) => {
+    const g = c.ciblage ?? {};
+    const m = audienceMesuree(c, ms);
+    if (m !== null && m >= 300 && m <= plafondAudience(marche)) return c;
+    const ciblage = Object.fromEntries(FACETTES_LI.map((k) => [k, [...((cible.ciblage as CiblageLi)[k] ?? [])]])) as CiblageLi;
+    rectifications.push(`Campagne « ${c.nom} » : ciblage ${m === null ? "non mesuré" : `hors cible (${m} membres)`} (${decrireCiblage(g) || "vide"}) remplacé par le ciblage mesuré dans la cible : ${cible.total} membres (${decrireCiblage(ciblage)}).`);
+    return { ...c, ciblage, ...(c.estimation ? { estimation: { ...c.estimation, audience: cible.total } } : {}) };
+  });
+  return rectifications.length ? { donnees: { ...d, campagnes }, rectifications } : { donnees: d, rectifications };
 }
 
 /** Audience mesurée du ciblage exact d'une campagne LinkedIn (sinon null). */
