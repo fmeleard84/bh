@@ -9,6 +9,7 @@ import { brancherConnexionDirecteur } from "../src/server/mkt/directeur";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { brancherConnexionCampagnes } from "../src/server/mkt/campagnes";
 import { remplacerOutil } from "../src/server/mkt/outils";
+import { annoncerLivrable } from "../src/server/mkt/annonces";
 import "../src/server/mkt/executeurs";
 
 /**
@@ -110,6 +111,16 @@ describe.skipIf(!ADMIN_URL)("mkt : plan LinkedIn au ciblage non mesuré (DeltaPr
     const annonces = (await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'systeme'`).map((x) => String(x.contenu)).join("\n");
     expect(annonces).toMatch(/Une campagne LinkedIn Ads est proposée/);
     expect(annonces).not.toMatch(/n'a pas abouti/);
+    // Deux campagnes du même plan : une seule annonce qui les nomme.
+    await b.sql`insert into mkt.campagnes (departement_id, mission_id, nom, objectif, ciblage, creations, regles_arret, budget_quotidien_cents, duree_jours, plateforme)
+                select departement_id, mission_id, 'Pilotage Digital', objectif, ciblage, creations, regles_arret, 1000, 19, plateforme from mkt.campagnes where mission_id = ${id}`;
+    await b.sql`update mkt.campagnes set budget_quotidien_cents = 1000, duree_jours = 19 where mission_id = ${id} and nom = 'Renfort douane'`;
+    await b.sql`delete from mkt.messages where departement_id = ${dep} and contenu like '%campagne%proposée%'`;
+    await annoncerLivrable(b.sql, dep, "linkedin-ads-expert", id);
+    const groupees = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and contenu like '%proposées%'`;
+    expect(groupees.length).toBe(1);
+    expect(groupees[0].contenu).toMatch(/^2 campagnes LinkedIn Ads sont proposées : « Renfort douane » \(10 € par jour pendant 19 jours, 190 € au plus\) et « Pilotage Digital » \(10 € par jour pendant 19 jours, 190 € au plus\), soit 380 € au plus en tout\./);
+    expect(groupees[0].contenu).toMatch(/\|Examiner les campagnes\]\]$/);
   });
 
   it("aucun ciblage dans la cible : le plan n'aboutit pas, le propriétaire le lit dans la conversation, le directeur le relance une fois", async () => {
@@ -125,5 +136,8 @@ describe.skipIf(!ADMIN_URL)("mkt : plan LinkedIn au ciblage non mesuré (DeltaPr
     const [t] = await b.sql`select id from mkt.missions where departement_id = ${dep} and type = 'tour_directeur' and statut in ('planned', 'queued')`;
     await traiter("w", b.sql, t.id);
     expect(await missionLinkedin(dep, "equipe-linkedin-ads-expert-v11-essai2")).toBeTruthy();
+    // La relance n'est pas présentée comme un nouveau lancement de l'équipe.
+    const lancements = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and contenu like 'Stratégie validée%'`;
+    expect(lancements.length).toBe(1);
   });
 });

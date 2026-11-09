@@ -119,7 +119,7 @@ export async function assurerEquipe(sql: Sql, dep: string, profilTexte: string, 
     };
     const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)
                             values (${dep}, ${v.id}, ${TITRES[slug] ?? slug}, ${`stratégie v${s.version} : ${canaux.join(", ")}`}) returning id`;
-    noms.push(v.nom);
+    if (!essais.length) noms.push(v.nom); // une relance est annoncée par l'échec qui la précède
     crees.push(await creerMission({
       departementId: dep, type: "agent", titre: TITRES[slug] ?? slug, cle, affectationId: aff.id, brief, criteres: brief.criteres, outils: v.outils,
       contexte: { agent_version_id: v.id, agent_slug: v.slug, agent_nom: v.nom, agent_version: v.version, strategie_id: s.id, canaux,

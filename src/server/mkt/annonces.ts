@@ -38,6 +38,7 @@ export function lireAnnonce(contenu: string): { texte: string; lien: string | nu
   return m ? { texte: String(contenu).replace(MARQUE_LIEN, "").trim(), lien: m[1], libelle: m[2] } : { texte: String(contenu), lien: null, libelle: null };
 }
 
+const enumerer = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} et ${xs.at(-1)}` : xs.join(""));
 const pluriel = (n: number, s: string, p = `${s}s`) => `${n} ${n > 1 ? p : s}`;
 
 /** Annonce de ce qu'un livrable accepté demande au propriétaire. */
@@ -46,10 +47,18 @@ export async function annoncerLivrable(sql: Sql, dep: string, slug: string, miss
     const [n] = await sql`select count(*)::int as n from mkt.contenus where mission_id = ${missionId} and statut = 'a_valider'`;
     if (n?.n) await annoncer(sql, dep, `Le Copywriter a rédigé ${pluriel(n.n, "message")}. À vous : valider ou refuser chacun (valider ne publie ni n'envoie rien).`, "contenus", "Valider les messages");
   } else if (/-ads-expert$/.test(slug)) {
-    const cs = await sql`select plateforme, budget_quotidien_cents::int as b, duree_jours from mkt.campagnes where mission_id = ${missionId} and statut = 'proposee'`;
+    const cs = await sql`select plateforme, nom, budget_quotidien_cents::int as b, duree_jours from mkt.campagnes where mission_id = ${missionId} and statut = 'proposee' order by cree_le, nom`;
     const nom: Record<string, string> = { linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "publicité ChatGPT" };
-    for (const c of cs) {
-      await annoncer(sql, dep, `Une campagne ${nom[c.plateforme] ?? c.plateforme} est proposée : ${Math.round(c.b / 100)} € par jour pendant ${c.duree_jours} jours, soit ${Math.round((c.b * c.duree_jours) / 100)} € au plus. À vous : approuver ou refuser la dépense. Rien n'est dépensé sans votre accord.`, "campagnes", "Examiner la campagne");
+    // Une seule annonce par régie, qui nomme chaque campagne proposée.
+    for (const p of [...new Set(cs.map((c) => String(c.plateforme)))]) {
+      const lot = cs.filter((c) => c.plateforme === p);
+      const regie = nom[p] ?? p;
+      const max = (c: (typeof lot)[number]) => Math.round((c.b * c.duree_jours) / 100);
+      const rythme = (c: (typeof lot)[number]) => `${Math.round(c.b / 100)} € par jour pendant ${c.duree_jours} jours`;
+      const texte = lot.length === 1
+        ? `Une campagne ${regie} est proposée : ${rythme(lot[0])}, soit ${max(lot[0])} € au plus. À vous : approuver ou refuser la dépense. Rien n'est dépensé sans votre accord.`
+        : `${lot.length} campagnes ${regie} sont proposées : ${enumerer(lot.map((c) => `« ${c.nom} » (${rythme(c)}, ${max(c)} € au plus)`))}, soit ${lot.reduce((t, c) => t + max(c), 0)} € au plus en tout. À vous : approuver ou refuser chacune. Rien n'est dépensé sans votre accord.`;
+      await annoncer(sql, dep, texte, "campagnes", lot.length === 1 ? "Examiner la campagne" : "Examiner les campagnes");
     }
   } else if (slug === "editorial-manager") {
     const [n] = await sql`select count(*)::int as n from mkt.commandes_editoriales where mission_id = ${missionId} and statut = 'proposee'`;
@@ -72,7 +81,10 @@ export async function annoncerEchecEquipe(sql: Sql, dep: string, titre: string, 
     "equipe", "Voir l'équipe");
 }
 
-/** Annonce du lancement de l'équipe, après validation d'une stratégie. */
+/**
+ * Annonce du lancement de l'équipe, après validation d'une stratégie. Les relances d'un plan qui
+ * n'a pas abouti ne passent pas ici : l'échec qui les précède les annonce déjà (annoncerEchecEquipe).
+ */
 export async function annoncerEquipe(sql: Sql, dep: string, noms: string[]): Promise<void> {
   if (!noms.length) return;
   await annoncer(sql, dep, `Stratégie validée : j'ai confié leurs plans à ${noms.join(", ")}. Ils travaillent deux à la fois ; comptez 10 à 20 minutes. Vous n'avez rien à faire d'ici là : chaque proposition qui vous revient sera annoncée ici.`, "equipe", "Suivre l'équipe");
