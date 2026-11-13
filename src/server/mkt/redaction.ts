@@ -233,7 +233,7 @@ export async function proposerCalendrier(sql: Sql, m: { id: string; departement_
   await sql.begin(async (tx) => {
     // Un nouveau calendrier remplace les sujets restés sans décision du précédent.
     await tx`update mkt.commandes_editoriales set statut = 'refusee', erreur = 'remplacé par un nouveau calendrier', maj_le = now()
-             where departement_id = ${m.departement_id} and statut = 'proposee'`;
+             where departement_id = ${m.departement_id} and statut = 'proposee' and mission_id is not null`;
     for (const [i, s] of sujets.entries()) {
       await tx`insert into mkt.commandes_editoriales (departement_id, connexion_id, mission_id, cle, semaine, titre, angle, pourquoi, canal, segment, formats, indicateur)
                values (${m.departement_id}, ${cx.id}, ${m.id}, ${`bh-${m.id.slice(0, 8)}-${i + 1}`}, ${s.semaine}, ${s.titre}, ${s.angle}, ${s.pourquoi},

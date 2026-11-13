@@ -11,7 +11,7 @@ import { poster, type Brief } from "./runtime-agent";
 import { assurerMissionStrategie } from "./strategie";
 import { assurerEquipe } from "./equipe";
 import { texteRapport, totaux } from "./campagnes";
-import { chiffresEditoriaux, proximite } from "./redaction";
+import { chiffresEditoriaux, connexionRedaction, proximite } from "./redaction";
 import { sansMarqueur } from "./controles";
 import { lireAnnonce, sansFaisabiliteContraire } from "./annonces";
 import { inventaireMoyens, texteMoyens } from "./moyens";
@@ -19,6 +19,24 @@ import { mesureDuSite, texteMesure } from "./umami";
 import { entonnoirReel, texteEntonnoir } from "./leads";
 import { texteApprentissages } from "./analyse";
 import { PORTEES, reglerPlafond, textePlafonds, type PorteePlafond } from "./plafonds-pub";
+import { defautsAllegations } from "../flux/allegations";
+
+/** Phrases où le modèle raconte une action (« je lance », « je briefe la Rédaction ») : le code écrit ce qui a vraiment été fait. */
+const ACTION_ANNONCEE = /\b(je (lance|relance|briefe|transmets|confie|mandate|commande|missionne)|je vais (lancer|briefer|transmettre|confier|commander|missionner)|je m'occupe (de|d') ?(lancer|briefer|transmettre|calibrer)|(est|sont) (en cours|lancée?s?)\b)/i;
+export function sansActionAnnoncee(t: string): string {
+  // Coupure après un point de fin de phrase, pas après un numéro (« 1. ») ; un numéro resté seul disparaît aussi.
+  return t.split(/\n{2,}/).map((p) => p.split(/(?<=[^\d\s][.!?])\s+/).filter((x) => !ACTION_ANNONCEE.test(x)).join(" ").replace(/(^|\s)\d+\.(?=\s*$)/, "").trim())
+    .filter(Boolean).join("\n\n");
+}
+
+/** Début d'un texte, coupé à la fin d'une phrase quand c'est possible. */
+export function phrases(t: string, max: number): string {
+  const x = String(t ?? "").replace(/\s+/g, " ").trim();
+  if (x.length <= max) return x;
+  const coupe = x.slice(0, max);
+  const fin = Math.max(coupe.lastIndexOf(". "), coupe.lastIndexOf(" ; "));
+  return fin > max / 3 ? coupe.slice(0, fin + 1) : `${coupe.replace(/\s+\S*$/, "")}…`;
+}
 
 /**
  * Tour du directeur (PROJECT_ARCHITECTURE.md §5). Déclenché par les événements ; le modèle
@@ -43,6 +61,7 @@ export const SCHEMA_TOUR = obj({
   })),
   reponses_agents: arr(obj({ mission_id: S, reponse: S })),
   plafonds_pub: arr(obj({ regie: { type: "string", enum: ["toutes", "linkedin_ads", "google_ads", "chatgpt_ads"] }, montant_mensuel_eur: { type: "number" }, motif: S }), 4),
+  sujets_editoriaux: arr(obj({ titre: S, angle: S, elements: { type: "string", maxLength: 1500 }, segment: S }), 2),
 });
 
 export interface Tour {
@@ -54,7 +73,14 @@ export interface Tour {
   missions: { cle: string; agent: string; titre: string; objectif: string; perimetre: string; questions_cles: string[]; criteres: string[]; depend_de: string[]; justification: string }[];
   reponses_agents: { mission_id: string; reponse: string }[];
   plafonds_pub?: { regie: PorteePlafond; montant_mensuel_eur: number; motif: string }[];
+  /** Sujet commandé par le directeur (étude de cas…) : proposé au propriétaire, comme ceux du calendrier. */
+  sujets_editoriaux?: { titre: string; angle: string; elements: string; segment: string }[];
 }
+
+/** Questions numérotées d'un message du directeur. */
+const questionsDe = (contenu: string) => String(contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s*/, ""));
+/** Hors découverte, une question au plus par message : le propriétaire n'a pas à répondre à chaque tour. */
+export const MAX_QUESTIONS_HORS_DECOUVERTE = 1;
 
 const DIRECTEUR = () => readFileSync(path.join(process.cwd(), "prompts", "directeur.md"), "utf8").trim();
 /** Valeurs de remplissage que le modèle recopie parfois (« à établir ») : jamais enregistrées. */
@@ -152,8 +178,15 @@ async function contexteTour(sql: Sql, departementId: string) {
     select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null
       and cree_le > coalesce((select max(cree_le) from mkt.messages where departement_id = ${departementId} and auteur = 'proprietaire'), '-infinity')`)
     .flatMap((x) => String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s*/, "")));
-  const questionsPosees = (await sql`select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null`)
-    .reduce((n, x) => n + String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).length, 0);
+  const historique = (await sql`select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null`)
+    .map((x) => questionsDe(String(x.contenu)));
+  const questionsPosees = historique.reduce((n, l) => n + l.length, 0);
+  // Toutes les questions déjà posées : une question à laquelle le propriétaire a répondu ne se repose pas.
+  const questionsHistorique = historique.flat();
+  // Ce que le serveur a refusé aux derniers tours : le directeur ne le retente pas et ne l'annonce pas comme fait.
+  const refusRecents = await sql`select distinct on (coalesce(charge->>'titre', charge->>'cle', type), motif) type, coalesce(charge->>'titre', charge->>'cle', '') as objet, motif
+    from mkt.decisions where departement_id = ${departementId} and resultat <> 'appliquee' and type in ('creer_mission', 'proposer_sujet')
+      and cree_le > now() - interval '3 days' order by coalesce(charge->>'titre', charge->>'cle', type), motif, cree_le desc limit 10`;
   const [strategie] = await sql`select version, statut, contenu, calculs, commentaire_proprietaire from mkt.strategies where departement_id = ${departementId} order by version desc limit 1`;
   const [profilValide] = await sql`select version from mkt.profils where departement_id = ${departementId} and valide_le is not null order by version desc limit 1`;
   const campagnes = await sql`select id, plateforme, nom, statut, motif_statut, jour_simule, duree_jours, simulation, regles_arret from mkt.campagnes where departement_id = ${departementId} order by cree_le`;
@@ -166,7 +199,7 @@ async function contexteTour(sql: Sql, departementId: string) {
   const [analyse] = await sql`select periode, statut, contenu from mkt.analyses where departement_id = ${departementId} order by cree_le desc limit 1`;
   const editorial = await chiffresEditoriaux(sql, departementId);
   const publications = await sql`select titre, url, vues_30j, publie_le from mkt.commandes_editoriales where departement_id = ${departementId} and statut = 'publiee' order by publie_le desc limit 5`;
-  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, strategie, profilValide, campagnes: totauxCampagnes, editorial, publications, moyens, audience, entonnoir, apprentissages, analyse };
+  return { d, p, conversation, missions, evenements, catalogue, enAttente, sansReponse, questionsPosees, questionsHistorique, refusRecents, strategie, profilValide, campagnes: totauxCampagnes, editorial, publications, moyens, audience, entonnoir, apprentissages, analyse };
 }
 
 function resumeLivrable(l: Record<string, unknown> | null): string {
@@ -202,6 +235,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       (() => {
         const k = completude(c.p);
         const bloquants = manquantsBloquants(c.p);
+        if (bloquants.length && c.strategie) return `NOUVELLE STRATÉGIE BLOQUÉE : il manque ${bloquants.join(", ")}. La plateforme pose elle-même cette question sous ton message : ne la pose pas, ne pose pas d'autre question de découverte. Si le propriétaire vient d'y répondre, range sa réponse dans le profil (même « je ne sais pas »).`;
         if (bloquants.length) return `ENTRETIEN DE DÉCOUVERTE : pas de stratégie tant qu'il manque ${bloquants.join(", ")}. Pose ces questions au propriétaire, 3 au plus à la fois, les plus utiles d'abord, y compris si le profil est déjà validé. S'il ne sait pas, range sa réponse telle quelle dans le profil.`;
         const fin = k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE;
         return `ENTRETIEN DE DÉCOUVERTE : ${k.complet ? "le profil contient l'essentiel" : `il manque ${k.manquants.join(", ")}`} ; ${c.questionsPosees} question(s) déjà posée(s) sur ${MAX_QUESTIONS_DECOUVERTE}. ${
@@ -214,6 +248,8 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `CONVERSATION (la plus récente en dernier)\n${c.conversation.map((x) => `${x.auteur === "proprietaire" ? "Propriétaire" : x.auteur === "directeur" ? "Vous" : "Plateforme (annonce déjà faite au propriétaire, avec le lien : inutile de la répéter)"}${x.mission_id ? ` [question pour la mission ${x.mission_id}]` : ""} : ${lireAnnonce(String(x.contenu)).texte}`).join("\n") || "Aucun échange pour l'instant."}`,
       `QUESTIONS DES SPÉCIALISTES EN ATTENTE DE RÉPONSE\n${c.enAttente.map((q) => `- mission_id ${q.id} · ${q.agent} · « ${q.titre} » :\n${(q.questions as string[]).map((x) => `    · ${x}`).join("\n")}`).join("\n") || "Aucune."}\nPour chacune : si le profil ou la conversation contiennent la réponse (même partielle), transmets-la dans reponses_agents avec le mission_id exact ; sinon, pose la question au propriétaire (questions_au_proprietaire). Une mission en attente reste bloquée tant que tu ne lui réponds pas.`,
       c.sansReponse.length ? `QUESTIONS DÉJÀ POSÉES AU PROPRIÉTAIRE, SANS RÉPONSE POUR L'INSTANT\n${c.sansReponse.map((q) => `- ${q}`).join("\n")}\nNe les repose pas : il les a sous les yeux. Ne pose une question que si elle est nouvelle et utile.` : "",
+      c.refusRecents.length ? `DÉCISIONS REFUSÉES PAR LA PLATEFORME À TES DERNIERS TOURS (ne les retente pas telles quelles ; ne dis jamais qu'elles sont faites)\n${c.refusRecents.map((r) => `- ${r.type === "proposer_sujet" ? "sujet" : "mission"} « ${r.objet} » : ${r.motif}`).join("\n")}` : "",
+      c.strategie && c.questionsHistorique.length ? `QUESTIONS DÉJÀ POSÉES AU PROPRIÉTAIRE (toutes, réponse reçue ou non : ne les repose pas, même reformulées ; sa réponse est dans la conversation)\n${c.questionsHistorique.slice(-15).map((q) => `- ${q}`).join("\n")}` : "",
       c.campagnes.length ? `CAMPAGNES (${c.campagnes.some((x) => x.simulation) ? "SIMULATION : ces chiffres viennent du simulateur, pas de la plateforme réelle ; dis-le" : "réelles"})\n${c.campagnes.map((x) => `- [${x.plateforme}] « ${x.nom} » : ${x.statut}${x.motif_statut ? ` (${x.motif_statut})` : ""}, jour ${x.jour_simule}/${x.duree_jours}, dépense ${x.t.depense_eur} €, ${x.t.leads} leads dont ${x.t.leads_qualifies} qualifiés, coût par lead ${x.t.cout_par_lead_eur ?? "—"} €, taux de clic ${x.t.ctr_pct ?? "—"} %`).join("\n")}\nLes campagnes proposées attendent l'approbation de dépense du propriétaire (onglet Campagnes). Les règles d'arrêt s'appliquent seules.` : "",
       (c.editorial.proposees + c.editorial.en_cours + c.editorial.a_relire + c.editorial.publiees + c.editorial.erreurs) ? `ÉDITORIAL (la Rédaction produit et publie ; tu commandes les sujets du calendrier approuvé)\n- sujets à approuver par le propriétaire : ${c.editorial.proposees} (onglet Contenus)\n- en production : ${c.editorial.en_cours} ; à relire dans la Rédaction : ${c.editorial.a_relire} ; publiés : ${c.editorial.publiees} ; en erreur : ${c.editorial.erreurs}${c.publications.length ? `\nDernières publications :\n${c.publications.map((x) => `- « ${x.titre} »${x.url ? ` ${x.url}` : ""}${x.vues_30j != null ? `, ${x.vues_30j} vues sur 30 jours` : ", audience non mesurée par article"}`).join("\n")}` : ""}` : "",
       `AUDIENCE DU SITE\n${texteMesure(c.audience)}`,
@@ -223,6 +259,9 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `PLAFONDS PUBLICITAIRES DU MOIS (dépense réelle)\n${await textePlafonds(sql, dep)}\nplafonds_pub : seulement si un changement est utile (freiner une régie qui dérape, redistribuer vers celle qui convertit), avec le motif ; sinon liste vide.`,
       `MOYENS DE TON ÉQUIPE (ta boîte à outils : tu choisis, avec le stratège, ceux que la cible et la stratégie justifient ; un moyen non connecté se recommande au propriétaire, il ne s'utilise pas)\n${texteMoyens(c.moyens)}`,
       `ÉVÉNEMENTS NOUVEAUX\n${c.evenements.map((e) => `- ${e.type} ${JSON.stringify(e.charge)}`).join("\n") || "Aucun."}`,
+      c.strategie ? `QUESTIONS (découverte faite) : ${MAX_QUESTIONS_HORS_DECOUVERTE} au plus, et seulement si sans sa réponse tu ne peux pas décider. Sinon aucune : ton message se termine sans question. Si le propriétaire te laisse le choix (« je te laisse définir », « je m'adapterai »), décide toi-même et dis ce que tu as décidé.` : "",
+      "CE QUI EST FAIT : la plateforme écrit elle-même, sous ton message, les missions lancées, les sujets proposés et ce qu'elle a refusé, avec la raison. N'écris donc jamais « je lance », « je briefe », « je transmets » ni « c'est en cours » : dis ce que tu décides et pourquoi.",
+      `SUJETS ÉDITORIAUX (étude de cas, article demandé par le propriétaire) : sujets_editoriaux, 2 au plus. Ils sont proposés au propriétaire dans l'onglet Contenus puis, approuvés, partent à la Rédaction qui les écrit. Dans elements, recopie les faits exacts à utiliser (chiffres, dates, source, conditions de publication comme l'anonymat d'un client) : la Rédaction ne lit pas cette conversation. La Rédaction ne se missionne pas comme un spécialiste.`,
       "Si le propriétaire n'a rien écrit depuis ton dernier message, ton message est un court point d'étape (ce qui a changé), sans répéter ce que tu as déjà dit. Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",
     ].join("\n\n");
     const r = await llm().json<Tour>({ systeme: `${DIRECTEUR()}\n\n${REGLE_SOURCES}`, schema: SCHEMA_TOUR, maxTokens: 4000, prioritaire: true, messages: [{ role: "user", content: prompt }] });
@@ -264,6 +303,10 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
   // Idempotence : un tour rejoué après panne n'applique pas deux fois ses décisions.
   const [deja] = await sql`select 1 from mkt.decisions where tour_id = ${tourId} limit 1`;
   if (deja) return;
+  // Le message part en dernier : ce qui a été fait ou refusé y est écrit par le code, pas raconté par le modèle.
+  let message: { annonce: string; rapport: string; questions: string[]; validation: string } | null = null;
+  const fait: string[] = [], nonFait: string[] = [];
+  const nomAgent = (slug: string) => (c.catalogue.find((a) => a.slug === slug)?.nom as string | undefined) ?? slug;
 
   await sql.begin(async (tx) => {
     // ── Profil ──
@@ -310,14 +353,24 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     const k = completude(apres);
     const bloquants = manquantsBloquants(apres);
     const decouverteFinie = !bloquants.length && (k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE || !!c.profilValide);
-    const questions = decouverteFinie && !c.strategie ? [] : tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile)
-      .filter((q) => !c.sansReponse.some((x) => semblables(x, q))).slice(0, bloquants.length ? 3 : Math.max(0, Math.min(3, MAX_QUESTIONS_DECOUVERTE - c.questionsPosees)));
+    // Hors découverte (stratégie établie) : une question au plus, jamais une question déjà posée, même répondue.
+    // Stratégie à refaire et réponses obligatoires manquantes : c'est le code qui les demande (le modèle
+    // a montré qu'il préfère poser d'autres questions et laisser la stratégie bloquée sans le dire).
+    const questionBloquante = c.strategie && bloquants.length
+      ? `Pour refaire la stratégie, il me manque encore ${bloquants.join(" et ")}. Pouvez-vous me répondre ? Une estimation suffit.` : "";
+    const exigee = questionBloquante && !c.sansReponse.some((x) => x === questionBloquante) ? [questionBloquante] : [];
+    const plafondQuestions = c.strategie ? MAX_QUESTIONS_HORS_DECOUVERTE : bloquants.length ? 3 : Math.max(0, Math.min(3, MAX_QUESTIONS_DECOUVERTE - c.questionsPosees));
+    const questions = decouverteFinie && !c.strategie ? [] : [...exigee, ...tour.questions_au_proprietaire.map((q) => q.trim().replace(/^\d+\s*[.)-]\s*/, "")).filter(utile)
+      .filter((q) => !c.sansReponse.some((x) => semblables(x, q)))
+      .filter((q) => (!c.strategie && !!bloquants.length) || !c.questionsHistorique.some((x) => semblables(x, q)))
+      .filter((q) => !exigee.some((x) => semblables(x, q)))
+      .slice(0, plafondQuestions)];
     if (decouverteFinie && !c.strategie && tour.questions_au_proprietaire.length) {
       await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length }, "refusee_politique", "découverte terminée : validation du profil attendue");
+    } else if (questions.length - exigee.length < tour.questions_au_proprietaire.length) {
+      await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length - (questions.length - exigee.length) }, "refusee_politique", "questions déjà posées (avec ou sans réponse) ou au-delà du plafond");
     }
-    if (questions.length < tour.questions_au_proprietaire.length && c.sansReponse.length) {
-      await decision(tx, "poser_questions", { retirees: tour.questions_au_proprietaire.length - questions.length }, "refusee_politique", "questions déjà posées, sans réponse du propriétaire");
-    }
+    if (exigee.length) await decision(tx, "poser_questions", { question: exigee[0] }, "appliquee", "réponses obligatoires manquantes pour refaire la stratégie");
     // Demande de validation du profil, une seule fois, quand la découverte est finie.
     const [demandee] = await tx`select 1 from mkt.decisions where departement_id = ${dep} and type = 'demander_validation_profil'`;
     let validation = "";
@@ -336,15 +389,12 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     }
     // Deux tours rapprochés (ex. validation du profil et fin d'audit à quelques secondes) voient le même
     // état : le second ne répète pas au propriétaire ce que le premier vient de lui dire.
-    let annonce = sansFaisabiliteContraire(tour.message_proprietaire.trim(), c.strategie?.calculs as { atteignable?: boolean } | undefined);
+    let annonce = sansActionAnnoncee(sansFaisabiliteContraire(tour.message_proprietaire.trim(), c.strategie?.calculs as { atteignable?: boolean } | undefined));
     if (annonce.split(/\s+/).length >= 8) { // un accusé de réception court peut légitimement se répéter
       const [dernier] = await tx`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' and cree_le > now() - interval '15 minutes' order by cree_le desc limit 1`;
       if (dernier && proximite(annonce, String(dernier.contenu)) >= 0.6) annonce = "";
     }
-    const corps = [annonce, rapport, questions.length ? questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", validation].filter(Boolean).join("\n\n");
-    if (corps) {
-      await tx`insert into mkt.messages (departement_id, auteur, auteur_id, contenu) values (${dep}, 'directeur', ${tourId}, ${corps})`;
-    }
+    message = { annonce, rapport, questions, validation };
   });
 
   // ── Missions ──
@@ -355,17 +405,34 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
   aCreer.sort((a, b) => a.depend_de.length - b.depend_de.length);
   for (const m of aCreer) {
     const cle = m.cle.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60);
-    if (existantes.has(cle)) { await decision(sql, "creer_mission", m, "refusee_politique", `mission « ${cle} » déjà lancée`, m.justification); continue; }
+    if (existantes.has(cle)) {
+      const ex = c.missions.find((x) => x.cle === cle);
+      nonFait.push(`« ${m.titre} » : déjà demandée${ex?.statut === "succeeded" ? " et terminée" : ex ? " et en cours" : " à ce tour"}, pas relancée`);
+      await decision(sql, "creer_mission", m, "refusee_politique", `mission « ${cle} » déjà lancée`, m.justification); continue;
+    }
+    // Même travail demandé sous une autre clé (le modèle oublie qu'il l'a déjà fait faire) : pas relancé.
+    const pareille = c.missions.find((x) => x.agent === m.agent && !["failed", "cancelled"].includes(String(x.statut)) && proximite(String(x.titre), m.titre) >= 0.4);
+    if (pareille) {
+      nonFait.push(`« ${m.titre} » : déjà ${pareille.statut === "succeeded" ? "faite" : "en cours"} (« ${pareille.titre} »), pas relancée`);
+      await decision(sql, "creer_mission", m, "refusee_politique", `mission semblable déjà lancée : « ${pareille.titre} » (${pareille.statut})`, m.justification); continue;
+    }
     if (m.agent === "marketing-strategist") { await decision(sql, "creer_mission", m, "refusee_politique", "la stratégie se lance automatiquement après validation du profil et fin de l'audit", m.justification); continue; }
     // Les experts d'exécution (régies, éditorial, analyse) ne se recrutent que par la stratégie validée
     // (moyens choisis par canal) ou par le pilotage : jamais hors stratégie.
     if (["linkedin-ads-expert", "google-ads-expert", "chatgpt-ads-expert", "editorial-manager", "performance-analyst", "copywriter", "lead-generation-expert"].includes(m.agent)) {
+      nonFait.push(`« ${m.titre} » : le ${nomAgent(m.agent)} ne travaille que sur les canaux de la stratégie validée, pas sur demande ponctuelle`);
       await decision(sql, "creer_mission", m, "refusee_politique", "ce spécialiste est recruté automatiquement selon les moyens retenus par la stratégie validée ; pour un nouveau moyen, proposez au propriétaire de modifier la stratégie", m.justification); continue;
     }
     const v = await versionPubliee(m.agent, sql);
-    if (!v) { await decision(sql, "creer_mission", m, "refusee_politique", `agent « ${m.agent} » absent du catalogue`, m.justification); continue; }
+    if (!v) {
+      nonFait.push(`« ${m.titre} » : aucun spécialiste « ${m.agent} » dans l'équipe`);
+      await decision(sql, "creer_mission", m, "refusee_politique", `agent « ${m.agent} » absent du catalogue${m.agent.includes("redaction") ? " ; pour la Rédaction, propose un sujet (sujets_editoriaux)" : ""}`, m.justification); continue;
+    }
     const inconnues = m.depend_de.filter((x) => !existantes.has(x.trim().toLowerCase()));
-    if (inconnues.length) { await decision(sql, "creer_mission", m, "refusee_politique", `dépendance inconnue : ${inconnues.join(", ")}`, m.justification); continue; }
+    if (inconnues.length) {
+      nonFait.push(`« ${m.titre} » : dépend d'un travail qui n'existe pas`);
+      await decision(sql, "creer_mission", m, "refusee_politique", `dépendance inconnue : ${inconnues.join(", ")}`, m.justification); continue;
+    }
     const brief: Brief = { objectif: m.objectif, perimetre: m.perimetre, questions_cles: m.questions_cles, criteres: m.criteres, contexte_entreprise: profil };
     const [aff] = await sql`insert into mkt.affectations (departement_id, agent_version_id, objet, justification)
                             values (${dep}, ${v.id}, ${m.titre}, ${m.justification || null}) returning id`;
@@ -379,6 +446,7 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     existantes.set(cle, id);
     await poster(sql, { id, departement_id: dep }, "directeur", "brief", "brief", { ...brief, justification: m.justification });
     await decision(sql, "creer_mission", { ...m, cle, mission_id: id }, "appliquee", undefined, m.justification);
+    fait.push(`Travail confié au ${v.nom} : « ${m.titre} »`);
   }
 
   // ── Réponses aux questions des agents ──
@@ -401,8 +469,54 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
       const r = await reglerPlafond(sql, dep, p.regie, { courantEur: p.montant_mensuel_eur, motif: p.motif }, directeur);
       await decision(sql, "regler_plafond_pub", p, "appliquee", r, p.motif);
     } catch (e) {
+      nonFait.push(`plafond ${p.regie === "toutes" ? "publicitaire" : p.regie.replace("_", " ")} non modifié : ${(e as Error).message}`);
       await decision(sql, "regler_plafond_pub", p, "refusee_politique", (e as Error).message, p.motif);
     }
+  }
+
+  // ── Sujets commandés par le directeur : proposés au propriétaire (onglet Contenus), comme le calendrier ──
+  for (const [i, s] of (tour.sujets_editoriaux ?? []).entries()) {
+    const titre = sansMarqueur(s.titre ?? "").trim(), elements = (s.elements ?? "").trim();
+    if (!titre) continue;
+    const refuser = async (motif: string, pourLui: string) => { nonFait.push(`sujet « ${titre} » : ${pourLui}`); await decision(sql, "proposer_sujet", { ...s, titre }, "refusee_politique", motif); };
+    const [validee] = await sql`select 1 from mkt.strategies where departement_id = ${dep} and statut = 'validee' limit 1`;
+    if (!validee) { await refuser("aucune stratégie validée", "pas de commande à la Rédaction avant une stratégie validée"); continue; }
+    if (!elements) { await refuser("elements vide : la Rédaction ne lit pas la conversation", "il manque les faits à donner à la Rédaction"); continue; }
+    const defauts = defautsAllegations(`${titre}\n${s.angle}\n${elements}`);
+    if (defauts.length) { await refuser(defauts.join(" ; "), defauts.join(" ; ")); continue; }
+    const existants = await sql`select titre from mkt.commandes_editoriales where departement_id = ${dep} and statut <> 'refusee'`;
+    const proche = existants.find((x) => proximite(String(x.titre), titre) >= 0.5);
+    if (proche) { await refuser(`trop proche de « ${proche.titre} »`, `déjà proposé ou commandé (« ${proche.titre} »)`); continue; }
+    const cx = await connexionRedaction(sql, dep);
+    await sql`insert into mkt.commandes_editoriales (departement_id, connexion_id, cle, semaine, titre, angle, pourquoi, canal, segment, formats, indicateur)
+              values (${dep}, ${cx.id}, ${`bh-dir-${tourId.slice(0, 8)}-${i + 1}`}, 1, ${titre}, ${s.angle || titre}, ${elements},
+                      ${"Rédaction (demande du directeur)"}, ${s.segment || null}, ${[]}, ${"demandes de diagnostic"})`;
+    await decision(sql, "proposer_sujet", { ...s, titre }, "appliquee");
+    fait.push(`Sujet proposé à la Rédaction, à approuver dans l'onglet Contenus : « ${titre} »`);
+  }
+
+  // ── Travaux terminés depuis le dernier tour : dits par le code (les livrables de recherche ne sont pas annoncés ailleurs) ──
+  const termines: string[] = [];
+  for (const e of c.evenements.filter((x) => x.type === "mission_terminee")) {
+    const ch = e.charge as { mission_id: string; titre: string; agent: string; accepte: boolean };
+    if (!["market-researcher", "business-analyst", "competitor-analyst"].includes(ch.agent)) continue;
+    const [l] = await sql`select contenu->>'resume' as resume, revue from mkt.livrables where mission_id = ${ch.mission_id} order by version desc limit 1`;
+    const revue = (l?.revue ?? {}) as { synthese?: string; a_corriger?: string[] };
+    const essentiel = phrases(revue.synthese || l?.resume || "", 320);
+    termines.push(ch.accepte
+      ? `« ${ch.titre} » (${nomAgent(ch.agent)}) : terminé et validé.${essentiel ? ` ${essentiel}` : ""}`
+      : `« ${ch.titre} » (${nomAgent(ch.agent)}) : terminé, mais la relecture ne l'a pas validé${revue.a_corriger?.[0] ? ` (${phrases(revue.a_corriger[0], 200)})` : ""} : à prendre avec prudence.${essentiel ? ` Ce qui en ressort : ${essentiel}` : ""}`);
+  }
+
+  // ── Message au propriétaire ──
+  if (message) {
+    const m = message as { annonce: string; rapport: string; questions: string[]; validation: string };
+    const bloc = (titre: string, l: string[]) => (l.length ? `${titre}\n${l.map((x) => `- ${x}`).join("\n")}` : "");
+    // La Rédaction « missionnée » à tort alors que le sujet lui est bien proposé : rien à signaler au propriétaire.
+    if (fait.some((x) => x.startsWith("Sujet proposé"))) nonFait.splice(0, nonFait.length, ...nonFait.filter((x) => !/aucun spécialiste « [^»]*r[ée]dac/i.test(x)));
+    const corps = [m.annonce, m.rapport, bloc("Terminé :", termines), bloc("Fait :", fait), bloc("Pas fait :", nonFait),
+      m.questions.length ? m.questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "", m.validation].filter(Boolean).join("\n\n");
+    if (corps) await sql`insert into mkt.messages (departement_id, auteur, auteur_id, contenu) values (${dep}, 'directeur', ${tourId}, ${corps})`;
   }
 
   // ── Statut de la direction ──

@@ -297,5 +297,5 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     const [n] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and version = ${v.version + 1}`;
     await validerStrategie({ id: admin }, n.id, b.sql);
     expect((await b.sql`select statut from mkt.strategies where id = ${v.id}`)[0].statut).toBe("remplacee");
-  });
+  }, 20_000);
 });

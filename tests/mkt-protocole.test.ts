@@ -279,6 +279,70 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
       expect(n[0].n, t).toBe(0);
     }
   });
+
+  it("stratégie établie : une question au plus, jamais une déjà posée ; ce qui est fait, refusé ou terminé est écrit par le code ; sujet proposé à la Rédaction", async () => {
+    await viderFile();
+    await b.sql`insert into mkt.strategies (departement_id, version, statut, contenu, calculs, budget_mensuel_cents)
+                values (${dep}, 1, 'validee', '{}', '{"atteignable": true}', 50000)`;
+    // Découverte faite : les six réponses obligatoires sont dans le profil.
+    await b.sql`update mkt.profils set clients_actuels = '{"texte":"Un client, Solimut, connu du propriétaire"}', reseau = '{"texte":"Mutuelles"}',
+                valeur_client = '{"texte":"7 000 € par an"}', marge = '{"texte":"80 %"}', capacite_production = '{"texte":"10 clients par mois"}',
+                frein_achat = '{"texte":"Nouveauté du sujet"}' where departement_id = ${dep}`;
+    await b.sql`insert into mkt.messages (departement_id, auteur, contenu) values (${dep}, 'directeur', ${"Point.\n\n1. Quel volume de prospection par semaine souhaitez-vous ?"})`;
+    await b.sql`insert into mkt.messages (departement_id, auteur, contenu) values (${dep}, 'proprietaire', 'Je te laisse définir le volume.')`;
+    const [m] = await b.sql`insert into mkt.missions (departement_id, type, titre, cle, statut, cree_par_type, contexte) values (${dep}, 'agent', 'Plan de test Google Ads', 'plan-google', 'succeeded', 'directeur', '{"agent_slug": "market-researcher"}') returning id`;
+    await b.sql`insert into mkt.livrables (departement_id, mission_id, version, contenu, statut, revue)
+                values (${dep}, ${m.id}, 1, ${b.sql.json({ resume: "Résumé." })}, 'renvoye',
+                        ${b.sql.json({ synthese: "La demande sur Google est quasi nulle pour ces termes. LinkedIn est plus prometteur.", a_corriger: ["Le coût par lead n'est pas chiffré."] })})`;
+    tours.push(tourVide({
+      message_proprietaire: "J'ai décidé 20 comptes par semaine. Je lance l'étude de cas avec la Rédaction.",
+      questions_au_proprietaire: ["Quel volume de prospection hebdomadaire vous conviendrait ?", "Préférez-vous un PDF détaillé ou des visuels courts pour l'étude de cas ?", "Participez-vous à des salons professionnels ?"],
+      missions: [
+        { cle: "etude-cas", agent: "redaction", titre: "Étude de cas", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "" },
+        { cle: "messages", agent: "copywriter", titre: "Messages étude de cas", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "" },
+        { cle: "plan-google-bis", agent: "market-researcher", titre: "Plan de test Google Ads (intention)", objectif: "o", perimetre: "p", questions_cles: [], criteres: [], depend_de: [], justification: "" },
+      ],
+      sujets_editoriaux: [
+        { titre: "Étude de cas : une mutuelle nationale", angle: "Zéro erreur de prix", elements: "Réponses exactes : 49 % avec le site seul, 71 % avec Isoligne (octobre 2026). Ne pas nommer le client.", segment: "assureurs" },
+        { titre: "Nous garantissons vos réponses", angle: "a", elements: "x", segment: "" },
+      ],
+    }));
+    await signaler(dep, "mission_terminee", { mission_id: m.id, titre: "Plan de test Google Ads", agent: "market-researcher", accepte: false }, b.sql);
+    await traiter("w", b.sql);
+
+    const [msg] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
+    const t = String(msg.contenu);
+    // L'action racontée par le modèle est retirée : le code dit ce qui a été fait.
+    expect(t).toMatch(/^J'ai décidé 20 comptes par semaine\.\n\n/);
+    expect(t).not.toMatch(/Je lance/);
+    expect(t).toMatch(/« Plan de test Google Ads \(intention\) » : déjà faite \(« Plan de test Google Ads »\), pas relancée/);
+    expect(t).toMatch(/Terminé :\n- « Plan de test Google Ads » \(Market Researcher\) : terminé, mais la relecture ne l'a pas validé \(Le coût par lead n'est pas chiffré\.\).*Google est quasi nulle/);
+    expect(t).toMatch(/Fait :\n- Sujet proposé à la Rédaction, à approuver dans l'onglet Contenus : « Étude de cas : une mutuelle nationale »/);
+    expect(t).not.toMatch(/aucun spécialiste « redaction »/); // le sujet est bien proposé à la Rédaction
+    expect(t).toMatch(/« Messages étude de cas » : le Copywriter ne travaille que sur les canaux de la stratégie validée/);
+    expect(t).toMatch(/sujet « Nous garantissons vos réponses » : promesse de résultat/);
+    // Une seule question, nouvelle : celle sur le volume (déjà posée et répondue) est retirée.
+    expect(t.split("\n").filter((l) => /^\d+\.\s/.test(l))).toEqual(["1. Préférez-vous un PDF détaillé ou des visuels courts pour l'étude de cas ?"]);
+    const sujets = await b.sql`select titre, statut, pourquoi, mission_id from mkt.commandes_editoriales where departement_id = ${dep}`;
+    expect(sujets).toEqual([{ titre: "Étude de cas : une mutuelle nationale", statut: "proposee", pourquoi: expect.stringMatching(/71 %.*Ne pas nommer/), mission_id: null }]);
+  });
+
+  it("stratégie à refaire et réponse obligatoire manquante : la question est posée par le code, une fois tant qu'elle attend", async () => {
+    await viderFile();
+    await b.sql`update mkt.profils set marge = '{}' where departement_id = ${dep}`;
+    await b.sql`insert into mkt.messages (departement_id, auteur, contenu) values (${dep}, 'proprietaire', 'Et pour la suite ?')`;
+    tours.push(tourVide({ message_proprietaire: "Je prépare la suite.", questions_au_proprietaire: ["Avez-vous un budget pour un salon professionnel ?", "Souhaitez-vous des visuels animés ?"] }));
+    tours.push(tourVide({ message_proprietaire: "Toujours en attente de vos éléments.", questions_au_proprietaire: [] }));
+    await signaler(dep, "message_proprietaire", {}, b.sql); await traiter("w", b.sql);
+    const [m1] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
+    expect(String(m1.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l))).toEqual([
+      "1. Pour refaire la stratégie, il me manque encore la marge. Pouvez-vous me répondre ? Une estimation suffit.",
+      "2. Avez-vous un budget pour un salon professionnel ?",
+    ]);
+    await signaler(dep, "mission_terminee", {}, b.sql); await traiter("w", b.sql);
+    const [m2] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
+    expect(m2.contenu).toBe("Toujours en attente de vos éléments.");
+  });
 });
 
 describe("références internes retirées des textes montrés au propriétaire", async () => {
