@@ -348,8 +348,10 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
   if (actif) return null;
   const [auditEnCours] = await sql`select 1 from mkt.missions where departement_id = ${dep} and type = 'agent' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (auditEnCours) return null;
-  const [derniere] = await sql`select version, statut, commentaire_proprietaire from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;
-  if (derniere && ["proposee", "validee", "refusee", "non_aboutie"].includes(derniere.statut)) return null;
+  const [derniere] = await sql`select id, version, statut, commentaire_proprietaire from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;
+  // Une stratégie validée n'est refaite que si le propriétaire l'a demandé ; elle reste en vigueur d'ici là.
+  const revision = derniere?.statut === "validee" && (await revisionDemandee(sql, derniere.id));
+  if (derniere && ["proposee", "validee", "refusee", "non_aboutie"].includes(derniere.statut) && !revision) return null;
   // Une stratégie dont le livrable a été jugé insuffisant est relancée une fois, pas indéfiniment.
   const essais = await sql`select l.statut from mkt.missions m join mkt.livrables l on l.mission_id = m.id
                            where m.departement_id = ${dep} and m.contexte->>'agent_slug' = 'marketing-strategist'
@@ -397,6 +399,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
       `MOYENS À DISPOSITION DE L'ÉQUIPE (identifiants à reprendre dans « moyens ») :\n${texteMoyens(moyens)}`,
       await texteApprentissages(sql, dep),
       derniere?.statut === "modifications_demandees" && derniere.commentaire_proprietaire ? `DEMANDE DU PROPRIÉTAIRE sur la version ${derniere.version} : ${derniere.commentaire_proprietaire}` : "",
+      revision ? `DEMANDE DU PROPRIÉTAIRE : refaire la stratégie validée v${derniere.version}, qui reste en vigueur jusqu'à ce qu'il valide la tienne. Sa demande : ${derniere.commentaire_proprietaire ?? ""}\nRepars de la situation d'aujourd'hui (date, échéance, résultats réels, réponses du profil) : ne recopie ni les hypothèses ni le planning de la v${derniere.version}.` : "",
       derniere?.statut === "a_reexaminer" ? `RÉEXAMEN DE LA VERSION ${derniere.version} (décidé par le directeur) : elle retenait une régie payante sans mesure de la demande. Mesure chaque régie payante envisagée (volumes_recherche, audience_linkedin), juge-la dans « validation_canaux_payants », écarte celles qui ne touchent pas les acheteurs, et refais l'entonnoir et les canaux sur ces chiffres.` : "",
       ...audits.map((a) => annexe(a.cle, a.contenu)),
     ].filter(Boolean).join("\n\n"),
@@ -504,6 +507,31 @@ export async function demanderModifications(user: Pick<SessionUser, "id">, id: s
     await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "strategie.modifications_demandees", cibleType: "strategie", cibleId: id, metadonnees: { version: s.version, commentaire } });
   });
   await signaler(dep, "strategie_modifications", { strategie_id: id, commentaire: commentaire.trim() }, sql);
+}
+
+/** Le propriétaire a demandé une nouvelle version de cette stratégie validée (journal). */
+export async function revisionDemandee(sql: Sql | postgres.TransactionSql, strategieId: string): Promise<boolean> {
+  const [r] = await sql`select 1 from mkt.audit where action = 'strategie.revision_demandee' and cible_type = 'strategie' and cible_id = ${strategieId}::text limit 1`;
+  return !!r;
+}
+
+/**
+ * Nouvelle version demandée sur la stratégie validée (objectif, échéance ou situation qui ont changé).
+ * La version validée reste la référence (plafonds, équipe) jusqu'à ce que le propriétaire valide la suivante ;
+ * le directeur pose d'abord les questions de découverte qui manquent, puis le stratège la rédige.
+ */
+export async function revoirStrategie(user: Pick<SessionUser, "id">, id: string, commentaire: string, sql: Sql = sysSql()): Promise<void> {
+  if (!commentaire.trim()) throw new ErreurMetier("dites ce qui doit changer");
+  let dep = "";
+  await sql.begin(async (tx) => {
+    const s = await strategieDecidable(tx, user.id, id, ["validee"]);
+    dep = s.departement_id;
+    const [plusRecente] = await tx`select version from mkt.strategies where departement_id = ${dep} and version > ${s.version} limit 1`;
+    if (plusRecente) throw new ErreurMetier(`une version plus récente existe déjà (v${plusRecente.version})`);
+    await tx`update mkt.strategies set commentaire_proprietaire = ${commentaire.trim()} where id = ${id}`;
+    await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "strategie.revision_demandee", cibleType: "strategie", cibleId: id, metadonnees: { version: s.version, commentaire: commentaire.trim() } });
+  });
+  await signaler(dep, "strategie_modifications", { strategie_id: id, commentaire: commentaire.trim(), validee_reste_en_vigueur: true }, sql);
 }
 
 export async function refuserStrategie(user: Pick<SessionUser, "id">, id: string, motif: string, sql: Sql = sysSql()): Promise<void> {

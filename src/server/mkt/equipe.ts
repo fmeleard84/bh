@@ -1,4 +1,5 @@
 import { annoncerEquipe } from "./annonces";
+import { defautsAllegations } from "../flux/allegations";
 import { sansSalutation } from "../flux/f6-sequencer";
 import type postgres from "postgres";
 import { sysSql } from "../db";
@@ -176,6 +177,7 @@ export function controlerContenus(l: Livrable, corpus: string): string[] {
     if (mots < (annonce ? 6 : 25)) problemes.push(`Contenu « ${c.titre || c.canal} » : texte incomplet (${mots} mots). Écris le message en entier, en une seule chaîne, sans retours à la ligne répétés.`);
     const inconnus = chiffres(`${c.titre} ${c.texte}`).filter((x) => !connus.has(x));
     if (inconnus.length) problemes.push(`Contenu « ${c.titre || c.canal} » : chiffre(s) absent(s) des sources (${[...new Set(inconnus)].join(", ")}). Retire-les ou cite un chiffre des sources.`);
+    for (const d of defautsAllegations(`${c.titre ?? ""}\n${c.texte ?? ""}`)) problemes.push(`Contenu « ${c.titre || c.canal} » : ${d}.`);
   }
   return problemes;
 }

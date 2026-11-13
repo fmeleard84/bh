@@ -12,7 +12,7 @@ import { controlerMoyens, specialistesDesMoyens } from "../src/server/mkt/moyens
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { envoyerMessage, validerProfil } from "../src/server/mkt/conversation";
 import { signaler } from "../src/server/mkt/evenements";
-import { calculerEntonnoir, controlerDiagnostic, faisabiliteCalculee, lireEcheance, demanderModifications, montantMensuel, reserverBudget, validerStrategie, type DonneesStrategie } from "../src/server/mkt/strategie";
+import { calculerEntonnoir, controlerDiagnostic, faisabiliteCalculee, lireEcheance, demanderModifications, montantMensuel, reserverBudget, revoirStrategie, validerStrategie, type DonneesStrategie } from "../src/server/mkt/strategie";
 import "../src/server/mkt/executeurs";
 
 const strategie = (o: Partial<DonneesStrategie> = {}, e: Partial<DonneesStrategie["entonnoir"]> = {}): DonneesStrategie => ({
@@ -271,5 +271,31 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     await b.sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal: "LinkedIn", montantCents: 15000, approbationId: dp.id, reference: "c1", simulation: true }));
     await expect(b.sql.begin((tx) => reserverBudget(tx, { departementId: dep, canal: "LinkedIn", montantCents: 6000, approbationId: dp.id, reference: "c2", simulation: true }))).rejects.toThrow(/plafond du canal LinkedIn dépassé/);
     expect(sa).toBeDefined();
+  });
+
+  it("une stratégie validée peut être refaite à la demande : elle reste en vigueur jusqu'à la validation de la suivante", async () => {
+    await vider();
+    const [v] = await b.sql`select id, version from mkt.strategies where departement_id = ${dep} and statut = 'validee'`;
+    const avant = (await b.sql`select count(*)::int as n from mkt.strategies where departement_id = ${dep}`)[0].n;
+    // Sans demande, rien ne bouge.
+    await signaler(dep, "routine", {}, b.sql);
+    await vider();
+    expect((await b.sql`select count(*)::int as n from mkt.strategies where departement_id = ${dep}`)[0].n).toBe(avant);
+    await expect(revoirStrategie({ id: admin }, v.id, "  ", b.sql)).rejects.toThrow(/ce qui doit changer/);
+    await revoirStrategie({ id: admin }, v.id, "Objectif : 5 clients d'ici fin février 2027.", b.sql);
+    await vider();
+    const [m] = await b.sql`select brief from mkt.missions where departement_id = ${dep} and cle = ${`strategie-v${v.version + 1}-1`}`;
+    expect(m.brief.annexes).toMatch(/refaire la stratégie validée v\d.*fin février 2027/s);
+    const versions = await b.sql`select version, statut from mkt.strategies where departement_id = ${dep} and version >= ${v.version} order by version`;
+    expect(versions).toEqual([{ version: v.version, statut: "validee" }, { version: v.version + 1, statut: "proposee" }]);
+    // La validée garde ses plafonds tant que la nouvelle n'est pas validée.
+    expect((await b.sql`select count(*)::int as n from mkt.budget_mouvements where departement_id = ${dep} and type = 'allocation'`)[0].n).toBeGreaterThan(0);
+    await expect(revoirStrategie({ id: admin }, v.id, "encore", b.sql)).rejects.toThrow(/plus récente/);
+    // Une seule nouvelle version : pas de relance en boucle.
+    await vider();
+    expect((await b.sql`select count(*)::int as n from mkt.strategies where departement_id = ${dep}`)[0].n).toBe(avant + 1);
+    const [n] = await b.sql`select id from mkt.strategies where departement_id = ${dep} and version = ${v.version + 1}`;
+    await validerStrategie({ id: admin }, n.id, b.sql);
+    expect((await b.sql`select statut from mkt.strategies where id = ${v.id}`)[0].statut).toBe("remplacee");
   });
 });

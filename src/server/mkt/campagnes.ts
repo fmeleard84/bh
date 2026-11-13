@@ -1,3 +1,4 @@
+import { defautsAllegations } from "../flux/allegations";
 import type postgres from "postgres";
 import { sysSql } from "../db";
 import { synchroniserRedaction } from "./redaction";
@@ -49,6 +50,9 @@ export function controlerPlan(l: Livrable, plafondMensuelEur: number | null, idP
   let mensuel = 0;
   for (const c of plans) {
     for (const e of P.valider(c)) problemes.push(`Campagne « ${c.nom || "?"} » refusée par ${P.nom} : ${e}.`);
+    for (const cr of c.creations ?? []) {
+      for (const d of defautsAllegations(Object.values(cr).flat().filter((v) => typeof v === "string").join("\n"))) problemes.push(`Campagne « ${c.nom || "?"} », annonce « ${String(cr.titre ?? cr.texte ?? "").slice(0, 40)} » : ${d}.`);
+    }
     mensuel += c.budget_quotidien_eur * Math.min(c.duree_jours, 30);
   }
   if (plafondMensuelEur !== null && mensuel > plafondMensuelEur * 1.001) {

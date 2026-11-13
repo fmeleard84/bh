@@ -6,6 +6,25 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { deciderStrategieAction, type EtatFormulaire } from "@/app/(app)/mkt-actions";
 
+/** Stratégie validée : le propriétaire demande une nouvelle version (elle reste en vigueur d'ici là). */
+export function RevoirStrategie({ strategieId }: { strategieId: string }) {
+  const [etat, action, enCours] = useActionState<EtatFormulaire, FormData>(deciderStrategieAction, {});
+  const [ouvert, setOuvert] = useState(false);
+  if (!ouvert) return <Button type="button" variant="secondary" onClick={() => setOuvert(true)}><PencilLine /> Demander une nouvelle version</Button>;
+  return (
+    <form action={action} className="space-y-3">
+      <input type="hidden" name="strategie" value={strategieId} />
+      <Textarea name="commentaire" rows={3} autoFocus required placeholder="Ce qui a changé ou ce qu'il faut revoir : objectif, échéance, budget, cible, canaux…" />
+      <div className="flex flex-wrap gap-2">
+        <Button name="decision" value="revoir" disabled={enCours}>{enCours ? <Loader2 className="animate-spin" /> : <PencilLine />} Envoyer la demande</Button>
+        <Button type="button" variant="ghost" onClick={() => setOuvert(false)}>Annuler</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Cette version reste en vigueur jusqu'à ce que vous validiez la nouvelle. Le directeur vous posera d'abord les questions qui lui manquent.</p>
+      {etat.erreur && <p className="text-sm text-danger">{etat.erreur}</p>}
+    </form>
+  );
+}
+
 /** Les trois décisions du propriétaire sur une stratégie proposée ; seulement les modifications sur une stratégie non aboutie. */
 export function DecisionStrategie({ strategieId, budget, modificationsSeules = false }: { strategieId: string; budget: string; modificationsSeules?: boolean }) {
   const [etat, action, enCours] = useActionState<EtatFormulaire, FormData>(deciderStrategieAction, {});

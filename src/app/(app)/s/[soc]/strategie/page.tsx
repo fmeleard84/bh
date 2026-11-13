@@ -8,7 +8,7 @@ import type { DonneesStrategie, Entonnoir } from "@/server/mkt/strategie";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EtatVide } from "@/components/ui/etat-vide";
-import { DecisionStrategie } from "@/components/mkt/decision-strategie";
+import { DecisionStrategie, RevoirStrategie } from "@/components/mkt/decision-strategie";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 import { CanauxPayants, type MesureAffichee } from "@/components/mkt/canaux-payants";
 import type { ValidationCanal } from "@/server/mkt/controles-mesures";
@@ -76,7 +76,9 @@ export default async function StrategiePage({ params, searchParams }: { params: 
 
   // Entre la demande et le lancement du stratège, le directeur travaille : l'écran le dit, et dit aussi si rien n'a démarré.
   const derniere = versions[0];
-  const demandeNonLancee = !enCours && derniere?.statut === "modifications_demandees";
+  // Nouvelle version demandée sur la stratégie validée : le commentaire du propriétaire n'est posé que par cette demande.
+  const revisionDemandee = derniere?.statut === "validee" && !!derniere.commentaire_proprietaire;
+  const demandeNonLancee = !enCours && (derniere?.statut === "modifications_demandees" || revisionDemandee);
   const demandeRecente = demandeNonLancee && !!derniere.decidee_le && Date.now() - new Date(derniere.decidee_le).getTime() < 2 * 60_000;
   // Seulement s'il existe une demande non encore traitée : un tour de routine du directeur n'en est pas une.
   const relanceEnCours = demandeNonLancee && (tourEnCours || demandeRecente);
@@ -111,7 +113,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       )}
       {enCours && (
         <Link href={`/s/${soc}/missions/${enCours.id}`} className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
-          <Loader2 size={15} className="animate-spin text-primary" /> Le Marketing Strategist rédige une nouvelle version{s.statut === "modifications_demandees" ? " suite à votre demande" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}. Comptez quelques minutes, jusqu'à une dizaine s'il doit la reprendre. Vous n'avez rien à faire, cette page se met à jour seule. <span className="text-primary">Voir le détail</span>
+          <Loader2 size={15} className="animate-spin text-primary" /> Le Marketing Strategist rédige une nouvelle version{s.statut === "modifications_demandees" ? " suite à votre demande" : s.statut === "validee" ? " à votre demande ; la version validée reste en vigueur d'ici là" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}. Comptez quelques minutes, jusqu'à une dizaine s'il doit la reprendre. Vous n'avez rien à faire, cette page se met à jour seule. <span className="text-primary">Voir le détail</span>
         </Link>
       )}
       {!enCours && relanceEnCours && (
@@ -121,7 +123,9 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       )}
       {relanceBloquee && (
         <Link href={`/s/${soc}/direction`} className="flex items-center gap-2 rounded-lg border border-warning/50 px-4 py-3 text-sm">
-          <AlertTriangle size={15} className="text-warning" /> Rien ne tourne pour l'instant : votre demande n'a pas relancé la rédaction. Voyez la conversation avec le directeur.
+          <AlertTriangle size={15} className="text-warning" /> {revisionDemandee
+            ? "Nouvelle version demandée. Avant de la faire rédiger, le directeur a besoin de vos réponses : répondez-lui dans la conversation."
+            : "Rien ne tourne pour l'instant : votre demande n'a pas relancé la rédaction. Voyez la conversation avec le directeur."}
         </Link>
       )}
 
@@ -129,6 +133,12 @@ export default async function StrategiePage({ params, searchParams }: { params: 
         <Card className="border-warning/50 shadow-[0_0_30px_var(--c-warning-soft)]">
           <CardHeader><CardTitle>Votre décision</CardTitle><CardDescription>{c.resume}</CardDescription></CardHeader>
           <CardContent><DecisionStrategie strategieId={s.id} budget={eur(c.budget_mensuel_total_eur)} /></CardContent>
+        </Card>
+      )}
+      {s.statut === "validee" && s.id === derniere?.id && gerer && !revisionDemandee && (
+        <Card>
+          <CardHeader><CardTitle>Refaire la stratégie</CardTitle><CardDescription>Objectif, échéance ou situation ont changé ? Demandez une nouvelle version : celle-ci reste en vigueur jusqu'à ce que vous validiez la suivante.</CardDescription></CardHeader>
+          <CardContent><RevoirStrategie strategieId={s.id} /></CardContent>
         </Card>
       )}
       {s.statut === "non_aboutie" && (
@@ -150,7 +160,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
           </CardContent>
         </Card>
       )}
-      {s.commentaire_proprietaire && <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm"><span className="text-muted-foreground">Votre commentaire : </span>{s.commentaire_proprietaire}</p>}
+      {s.commentaire_proprietaire && <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm"><span className="text-muted-foreground">{s.statut === "validee" ? "Nouvelle version demandée : " : "Votre commentaire : "}</span>{s.commentaire_proprietaire}</p>}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

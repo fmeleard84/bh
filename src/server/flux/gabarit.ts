@@ -1,4 +1,5 @@
 import { normaliser } from "../texte";
+import { defautsAllegations } from "./allegations";
 
 /**
  * Contrôle de gabarit (cahier §5), appliqué par le code et jamais confié au
@@ -49,6 +50,7 @@ export function controler(
   const inventes = [...`${msg.objet ?? ""} ${msg.corps}`.matchAll(/\d+/g)].map((m) => m[0]).filter((n) => !autorises.has(n));
   if (inventes.length) defauts.push(`chiffre(s) sans preuve : ${[...new Set(inventes)].join(", ")}`);
   if (msg.objet !== undefined && /^\s*(re|tr|fwd?)\s*:/i.test(msg.objet)) defauts.push("objet qui imite une réponse ou un transfert");
+  defauts.push(...defautsAllegations(`${msg.objet ?? ""}\n${msg.corps}`));
 
   if (etape === "j0") {
     if (liens.length) defauts.push("lien au premier message");

@@ -7,7 +7,7 @@ import { sysSql } from "@/server/db";
 import { creerDepartement, ErreurDroit, ErreurMetier, peutGerer, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
-import { demanderModifications, refuserStrategie, validerStrategie } from "@/server/mkt/strategie";
+import { demanderModifications, refuserStrategie, revoirStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
 import { approuverCampagne, arreterCampagne, basculerEnReel, refuserCampagne } from "@/server/mkt/campagnes";
 import { plafonds, PORTEES, reglerPlafond } from "@/server/mkt/plafonds-pub";
@@ -100,6 +100,7 @@ export async function deciderStrategieAction(_: EtatFormulaire, f: FormData): Pr
     if (d === "valider") await validerStrategie(user, id);
     else if (d === "modifier") await demanderModifications(user, id, texte(f, "commentaire"));
     else if (d === "refuser") await refuserStrategie(user, id, texte(f, "commentaire"));
+    else if (d === "revoir") await revoirStrategie(user, id, texte(f, "commentaire"));
     else return { erreur: "décision inconnue" };
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
