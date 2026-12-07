@@ -83,9 +83,13 @@ export async function rapportHebdo(ligne: string, maintenant = new Date()) {
       utilisateur: `Ligne : ${l.nom}\nChiffres (7 derniers jours, statuts = état actuel) : ${brut}\nAlertes : ${alertes.join(" ") || "aucune"}`,
       schema: { type: "object", additionalProperties: false, required: ["resume"], properties: { resume: { type: "string", maxLength: 1200 } } },
       maxTokens: 700,
+      rappel: "6 à 10 lignes au plus. Uniquement les chiffres fournis.",
+      relecture: "lot",
     });
     const autorises = new Set([...brut.matchAll(/\d+/g)].map((m) => m[0]));
-    const invente = [...data.resume.matchAll(/\d+/g)].map((m) => m[0]).some((n) => !autorises.has(n) && !/^(1|2|7|100)$/.test(n) && !data.resume.includes(`${n} %`));
+    // « 2 400 » (séparateur de milliers à la française, que Qwen emploie) est le nombre 2400.
+    const resumeChiffres = data.resume.replace(/(\d)[\s\u00a0\u202f](?=\d{3}(?!\d))/g, "$1");
+    const invente = [...resumeChiffres.matchAll(/\d+/g)].map((m) => m[0]).some((n) => !autorises.has(n) && !/^(1|2|7|100)$/.test(n) && !data.resume.includes(`${n} %`));
     if (!invente) resume = data.resume;
   } catch {
     /* Trooper indisponible : le résumé sans IA suffit */

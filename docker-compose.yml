@@ -79,7 +79,7 @@ services:
     env_file: .env
     environment: *runtime_env
     depends_on: [db, redis]
-    mem_limit: 768m
+    mem_limit: 2g # dictionnaire français du contrôle de langue (≈ 470 Mo)
     networks: [internal, traefik_proxy]
 
 networks:

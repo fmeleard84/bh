@@ -13,7 +13,37 @@ import { evenement } from "./runs";
  *
  * Garde-fous côté code : un critère ou un constat qui cite un fait inexistant
  * est retiré ; la classe décide de l'écart et du re-routage, pas le modèle.
+ *
+ * Confiance de la classe : le service decide de Trooper (probabilités du modèle) relit les
+ * mêmes faits. S'il est en désaccord, ou sûr à moins de 0,7, le compte n'est pas écarté
+ * automatiquement : il reste « enrichi », la classe est marquée « à vérifier ».
  */
+export const SEUIL_CONFIANCE_CLASSE = 0.7;
+
+/** Classe et confiance données par /v1/decide ; null si le service ne répond pas. */
+export async function confianceClasse(contexte: string, definitions: Record<string, string>, classes: string[]): Promise<{ classe: string; confiance: number } | null> {
+  const base = (process.env.TROOPER_LLM_URL ?? "http://172.18.0.1:17138/v1").replace(/\/v1$/, "");
+  try {
+    const res = await fetch(`${base}/v1/decide`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        context: contexte.slice(0, 12000),
+        system: ["Tu classes une société d'après ce qu'elle FAIT réellement, selon les faits relevés sur son site. Classes :",
+          ...Object.entries(definitions).map(([k, v]) => `${k} : ${v}`),
+          "autre : aucune de ces classes, ou faits insuffisants pour trancher."].join("\n"),
+        questions: [{ id: "classe", kind: "choice", question: "Classe d'activité de la société ?", choices: classes }],
+        priority: 5,
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) return null;
+    const a = ((await res.json()) as { answers: { classe: { value: string; confidence?: number } } }).answers.classe;
+    return { classe: a.value, confiance: a.confidence ?? 0 };
+  } catch {
+    return null;
+  }
+}
 /** Mots-indices de la ligne (« oeno* » : toute fin de mot) → expression ; liste vide : aucune exigence. */
 export function indices(mots: string[]): RegExp | null {
   const motifs = mots.map((m) => normaliser(m.replace(/\*$/, "")) + (m.endsWith("*") ? "\\w*" : "")).filter((m) => m && m !== "\\w*");
@@ -55,9 +85,12 @@ export async function scorer(siren: string, ligneCode: string) {
   // ─── Signal : le Qualificateur, seulement s'il a des faits à lire ───────
   let sortie: Sortie = { classe_activite: "autre", criteres: [], constats: [], raisons: ["aucun fait relevé sur un site prouvé"] };
   let moteur = "regles";
+  let controleClasse: { decide: string; confiance: number; sure: boolean } | null = null;
   let constats: { texte: string; preuve_url: string; signal_id: number }[] = [];
   if (signaux.length) {
     const numero = new Map(signaux.map((s, i) => [i + 1, s]));
+    const lignesFaits = [...numero].map(([n, s]) => `[${n}] ${s.type} : ${s.valeur}${s.valeur_num != null ? ` (${s.valeur_num})` : ""} — « ${s.extrait} »`);
+    const verif = confianceClasse([`Société : ${e.nom}, ${e.commune}.`, "Faits :", ...lignesFaits].join("\n"), definitions, classes);
     const r = await json<Sortie>({
       systeme: await prompt("qualificateur"),
       utilisateur: [
@@ -67,7 +100,7 @@ export async function scorer(siren: string, ligneCode: string) {
         "- autre : aucune de ces classes, ou faits insuffisants pour trancher.",
         `Société : ${e.nom}, ${e.commune}.`,
         "", "Faits :",
-        ...[...numero].map(([n, s]) => `[${n}] ${s.type} : ${s.valeur}${s.valeur_num != null ? ` (${s.valeur_num})` : ""} — « ${s.extrait} »`),
+        ...lignesFaits,
         "", "Grille (dans l'ordre) :",
         ...grille.map((g, i) => `${i + 1}. ${g.critere}`),
       ].join("\n"),
@@ -88,6 +121,9 @@ export async function scorer(siren: string, ligneCode: string) {
     });
     sortie = r.data;
     sortie.raisons = sortie.raisons.map(sansRenvois);
+    const v = await verif;
+    controleClasse = v ? { decide: v.classe, confiance: Math.round(v.confiance * 100) / 100,
+                          sure: v.classe === sortie.classe_activite && v.confiance >= SEUIL_CONFIANCE_CLASSE } : null;
     moteur = `llm:${r.modele}`;
     // Un critère sans fait existant n'est pas établi ; un constat sans fait existant est retiré.
     sortie.criteres = sortie.criteres.map((c) => ({ vrai: c.vrai && c.faits.some((n) => numero.has(n)), faits: c.faits.filter((n) => numero.has(n)) }));
@@ -98,7 +134,8 @@ export async function scorer(siren: string, ligneCode: string) {
   const scoreSignal = Math.min(100, grille.reduce((s, g, i) => s + (sortie.criteres[i]?.vrai ? g.points : 0), 0));
   const retenue = (l.classes_retenues as string[]).includes(sortie.classe_activite);
   const scoreTotal = retenue ? Math.round(0.25 * scoreFit + 0.75 * scoreSignal) : 0;
-  const raisons = { fit, classe: sortie.raisons, criteres: grille.map((g, i) => ({ ...g, vrai: !!sortie.criteres[i]?.vrai })) };
+  const raisons = { fit, classe: sortie.raisons, criteres: grille.map((g, i) => ({ ...g, vrai: !!sortie.criteres[i]?.vrai })),
+                    ...(controleClasse ? { confiance_classe: controleClasse } : {}) };
 
   await sql`insert into hub.scores (siren, ligne_code, version_grille, score_fit, score_signal, score_total, classe_activite, raisons, constats, moteur)
             values (${siren}, ${ligneCode}, ${l.grille_version}, ${scoreFit}, ${scoreSignal}, ${scoreTotal}, ${sortie.classe_activite},
@@ -113,7 +150,11 @@ export async function scorer(siren: string, ligneCode: string) {
   let rerouter: string | null = null;
   // Sans site, un profil LinkedIn trop pauvre donne « autre » faute d'information : ce n'est pas un motif d'écart.
   const ecartable = e.site_verifie || sortie.classe_activite !== "autre";
-  if (signaux.length && !retenue && ecartable) {
+  // Un écart repose sur la classe : sans accord sûr des deux lectures, l'humain tranche.
+  const classeSure = controleClasse?.sure ?? true;
+  if (signaux.length && !retenue && ecartable && !classeSure) {
+    motif = `classe ${sortie.classe_activite} à vérifier (decide : ${controleClasse!.decide}, confiance ${controleClasse!.confiance})`;
+  } else if (signaux.length && !retenue && ecartable) {
     statut = "ecarte";
     motif = `classe ${sortie.classe_activite}`;
     const [autre] = await sql`select code from hub.lignes where ${sortie.classe_activite} = any(classes_retenues) and code <> ${ligneCode} limit 1`;
@@ -121,7 +162,10 @@ export async function scorer(siren: string, ligneCode: string) {
   } else if (e.site_verifie) {
     const contactVerifie = contacts.some((c) => c.email_statut === "valide" || c.telephone_mobile || c.linkedin_url);
     const complete = contactVerifie && constats.length >= 3;
-    if (complete && scoreTotal >= l.seuil_score) statut = "qualifie";
+    // Classe retenue mais decide la place hors de la ligne, ou doute : pas de prospection sans regard humain.
+    const douteRetenue = retenue && controleClasse !== null && !controleClasse.sure && !(l.classes_retenues as string[]).includes(controleClasse.decide);
+    if (complete && scoreTotal >= l.seuil_score && !douteRetenue) statut = "qualifie";
+    if (douteRetenue) motif = `classe ${sortie.classe_activite} à vérifier (decide : ${controleClasse!.decide}, confiance ${controleClasse!.confiance})`;
   } else if (retenue && constats.length >= 1 && contacts.some((c) => c.linkedin_url) && (l.canaux_autorises as string[]).includes("linkedin")
              && (metier?.test(normaliser(`${e.nom} ${e.enseignes.join(" ")} ${signaux.map((x) => `${x.valeur} ${x.extrait}`).join(" ")}`)) ?? true)) {
     // La voie LinkedIn exige un indice du métier de la ligne (nom, enseigne ou profil) : « agent commercial » seul ne dit pas de quoi.

@@ -1,6 +1,7 @@
 import { sysSql } from "../db";
 import { json, prompt } from "../ia";
 import { controler, type Controle } from "./gabarit";
+import { motsDe, motsSuspects } from "../francais";
 import { deNom, prenomUsuel } from "../prenoms";
 import { Run, evenement } from "./runs";
 import { ETAPES_MODELE, modele as modeleSequence } from "../cibles";
@@ -10,10 +11,12 @@ import { ETAPES_MODELE, modele as modeleSequence } from "../cibles";
  * quota de la ligne :
  *  1. un seul interlocuteur par société, choisi par la richesse de son canal ;
  *  2. le canal suit ce que contient la fiche (cahier §8), pas une préférence ;
- *  3. le Rédacteur (Gemma, local) écrit J0/J7/J14, la note LinkedIn et le script d'appel ;
- *  4. contrôle de gabarit par le code, une régénération au plus ;
+ *  3. le Rédacteur (LLM local de Trooper) écrit J0/J7/J14, la note LinkedIn et le script d'appel ;
+ *  4. contrôle de gabarit par le code : le nom de domaine du prospect devient « votre site »,
+ *     puis jusqu'à deux régénérations ; la version qui a le moins de défauts est gardée ;
  *  5. tout part en « à valider » : l'humain valide, il n'écrit jamais de zéro.
  */
+const ESSAIS_REDACTION = Number(process.env.BH_F6_ESSAIS ?? 3);
 type Gabarit = "nominatif" | "generique" | "linkedin" | "telephone";
 
 interface Redaction {
@@ -60,6 +63,22 @@ export function sansSalutation(corps: string): string {
   return t.trim();
 }
 
+/**
+ * « En parcourant cyllene-its.com, » → « En parcourant votre site, » : un domaine écrit en clair
+ * devient un lien dans la messagerie (interdit au premier et au dernier message, et dans la note).
+ * Le domaine du prospect est toujours remplacé ; avec tous = true, tout nom de domaine l'est
+ * (Qwen cite aussi les autres sites du groupe : cyllene.fr pour groupe-cyllene.com).
+ */
+export function sansDomaine(corps: string, siteUrl: string | null | undefined, tous = false): string {
+  const chemin = "(?:/[^\\s,;)]*[^\\s,;).:!?])?/?";
+  if (tous) return corps.replace(new RegExp(`(?:https?://)?(?:www\\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)*\\.(?:com|fr|net|org|io|eu|vin|biz|info|co)\\b${chemin}`, "gi"), "votre site");
+  if (!siteUrl) return corps;
+  let hote: string;
+  try { hote = new URL(siteUrl).host.replace(/^www\./, ""); } catch { return corps; }
+  const echappe = hote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return corps.replace(new RegExp(`(?:https?://)?(?:www\\.)?${echappe}${chemin}`, "gi"), "votre site");
+}
+
 /** Canal retenu pour un contact, d'après sa fiche. */
 export function choisirGabarit(c: { email_statut: string; linkedin_url: string | null; telephone: string | null }, canaux: string[]): Gabarit | null {
   if (canaux.includes("email") && c.email_statut === "valide") return "nominatif";
@@ -83,7 +102,7 @@ export async function sequencer(ligneCode: string, opts: { max?: number; siren?:
 
   // Comptes qualifiés sans séquence active, du meilleur score au moins bon.
   const comptes = await sql`
-    select c.siren, c.score_total, e.nom as entreprise, e.telephone as tel_societe, s.constats
+    select c.siren, c.score_total, e.nom as entreprise, e.telephone as tel_societe, e.site_url, s.constats
     from hub.ciblages c
     join hub.entreprises e on e.siren = c.siren
     join hub.scores s on s.siren = c.siren and s.ligne_code = c.ligne_code and s.version_grille = ${l.grille_version}
@@ -131,9 +150,8 @@ export async function sequencer(ligneCode: string, opts: { max?: number; siren?:
 async function rediger(l: Record<string, any>, compte: Record<string, any>, contact: Record<string, any>, gabarit: Gabarit, retour?: string) {
   const constats = (compte.constats as { texte: string }[]).map((c) => c.texte);
   const g = l.gabarit as Record<string, string>;
-  const { data, modele } = await json<Redaction>({
-    systeme: await prompt("redacteur"),
-    utilisateur: [
+  const systeme = await prompt("redacteur");
+  const utilisateur = [
       `Marque : ${l.marque} (société ${l.societe_expeditrice}). Signataire : ${g.signature ?? "l'équipe"}.`,
       `Voix : ${g.voix ?? "directe, chaleureuse, vouvoiement"}.`,
       `Offre d'entrée : ${l.offre_entree ?? "un échange de 20 minutes"}.`,
@@ -153,27 +171,56 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
       "Constats :",
       ...constats.map((c, i) => `${i + 1}. ${c}`),
       retour ? `\nTa version précédente ne respectait pas : ${retour}. Corrige ces points.` : "",
-    ].filter(Boolean).join("\n"),
+    ].filter(Boolean).join("\n");
+  // Les mots de la demande (nom de la société, offre, constats) ne sont jamais suspects.
+  const permis = motsDe(systeme, utilisateur, compte.entreprise, l.marque, l.offre_entree);
+  const finaliser = (data: Redaction) => {
+    // La salutation est écrite par le code, jamais par le modèle (le gabarit générique la massacrait).
+    for (const k of ["j0", "j7", "j14"] as const) {
+      const tous = k !== "j7"; // seul j7 peut porter un lien fourni
+      data[k].corps = `${salutation(gabarit, contact as { prenom: string | null; nom: string })}\n\n${sansSalutation(sansDomaine(data[k].corps, compte.site_url, tous))}`;
+      data[k].objet = sansDomaine(data[k].objet, compte.site_url, true);
+    }
+    data.linkedin_note = sansDomaine(data.linkedin_note, compte.site_url, true);
+    const ctx = { prenom: gabarit === "generique" ? null : prenomUsuel(contact.prenom), constats, autres: `${l.offre_entree ?? ""} ${JSON.stringify(l.gabarit)} ${compte.entreprise ?? ""} ${l.marque ?? ""}`, // le nom de la société (« L4 LOGISTICS ») n'est pas un chiffre inventé
+                  sansSite: compte.source_constats !== "site" };
+    const controles: Record<string, Controle> = {
+      j0: controler("j0", data.j0, ctx),
+      j7: controler("j7", data.j7, ctx),
+      j14: controler("j14", data.j14, ctx),
+      linkedin_note: controler("linkedin_note", { corps: data.linkedin_note }, ctx),
+    };
+    // Mot encore suspect après relecture : un défaut comme les autres (il entre dans la consigne de réécriture).
+    const textes: Record<string, string> = { j0: `${data.j0.objet ?? ""}\n${data.j0.corps}`, j7: `${data.j7.objet ?? ""}\n${data.j7.corps}`, j14: `${data.j14.objet ?? ""}\n${data.j14.corps}`, linkedin_note: data.linkedin_note };
+    for (const [k, t] of Object.entries(textes)) {
+      const sus = [...new Set(motsSuspects(t, permis))];
+      if (sus.length) { controles[k].defauts.push(`mot non français : ${sus.join(", ")}`); controles[k].ok = false; }
+    }
+    return controles;
+  };
+  const { data, modele } = await json<Redaction>({
+    systeme,
+    utilisateur,
     schema: SCHEMA,
     maxTokens: 2500,
+    // Relecture des phrases suspectes, filtrée mot à mot (mots anglais, déformés, collés, sans accents).
+    relecture: "lot",
+    // Qwen écrit plus long que la consigne : on vise sous le maximum (contrôlé ensuite par le code).
+    rappel: "Longueurs : j0 entre 55 et 75 mots (90 au grand maximum), objet de 3 à 7 mots, aucun lien ; j7 entre 40 et 55 mots (70 au maximum) ; j14 entre 25 et 40 mots (50 au maximum) ; note LinkedIn 200 caractères au plus ; script d'appel 3 à 5 phrases. Aucune salutation. Compte les mots avant de répondre.",
   });
-  // La salutation est écrite par le code, jamais par le modèle (le gabarit générique la massacrait).
-  for (const k of ["j0", "j7", "j14"] as const) data[k].corps = `${salutation(gabarit, contact as { prenom: string | null; nom: string })}\n\n${sansSalutation(data[k].corps)}`;
-  const ctx = { prenom: gabarit === "generique" ? null : prenomUsuel(contact.prenom), constats, autres: `${l.offre_entree ?? ""} ${JSON.stringify(l.gabarit)} ${compte.entreprise ?? ""} ${l.marque ?? ""}`, // le nom de la société (« L4 LOGISTICS ») n'est pas un chiffre inventé
-                sansSite: compte.source_constats !== "site" };
-  const controles: Record<string, Controle> = {
-    j0: controler("j0", data.j0, ctx),
-    j7: controler("j7", data.j7, ctx),
-    j14: controler("j14", data.j14, ctx),
-    linkedin_note: controler("linkedin_note", { corps: data.linkedin_note }, ctx),
-  };
+  const controles = finaliser(data);
   return { data, modele, controles };
 }
 
 async function preparer(l: Record<string, any>, compte: Record<string, any>, contact: Record<string, any>, gabarit: Gabarit) {
+  const liste = (x: Awaited<ReturnType<typeof rediger>>) => Object.entries(x.controles).flatMap(([k, c]) => c.defauts.map((d) => `${k} : ${d}`));
+  // Jusqu'à deux régénérations, chacune avec les défauts précis de la précédente ; la meilleure version est gardée.
   let r = await rediger(l, compte, contact, gabarit);
-  const defauts = () => Object.entries(r.controles).flatMap(([k, c]) => c.defauts.map((d) => `${k} : ${d}`));
-  if (defauts().length) r = await rediger(l, compte, contact, gabarit, defauts().join(" ; "));
+  for (let essai = 1, derniere = r; essai < ESSAIS_REDACTION && liste(derniere).length; essai++) {
+    derniere = await rediger(l, compte, contact, gabarit, liste(derniere).join(" ; "));
+    if (liste(derniere).length < liste(r).length) r = derniere;
+  }
+  const defauts = () => liste(r);
 
   const sql = sysSql();
   const canal = gabarit === "nominatif" || gabarit === "generique" ? "email" : gabarit;

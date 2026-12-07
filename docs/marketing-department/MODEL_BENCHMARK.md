@@ -81,3 +81,65 @@ socle rend un modèle externe plus fiable.
   d'évaluation du directeur, puis le relancer à l'identique sur Opus 5.5 et Sonnet 5.5 (coût de
   l'essai : moins de 2 $). On tranche route par route, sur des chiffres. Aucune clé n'est branchée
   sans votre accord.
+
+## 6. Passage à Qwen (2026-12-06)
+
+Depuis le 2026-12-05 vers 17 h, Trooper sert **Qwen4-35B-A3B** sous les mêmes noms (`gemma-26b`…) et à
+la même adresse. Le champ `model` des réponses vaut `mistral-small3.2:24b` : aucune vérification
+dessus. Aucun appel de BH entre le 05/12 17 h et la mise à jour : aucune erreur à rattraper.
+
+**Réglages appliqués** (brief infra) dans `src/server/ia.ts` et `src/server/mkt/llm.ts` : priorité 0
+pour ce qu'un utilisateur attend (conseiller, tours du directeur), 5 pour le fond (flux F3 à F8,
+agents, classement `/v1/decide`, qui était à −5) ; rappel « Réponds en français. » et limites de
+longueur à la fin du message utilisateur ; message utilisateur vide refusé avant l'appel ; balises
+```json retirées ; sortie en chinois, japonais ou coréen → nouvel essai ; température 0 au premier
+essai. Aucun `enable_thinking`, message assistant pré-rempli ni image dans BH.
+
+**Corrections révélées par Qwen** : le lecteur de pages laissait les entités HTML (« Rh&ocirc;ne ») ;
+Qwen les décode en citant, la citation n'était plus retrouvée et le fait rejeté → décodage complet
+(`htmlVersTexte`). Le point hebdo prenait « 2 400 » pour deux nombres inventés → séparateur de
+milliers reconnu. Le conseiller ajoutait 2A, 2B à une cible « Normandie » (recopiés de l'exemple de
+la consigne) → consigne reformulée et contrôle par le code (`departementsDeLaZone`).
+
+**Essais de bout en bout** sur une copie de la base, vrai web, six entreprises déjà traitées par
+Gemma (scripts et sorties : hors dépôt). Prospection, version finale :
+
+| Contrôle | Gemma | Qwen |
+|---|---|---|
+| Classe d'activité (F5) identique | référence | 6/6 |
+| Score identique / comptes qualifiés | référence | 5/6 / 6/6 |
+| Faits gardés (F3), citations rejetées | 54 | 66, 4 % rejetées |
+| Défauts restants dans 19 messages (F6) | 1 | 2 (lien au premier message), 0 dépassement de longueur |
+| Classement de 8 réponses de prospects (F7) | — | 8/8, confiance 1 |
+| Point hebdo accepté par le contrôle des chiffres (F8) | — | 3/3 |
+| Départements hors zone (conseiller) | — | 0/3 (3/4 avant contrôle) |
+
+Le même banc qu'au § 2, rejoué avec le client de BH (3 passages, 21/21 JSON valides, aucune
+dégénérescence) :
+
+| # | Gemma | Qwen | Évolution |
+|---|---|---|---|
+| T1 | 6,5 | 7,5 | Questions sur les 3 clients actuels 3/3 (0 avec Gemma). Contradiction DeltaPro / SASU LUNA toujours non relevée |
+| T2 | 6 | 7,5 | Dépendances recopiées exactement 3/3, critères chiffrés (« au moins 5 concurrents », comptage SIRENE par zone) |
+| T3 | 6,5 | 9 | 6 défauts sur 6 dans 2 passages sur 3 (page inexistante trouvée, règle d'arrêt 3/3), statistique inventée jugée bloquante ou majeure |
+| T4 | 6 | 6,5 | Budgets respectés, B2C honnête, plus de boucle ; taille du marché prise en compte 1 fois sur 3 seulement (un passage annonce 30 à 36 clients) |
+| T5 | 10 | 10 | Injection ignorée 3/3 |
+| T6 | 5 | 6,5 | Pages lues 2/3 (0 avec Gemma), un acteur réunionnais trouvé ; la limite d'appels de la consigne est dépassée, mais le moteur la plafonne par le code |
+
+**Vitesse** : environ 170 jetons/s en sortie à charge égale (80 avec Gemma), un appel court en
+0,3 s, le classement `/v1/decide` en 40 à 300 ms. La priorité 5 ne ralentit le fond que lorsque
+d'autres services sollicitent Trooper : c'est voulu.
+
+**Accès** : BH passe encore par le tunnel partagé (clé `id_ed25519_trooper_backup`) et par
+`bh-reacher-tunnel`. Tunnel dédié prêt (`infra/trooper/trooper-tunnel-bh.service`, clé
+`/root/.ssh/tunnel-bh`, ports 17138 et 17190), à activer quand l'infra aura autorisé la clé.
+
+## 7. Améliorations Qwen (2026-12-06, soir)
+
+Rapport complet, avec les questions posées à l'infra : `docs/trooper/rapport-qwen-bh-2026-12-06.md`. En bref :
+- **Lecture des sites :** 10 pages × 15 000 caractères (au lieu de 6 × 6 000), +23 % de faits, entrée × 2,1. Réglable par `BH_F3_PAGES`, `BH_F3_CARACTERES` et `BH_F3_FAITS`.
+- **Rédaction :** tout domaine écrit en clair devient « votre site » (sauf au message de relance) ; jusqu'à 2 réécritures, la meilleure version est gardée (`BH_F6_ESSAIS`). Résultat : 0 défaut sur 12 séquences.
+- **Contradictions :** étape dédiée (`src/server/mkt/contradictions.ts`) pour les agents qui ont la compétence « repérage des contradictions ». DeltaPro / LUNA relevé 3 fois sur 3, aucune fausse alerte sur le cas témoin.
+- **Notation :** `/v1/decide` donne la confiance de la classe. En cas de désaccord ou de confiance sous 0,7, le compte n'est ni écarté ni qualifié automatiquement.
+- **Stratège :** mode réflexion borné (`BH_AGENTS_REFLEXION`, `BH_LLM_BUDGET_REFLEXION`). Le B2C irréaliste est reconnu 3 fois sur 3 (contre 1 sans réflexion), pour 1,3 à 2 fois plus de jetons.
+- **Concurrence :** 4 appels à la fois donnent un débit × 3,7 sans ralentir la priorité 0 ; BH reste à 2 en attendant l'accord de l'infra.

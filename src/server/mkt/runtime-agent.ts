@@ -3,7 +3,7 @@ import type postgres from "postgres";
 import { sysSql, withDepartement } from "../db";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
+import { CATALOGUE, SCHEMA_CADRAGE, obj, arr, schemaAnalyse, schemaConstats, schemaDonnees, type VersionAgent } from "./catalogue";
 import { annoncerEchecEquipe, annoncerLivrable } from "./annonces";
 import { controler, normaliserUrl, rectifier, sansReferencesInternes, surSonSite, type Livrable, type ResultatControle } from "./controles";
 import { llm, REGLE_SOURCES, type Message } from "./llm";
@@ -18,6 +18,7 @@ import { PLATEFORME_DU_SPECIALISTE } from "./plateformes";
 import { controlerCalendrier, proposerCalendrier, type EtatMedia } from "./redaction";
 import { controlerMoyens, type Moyen } from "./moyens";
 import { controlerAnalyse, enregistrerAnalyse, type FaitsPerformance } from "./analyse";
+import { questionsDesContradictions, releverContradictions, type Contradiction } from "./contradictions";
 
 /**
  * Runtime d'un spécialiste : le protocole de brief (PROJECT_ARCHITECTURE.md §6.3).
@@ -32,6 +33,8 @@ import { controlerAnalyse, enregistrerAnalyse, type FaitsPerformance } from "./a
  * repart de la dernière étape réussie, sans rien rejouer.
  */
 type Sql = postgres.Sql;
+/** Agents dont la rédaction utilise le mode réflexion borné de Qwen (liste réglable). */
+const AGENTS_REFLEXION = (process.env.BH_AGENTS_REFLEXION ?? "marketing-strategist").split(",").map((x) => x.trim()).filter(Boolean);
 
 // Écritures des outils (pages lues) sous le rôle bh_agent : la RLS limite au département.
 type AccesAgent = <T>(departementId: string, fn: (sql: postgres.TransactionSql) => Promise<T>) => Promise<T>;
@@ -292,10 +295,11 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   };
   const morceau = <T,>(n: number, nom: string, schema: object, maxTokens: number, consigne: string) =>
     ctx.etape(`redaction:${n}:${nom}`, { type: "modele", nom: `${n === 1 ? "rédaction" : `révision ${n - 1}`} · ${nom}` }, async () => {
-      const r = await llm().json<T>({ systeme, schema, maxTokens, messages: [{ role: "user", content: `${prefixe()}\n\n${consigne}` }] });
+      // Stratège : mode réflexion borné (1 000 jetons) — mesuré le 2026-12-06, verdicts d'atteignabilité plus honnêtes.
+      const r = await llm().json<T>({ systeme, schema, maxTokens, reflexion: AGENTS_REFLEXION.includes(v.slug), relecture: "lot", messages: [{ role: "user", content: `${prefixe()}\n\n${consigne}` }] });
       return { sortie: r.data, ...modele(r) };
     });
-  const rediger = async (n: number, corrections: string[]): Promise<Livrable> => {
+  const redigerSansEcarts = async (n: number, corrections: string[]): Promise<Livrable> => {
     const aCorriger = corrections.length ? `À corriger impérativement dans cette version :\n${corrections.map((c) => `- ${c}`).join("\n")}\n\n` : "";
     const constats = await morceau<Pick<Livrable, "resume" | "affirmations">>(n, "constats", schemaConstats(), 3500,
       `${aCorriger}Rédige le résumé de ton livrable et ses affirmations : chaque fait cite au moins une page de la liste ci-dessus ; le reste est hypothèse (dis pourquoi) ou inconnue.`);
@@ -351,6 +355,28 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     lues = await sourcesLues();
     await majCorpus();
   };
+  // Repérage des contradictions (agents qui ont cette compétence) : étape dédiée, écarts vérifiés par le code,
+  // ajoutés aux questions ouvertes de chaque version du livrable.
+  let ecarts: Contradiction[] = [];
+  if (CATALOGUE.find((d) => d.slug === v.slug)?.competences.includes("repérage des contradictions")) {
+    ecarts = await ctx.etape("contradictions", { type: "modele", nom: "repérage des contradictions" }, async () => {
+      const sources = (await sql`select distinct on (url) url, texte from mkt.sources where mission_id = ${m.id} order by url, collecte_le`)
+        .map((r) => ({ url: String(r.url), texte: String(r.texte ?? "") }));
+      // Étape d'appoint : un échec (modèle indisponible, sortie illisible) ne bloque jamais la mission.
+      try {
+        const r = await releverContradictions(brief.contexte_entreprise, sources);
+        return { sortie: r.contradictions, jetons: r.jetons, modele: r.modele };
+      } catch (e) {
+        console.warn(`contradictions non relevées (mission ${m.id}) : ${(e as Error).message}`);
+        return { sortie: [] as Contradiction[] };
+      }
+    });
+  }
+  const rediger = async (k: number, corrections: string[]): Promise<Livrable> => {
+    const l = await redigerSansEcarts(k, corrections);
+    const ajout = questionsDesContradictions(ecarts).filter((q) => !(l.questions_ouvertes ?? []).includes(q));
+    return ajout.length ? { ...l, questions_ouvertes: [...ajout, ...(l.questions_ouvertes ?? [])] } : l;
+  };
   let n = 1;
   let livrable = await rediger(n, []);
   let controle = await avecCible(n, livrable, controlerTout(livrable, lues));
@@ -371,7 +397,7 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
   const revoir = async (k: number) => ctx.etape(`revue:${k}`, { type: "modele", nom: "revue du directeur" }, async () => {
     const r = await llm().json<{ decision: "accepter" | "renvoyer"; points_forts: string[]; a_corriger: string[]; synthese: string }>({
       systeme: `${DIRECTEUR()}\n\nTu relis le livrable d'un spécialiste contre SON brief et SES critères d'acceptation, et rien d'autre : n'exige pas ce que le brief ne demandait pas. Les contrôles automatiques sont fiables : un livrable qui ne les passe pas doit être renvoyé. Renvoie aussi s'il ne répond pas aux questions du brief ou manque un critère d'acceptation. Une limite honnêtement signalée (prix non publié, donnée introuvable) n'est pas une faute. Sois précis dans a_corriger.`,
-      schema: SCHEMA_REVUE, maxTokens: 1500,
+      schema: SCHEMA_REVUE, maxTokens: 1500, relecture: "lot",
       messages: [{ role: "user", content: `Brief :\n${texteBrief(brief)}\n\nContrôles automatiques : ${controle.ok ? "passés" : `ÉCHEC\n${controle.problemes.join("\n")}`}\n\nLivrable :\n${JSON.stringify(livrable).slice(0, 24000)}` }],
     });
     const decision = controle.ok ? r.data.decision : "renvoyer";

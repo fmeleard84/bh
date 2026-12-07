@@ -16,9 +16,12 @@ import { enqueue } from "../src/server/queue";
 import { identifiantWorker, reconcilier, traiter } from "../src/server/mkt/orchestrateur";
 import { agenda, synchroniserCatalogue } from "../src/server/mkt/executeurs";
 import { reveillerReexamens } from "../src/server/mkt/strategie";
+import { prechargerDictionnaires } from "../src/server/francais";
 
 // Directions marketing : l'état des missions est en base ; un travail BullMQ n'est qu'un réveil.
 const WORKER_MKT = identifiantWorker();
+// Dictionnaires du contrôle du français (≈ 470 Mo, 4 s) : chargés une fois au démarrage, pas au premier texte.
+prechargerDictionnaires();
 
 /**
  * Worker BH. Chaque flux est branché ici au fil des lots.

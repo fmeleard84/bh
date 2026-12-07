@@ -1,0 +1,28 @@
+# Tunnel SSH trooper dédié à BH, sur le modèle des autres projets (clé restreinte à ses seuls ports).
+# Remplace l'usage par BH du tunnel partagé (trooper-tunnel.service, clé trooper_backup) et de
+# bh-reacher-tunnel.service. À activer seulement quand l'infra a autorisé /root/.ssh/tunnel-bh.pub
+# (permitopen="127.0.0.1:17138",permitopen="127.0.0.1:17190") :
+#   cp infra/trooper/trooper-tunnel-bh.service /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable --now trooper-tunnel-bh
+#   puis dans docker-compose.yml : TROOPER_LLM_URL=http://172.18.0.1:26138/v1 ; dans .env : REACHER_URL=http://172.18.0.1:26190
+#   et ufw : allow from 172.16.0.0/12 to any port 26138,26190 proto tcp
+# Ports Trooper utilisés par BH : 17138 (LLM, Qwen) et 17190 (Reacher). Les embeddings (17139) ne sont
+# appelés nulle part dans le code : TROOPER_EMBED_URL est déclaré mais inutilisé.
+[Unit]
+Description=Tunnel SSH trooper dédié BH (LLM 17138, Reacher 17190)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -T -p 43712 -i /root/.ssh/tunnel-bh \
+  -o IdentitiesOnly=yes -o BatchMode=yes -o Compression=no \
+  -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  -o StrictHostKeyChecking=yes \
+  -L 172.18.0.1:26138:127.0.0.1:17138 -L 127.0.0.1:26138:127.0.0.1:17138 \
+  -L 172.18.0.1:26190:127.0.0.1:17190 -L 127.0.0.1:26190:127.0.0.1:17190 \
+  trooperai@connect01.trooper.ai
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

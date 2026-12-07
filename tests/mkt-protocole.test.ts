@@ -51,7 +51,8 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
             { enonce: "Le taux de conversion est inconnu", statut: "inconnu", sources: [], confiance: 0 },
           ],
         };
-      } else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
+      } else if ("contradictions" in p) data = { contradictions: [{ declaration: "audit à 590 €", source_url: "https://exemple-test.fr/offre", extrait: "Audit à 490 €", ecart: "le propriétaire dit 590 €, la page dit 490 €" }] };
+      else if ("sections" in p) data = { sections: [], limites: [], questions_ouvertes: [], recommandations: [] };
       else if ("donnees" in p) {
         data = { donnees: { offre: [{ nom: "Audit", description: "audit", prix: "490 €" }], cibles: [], modele_economique: "vente unitaire", canaux_existants: [], preuves: [] } };
       } else throw new Error("schéma inattendu");
@@ -149,6 +150,9 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
     expect(livrables[0].controles.problemes[0]).toMatch(/page non lue/);
     expect(livrables[1]).toMatchObject({ version: 2, statut: "accepte" });
     expect(livrables[1].controles.ok).toBe(true);
+    // Étape dédiée aux contradictions : l'écart vérifié (citation présente dans la page lue) devient une question ouverte.
+    const [{ contenu }] = await b.sql`select contenu from mkt.livrables where mission_id = ${m.id} and version = 2`;
+    expect(contenu.questions_ouvertes[0]).toMatch(/^Écart à vérifier avec le propriétaire : le propriétaire dit 590 €/);
 
     const [ev] = await b.sql`select type, charge from mkt.evenements_directeur where departement_id = ${dep} and type = 'mission_terminee'`;
     expect(ev.charge).toMatchObject({ mission_id: m.id, accepte: true });

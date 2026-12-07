@@ -17,17 +17,32 @@ export interface PageLue {
   renduJs?: boolean;
 }
 
+// Entités HTML : toutes les lettres accentuées (« Rh&ocirc;ne », « &Eacute;lie ») et la ponctuation
+// courante. Sans ce décodage, une citation exacte recopiée par le modèle (qui, lui, décode) n'était
+// plus retrouvée dans la page et le fait était rejeté (constaté avec Qwen le 2026-12-06).
+const DIACRITIQUES: Record<string, string> = { acute: "\u0301", grave: "\u0300", circ: "\u0302", uml: "\u0308", cedil: "\u0327", tilde: "\u0303", ring: "\u030a" };
+const NOMMEES: Record<string, string> = {
+  nbsp: " ", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", rsquo: "'", lsquo: "'", sbquo: "'", rdquo: '"', ldquo: '"', bdquo: '"',
+  laquo: "«", raquo: "»", hellip: "…", ndash: "–", mdash: "—", euro: "€", deg: "°", middot: "·", bull: "•", copy: "©", reg: "®",
+  trade: "™", times: "×", szlig: "ß", aelig: "æ", AElig: "Æ", oelig: "œ", OElig: "Œ", oslash: "ø", Oslash: "Ø", shy: "", thinsp: " ", ensp: " ", emsp: " ",
+};
+function entite(e: string): string | null {
+  if (e[0] === "#") {
+    const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    if (!Number.isFinite(n) || n <= 0 || n > 0x10ffff) return null;
+    return n === 160 ? " " : String.fromCodePoint(n);
+  }
+  if (e in NOMMEES) return NOMMEES[e];
+  const m = e.match(/^([a-zA-Z])(acute|grave|circ|uml|cedil|tilde|ring)$/);
+  return m ? (m[1] + DIACRITIQUES[m[2]]).normalize("NFC") : null;
+}
+
 export function htmlVersTexte(html: string): string {
   return html
     .replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|section|footer|header)>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;|&rsquo;/g, "'")
-    .replace(/&eacute;/g, "é").replace(/&egrave;/g, "è").replace(/&agrave;/g, "à").replace(/&ccedil;/g, "ç")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d?);/gi, (m, e: string) => entite(e) ?? m)
     .replace(/[ \t\r\f\v]+/g, " ")
     .replace(/\n\s*\n+/g, "\n")
     .trim();

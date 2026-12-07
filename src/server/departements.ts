@@ -117,3 +117,25 @@ const LIEUX: Record<string, string[]> = {
 export function lieuxDuDepartement(code: string | null | undefined): string[] {
   return LIEUX[(code ?? "").toUpperCase()] ?? [];
 }
+
+/** Régions (actuelles et outre-mer) reconnues dans un message, forme normalisée. */
+const REGIONS = [...Object.values(R), "guadeloupe", "martinique", "guyane", "reunion", "mayotte"];
+
+/**
+ * Départements de la zone que le dirigeant nomme dans son message (régions, ou départements cités
+ * par leur nom). null si le message ne nomme aucune région : rien à contrôler.
+ * Sert à retirer les départements qu'un modèle ajoute hors de la zone demandée (Qwen ajoutait
+ * « 2A, 2B » à une cible « Normandie », recopiés de l'exemple de format de la consigne).
+ */
+export function departementsDeLaZone(texteNormalise: string): Set<string> | null {
+  const t = ` ${texteNormalise.replace(/grande bretagne/g, " ")} `;
+  const regions = REGIONS.filter((r) => t.includes(` ${r} `));
+  if (!regions.length) return null;
+  const zone = new Set<string>();
+  for (const [code, lieux] of Object.entries(LIEUX)) {
+    if (lieux.some((l) => regions.includes(l))) zone.add(code);
+    // Département cité par son nom en plus de la région (pas par son numéro : « 10 à 50 salariés »).
+    if (t.includes(` ${lieux[0]} `)) zone.add(code);
+  }
+  return zone;
+}

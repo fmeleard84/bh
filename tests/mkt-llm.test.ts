@@ -90,3 +90,60 @@ describe("réparation d'une sortie coupée", () => {
     expect(reparerJson("   ", SCHEMA_TOUR)).toBeNull();
   });
 });
+
+describe("règles Qwen (brief infra du 2026-12-05)", async () => {
+  const { sansBalises, contientCJK, finDeMessage, RAPPEL_FRANCAIS } = await import("../src/server/ia");
+  const { preparerMessages } = await import("../src/server/mkt/llm");
+  it("retire les balises ```json autour d'un JSON", () => {
+    expect(sansBalises('```json\n{"a": 1}\n```')).toBe('{"a": 1}');
+    expect(sansBalises('{"a": "```"}')).toBe('{"a": "```"}');
+  });
+  it("repère un passage en chinois, japonais ou coréen", () => {
+    expect(contientCJK("Bonjour, voici le résumé.")).toBe(false);
+    expect(contientCJK("Bonjour 你好")).toBe(true);
+    expect(contientCJK("こんにちは")).toBe(true);
+  });
+  it("met la longueur puis la langue à la fin du message utilisateur", () => {
+    expect(finDeMessage("Données", "80 mots au plus.")).toBe(`Données\n\n80 mots au plus.\n${RAPPEL_FRANCAIS}`);
+  });
+  it("refuse un message utilisateur vide et ajoute le rappel au dernier message utilisateur seulement", () => {
+    expect(() => preparerMessages("s", [{ role: "user", content: "  " }])).toThrow(/vide/);
+    expect(() => preparerMessages("s", [])).toThrow(/aucun message/);
+    const m = preparerMessages("s", [{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }]);
+    expect(m.map((x) => x.content)).toEqual(["s", "a", "b", `c\n\n${RAPPEL_FRANCAIS}`]);
+    expect(preparerMessages("s", [{ role: "user", content: `c\n\n${RAPPEL_FRANCAIS}` }])[1].content).toBe(`c\n\n${RAPPEL_FRANCAIS}`);
+  });
+});
+
+describe("améliorations Qwen (2026-12-06)", async () => {
+  const { brancherLLM } = await import("../src/server/mkt/llm");
+  const { releverContradictions, questionsDesContradictions } = await import("../src/server/mkt/contradictions");
+  const { sansDomaine } = await import("../src/server/flux/f6-sequencer");
+  it("remplace le domaine du prospect par « votre site », ponctuation gardée", () => {
+    expect(sansDomaine("En parcourant cyllene-its.com, j'ai vu.", "https://www.cyllene-its.com/")).toBe("En parcourant votre site, j'ai vu.");
+    expect(sansDomaine("Voir https://www.jalis.fr/offre.", "http://jalis.fr")).toBe("Voir votre site.");
+    expect(sansDomaine("Voir isoligne.fr", "http://jalis.fr")).toBe("Voir isoligne.fr");
+    expect(sansDomaine("Rien", null)).toBe("Rien");
+    expect(sansDomaine("En parcourant cyllene.fr, puis www.cyllene-its.com/offre. Vu.", "https://www.groupe-cyllene.com", true)).toBe("En parcourant votre site, puis votre site. Vu.");
+    expect(sansDomaine("Un mot.Ensuite 13 sites, 4.5 étoiles", null, true)).toBe("Un mot.Ensuite 13 sites, 4.5 étoiles");
+  });
+  it("ne garde un écart que si sa citation figure dans la page citée", async () => {
+    brancherLLM({
+      json: async () => ({ jetons: 10, modele: "simulé", data: { contradictions: [
+        { declaration: "édité par DeltaPro", source_url: "https://x.fr/mentions", extrait: "Raison sociale LUNA", ecart: "le message dit DeltaPro, la page dit LUNA" },
+        { declaration: "3 clients", source_url: "https://x.fr/mentions", extrait: "plus de 200 clients", ecart: "inventé" },
+        { declaration: "x", source_url: "https://ailleurs.fr", extrait: "Raison sociale LUNA", ecart: "page non lue" },
+      ] } }),
+      outils: async () => { throw new Error("non utilisé"); },
+    } as never);
+    try {
+      const r = await releverContradictions("Velosiq, édité par DeltaPro.", [{ url: "https://x.fr/mentions", texte: "Raison sociale : LUNA, SASU." }]);
+      expect(r.contradictions.map((c) => c.ecart)).toEqual(["le message dit DeltaPro, la page dit LUNA"]);
+      expect(r.rejetees).toBe(2);
+      expect(questionsDesContradictions(r.contradictions)[0]).toMatch(/^Écart à vérifier avec le propriétaire : le message dit DeltaPro/);
+      expect((await releverContradictions("", [{ url: "u", texte: "t" }])).contradictions).toEqual([]);
+    } finally {
+      brancherLLM(null);
+    }
+  });
+});

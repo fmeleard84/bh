@@ -264,7 +264,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
       `SUJETS ÉDITORIAUX (étude de cas, article demandé par le propriétaire) : sujets_editoriaux, 2 au plus. Ils sont proposés au propriétaire dans l'onglet Contenus puis, approuvés, partent à la Rédaction qui les écrit. Dans elements, recopie les faits exacts à utiliser (chiffres, dates, source, conditions de publication comme l'anonymat d'un client) : la Rédaction ne lit pas cette conversation. La Rédaction ne se missionne pas comme un spécialiste.`,
       "Si le propriétaire n'a rien écrit depuis ton dernier message, ton message est un court point d'étape (ce qui a changé), sans répéter ce que tu as déjà dit. Décide maintenant. Champs sans objet : chaînes vides et listes vides. profil_maj : uniquement ce que le propriétaire ou un livrable t'a appris (jamais « à établir »). Tes questions au propriétaire vont dans questions_au_proprietaire, pas dans le profil.",
     ].join("\n\n");
-    const r = await llm().json<Tour>({ systeme: `${DIRECTEUR()}\n\n${REGLE_SOURCES}`, schema: SCHEMA_TOUR, maxTokens: 4000, prioritaire: true, messages: [{ role: "user", content: prompt }] });
+    const r = await llm().json<Tour>({ systeme: `${DIRECTEUR()}\n\n${REGLE_SOURCES}`, schema: SCHEMA_TOUR, maxTokens: 4000, prioritaire: true, relecture: "direct", messages: [{ role: "user", content: prompt }] });
     return { sortie: r.data, jetons: r.jetons, modele: r.modele };
   });
 
@@ -280,7 +280,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
     const bilan = await ctx.etape(`bilan:${cid}`, { type: "modele", nom: "bilan de campagne" }, async () => {
       const r = await llm().json<{ ce_qui_a_fonctionne: string[]; ce_qui_na_pas_fonctionne: string[]; incertain: string[]; recommandations: string[] }>({
         systeme: `${DIRECTEUR()}\n\nTu fais le bilan d'une campagne terminée : compare les hypothèses du plan aux résultats chiffrés, sans inventer de chiffre. ${camp.simulation ? "Les résultats viennent du SIMULATEUR : dis-le, ce n'est pas une preuve de marché." : ""}`,
-        schema: obj({ ce_qui_a_fonctionne: arr(S, 5), ce_qui_na_pas_fonctionne: arr(S, 5), incertain: arr(S, 5), recommandations: arr(S, 5) }), maxTokens: 1500, prioritaire: true,
+        schema: obj({ ce_qui_a_fonctionne: arr(S, 5), ce_qui_na_pas_fonctionne: arr(S, 5), incertain: arr(S, 5), recommandations: arr(S, 5) }), maxTokens: 1500, prioritaire: true, relecture: "direct",
         messages: [{ role: "user", content: `Campagne « ${camp.nom} » (${camp.objectif}), ${camp.duree_jours} jours prévus, ${Number(camp.budget_quotidien_cents) / 100} €/jour.\nFin : ${camp.statut === "terminee" ? "durée atteinte" : `arrêtée au jour ${camp.jour_simule} — ${camp.motif_statut}`} (cause exacte, ne la devine pas).\nCiblage : ${JSON.stringify(camp.ciblage)}\nHypothèses du plan : ${JSON.stringify(camp.hypotheses ?? [])}\nRésultats : ${JSON.stringify(t)}` }],
       });
       return { sortie: r.data, jetons: r.jetons, modele: r.modele };

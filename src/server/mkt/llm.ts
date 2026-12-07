@@ -1,8 +1,16 @@
 import { ErreurDefinitive, ErreurTransitoire } from "./orchestrateur";
+import { contientCJK, sansBalises, RAPPEL_FRANCAIS, PRIORITE_DIRECT, PRIORITE_FOND, relireJson, type ModeRelecture } from "../ia";
+import { motsDe } from "../francais";
 
 /**
- * Client LLM des directions marketing. Par défaut Trooper (Gemma 4 26B-A4B, OpenAI-compatible) ;
- * la politique de modèle d'une version d'agent pourra router certaines tâches ailleurs (L12).
+ * Client LLM des directions marketing. Par défaut Trooper (Qwen depuis le 2026-12-05, servi sous
+ * l'ancien nom gemma-26b, OpenAI-compatible) ; la politique de modèle d'une version d'agent pourra
+ * router certaines tâches ailleurs (L12).
+ *
+ * Règles Qwen (brief infra du 2026-12-05) : priorité 0 pour les tours du directeur (le propriétaire
+ * attend), 5 pour le travail de fond des agents ; rappel de langue à la fin du dernier message
+ * utilisateur ; message utilisateur vide refusé ; balises ```json retirées ; sortie en chinois,
+ * japonais ou coréen → nouvel essai ; jamais de réflexion ni de message assistant pré-rempli.
  *
  * Garde-fous issus du banc d'essai (docs/marketing-department/MODEL_BENCHMARK.md) :
  * sortie JSON contrainte par schéma, troncature ou boucle de répétition → nouvel essai à une
@@ -15,11 +23,17 @@ export interface DefOutil { type: "function"; function: { name: string; descript
 export interface Reponse { message: Message; jetons: number; modele: string }
 
 export interface FournisseurLLM {
-  json<T>(o: { systeme: string; messages: Message[]; schema: object; maxTokens?: number; prioritaire?: boolean }): Promise<{ data: T; jetons: number; modele: string }>;
+  /** reflexion : mode réflexion borné de Qwen (reasoning_effort low, budget de jetons), pour les tâches de fond où le raisonnement compte. */
+  json<T>(o: { systeme: string; messages: Message[]; schema: object; maxTokens?: number; prioritaire?: boolean; reflexion?: boolean;
+    /** Texte libre en français : relecture des phrases suspectes, filtrée mot à mot (« direct » : priorité 0). */
+    relecture?: ModeRelecture }): Promise<{ data: T; jetons: number; modele: string }>;
   outils(o: { systeme: string; messages: Message[]; outils: DefOutil[]; maxTokens?: number; prioritaire?: boolean }): Promise<Reponse>;
 }
 
 const MODELE = process.env.MKT_LLM_MODEL ?? process.env.BH_LLM_MODEL ?? "gemma-26b";
+// Alias de repli si le nom de modèle disparaît (404) : Trooper sert le même Qwen sous les deux.
+const REPLI = process.env.BH_LLM_REPLI ?? "mistral-small3.2:24b";
+let modeleCourant = MODELE;
 const URL_LLM = () => `${process.env.TROOPER_LLM_URL ?? "http://172.18.0.1:17138/v1"}/chat/completions`;
 const MAX_PARALLELE = Number(process.env.MKT_LLM_CONCURRENCE ?? 2);
 
@@ -51,14 +65,30 @@ export function repetitif(t: string): boolean {
   return false;
 }
 
+/**
+ * Messages envoyés : consigne système, puis la conversation ; le rappel de langue est ajouté à la
+ * fin du DERNIER message utilisateur (même texte à chaque tour d'une boucle d'outils, pour que le
+ * cache de préfixe de vLLM reste utilisable). Un message utilisateur vide est refusé.
+ */
+export function preparerMessages(systeme: string, messages: Message[]): Message[] {
+  if (!messages.some((m) => m.role === "user")) throw new ErreurDefinitive("LLM : aucun message utilisateur, appel refusé");
+  if (messages.some((m) => m.role === "user" && !String(m.content ?? "").trim())) throw new ErreurDefinitive("LLM : message utilisateur vide, appel refusé");
+  let dernier = -1;
+  messages.forEach((m, i) => { if (m.role === "user") dernier = i; });
+  return [{ role: "system", content: systeme }, ...messages.map((m, i) =>
+    i === dernier && !String(m.content).trimEnd().endsWith(RAPPEL_FRANCAIS) ? { ...m, content: `${String(m.content).trimEnd()}\n\n${RAPPEL_FRANCAIS}` } : m)];
+}
+const priorite = (prioritaire?: boolean) => (prioritaire ? PRIORITE_DIRECT : PRIORITE_FOND);
+
 async function appel(corps: Record<string, unknown>, prioritaire = false): Promise<{ choix: { message: Message; finish_reason: string }; jetons: number }> {
   await jeton(prioritaire);
   try {
     const res = await fetch(URL_LLM(), {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: MODELE, ...corps }),
+      body: JSON.stringify({ model: modeleCourant, ...corps }),
       signal: AbortSignal.timeout(300_000),
     });
+    if (res.status === 404 && modeleCourant !== REPLI) { modeleCourant = REPLI; throw new ErreurTransitoire(`LLM 404 : repli sur ${REPLI}`); }
     if (res.status >= 500 || res.status === 429) throw new ErreurTransitoire(`LLM ${res.status}`);
     if (!res.ok) throw new ErreurDefinitive(`LLM ${res.status} : ${(await res.text()).slice(0, 300)}`);
     const d = (await res.json()) as { choices: { message: Message; finish_reason: string }[]; usage?: { total_tokens: number } };
@@ -135,17 +165,21 @@ export function degenere(t: string): string | null {
   return null;
 }
 
-async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolean): Promise<{ texte: string; fin: string; jetons: number; coupe: string | null }> {
+interface Flux { texte: string; fin: string; coupe: string | null }
+
+async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolean): Promise<{ choix: Flux[]; jetons: number }> {
   await jeton(prioritaire);
   const arret = new AbortController();
   const delai = setTimeout(() => arret.abort(), 300_000);
-  let texte = "", fin = "", jetons = 0, coupe: string | null = null;
+  const x: Flux = { texte: "", fin: "", coupe: null };
+  let jetons = 0;
   try {
     const res = await fetch(URL_LLM(), {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: MODELE, ...corps, stream: true, stream_options: { include_usage: true } }),
+      body: JSON.stringify({ model: modeleCourant, ...corps, stream: true, stream_options: { include_usage: true } }),
       signal: arret.signal,
     });
+    if (res.status === 404 && modeleCourant !== REPLI) { modeleCourant = REPLI; throw new ErreurTransitoire(`LLM 404 : repli sur ${REPLI}`); }
     if (res.status >= 500 || res.status === 429) throw new ErreurTransitoire(`LLM ${res.status}`);
     if (!res.ok || !res.body) throw new ErreurDefinitive(`LLM ${res.status} : ${(await res.text()).slice(0, 300)}`);
     const lecteur = res.body.getReader();
@@ -165,14 +199,14 @@ async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolea
         const d = JSON.parse(charge) as { choices?: { delta?: { content?: string }; finish_reason?: string | null }[]; usage?: { total_tokens: number } };
         if (d.usage) jetons = d.usage.total_tokens;
         const c = d.choices?.[0];
-        if (c?.delta?.content) texte += c.delta.content;
-        if (c?.finish_reason) fin = c.finish_reason;
+        if (c?.delta?.content) x.texte += c.delta.content;
+        if (c?.finish_reason) x.fin = c.finish_reason;
       }
-      if (++compte % 20 === 0 && (coupe = degenere(texte))) { arret.abort(); break; }
+      if (++compte % 20 === 0 && (x.coupe = degenere(x.texte))) { arret.abort(); break; }
     }
-    return { texte, fin, jetons, coupe };
+    return { choix: [x], jetons };
   } catch (e) {
-    if (coupe) return { texte, fin, jetons, coupe };
+    if (x.coupe) return { choix: [x], jetons };
     if (e instanceof ErreurDefinitive || e instanceof ErreurTransitoire) throw e;
     throw new ErreurTransitoire(`LLM injoignable : ${(e as Error).message}`);
   } finally {
@@ -181,39 +215,67 @@ async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolea
   }
 }
 
+const BUDGET_REFLEXION = Number(process.env.BH_LLM_BUDGET_REFLEXION ?? 1000);
+/** Pénalité de répétition (contre les boucles du décodage contraint) ; 1 ou 0 = non envoyée. */
+const PENALITE_REPETITION = Number(process.env.BH_LLM_PENALITE_REPETITION ?? 1.05);
+
 const trooper: FournisseurLLM = {
-  async json<T>(o: { systeme: string; messages: Message[]; schema: object; maxTokens?: number; prioritaire?: boolean }) {
+  async json<T>(o: { systeme: string; messages: Message[]; schema: object; maxTokens?: number; prioritaire?: boolean; reflexion?: boolean; relecture?: ModeRelecture }) {
     let jetons = 0;
     let derniere = "";
-    for (const temperature of [0.2, 0.5, 0.8]) {
-      const r = await appelJsonFlux({
-        temperature, max_tokens: o.maxTokens ?? 6000, repetition_penalty: 1.05,
-        messages: [{ role: "system", content: o.systeme }, ...o.messages],
-        response_format: { type: "json_schema", json_schema: { name: "sortie", strict: true, schema: o.schema } },
-      }, !!o.prioritaire);
-      jetons += r.jetons;
-      // Un JSON complet suivi d'espaces (ou coupé dans les espaces finaux) reste valable.
-      const utile = r.texte.trimEnd();
+    const messages = preparerMessages(o.systeme, o.messages);
+    // Relecture des phrases suspectes, filtrée mot à mot (ligne directrice Qwen du 2026-12-07) ; l'original reste si elle échoue.
+    const relu = async (data: T): Promise<T> => o.relecture
+      ? (await relireJson(data, o.relecture, { direct: o.prioritaire, permis: motsDe(...messages.map((m) => String(m.content ?? ""))) })).data
+      : data;
+    // Premier essai à 0 (sorties factuelles, brief Qwen) ; relances un peu aléatoires, sinon
+    // elles reproduiraient le même échec.
+    const temperatures = [0, 0.4, 0.6];
+    for (let essai = 0; essai < temperatures.length; essai++) {
+      let r: Awaited<ReturnType<typeof appelJsonFlux>>;
       try {
-        return { data: JSON.parse(utile) as T, jetons, modele: MODELE };
+        r = await appelJsonFlux({
+          temperature: temperatures[essai], ...(PENALITE_REPETITION > 1 ? { repetition_penalty: PENALITE_REPETITION } : {}), priority: priorite(o.prioritaire),
+          // Réflexion : forme du brief commun (chat_template_kwargs, jamais enable_thinking) ; le budget s'ajoute à la sortie.
+          ...(o.reflexion
+            ? { chat_template_kwargs: { reasoning_effort: "low" }, thinking_token_budget: BUDGET_REFLEXION, max_tokens: (o.maxTokens ?? 6000) + BUDGET_REFLEXION }
+            : { max_tokens: o.maxTokens ?? 6000 }),
+          messages,
+          response_format: { type: "json_schema", json_schema: { name: "sortie", strict: true, schema: o.schema } },
+        }, !!o.prioritaire);
+      } catch (e) {
+        if (String((e as Error).message).startsWith("LLM 404 : repli")) { essai--; continue; } // le repli ne consomme pas d'essai
+        throw e;
+      }
+      jetons += r.jetons;
+      const x = r.choix[0];
+      // Un JSON complet suivi d'espaces (ou coupé dans les espaces finaux) reste valable.
+      const utile = sansBalises(x.texte);
+      if (contientCJK(utile)) { derniere = "caractères chinois, japonais ou coréens dans la sortie"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue; }
+      try {
+        return { data: await relu(JSON.parse(utile) as T), jetons, modele: modeleCourant };
       } catch {
         // Sortie coupée (dégénérescence, troncature) : on garde ce qui a été écrit de valide.
         const repare = reparerJson(utile, o.schema);
-        if (repare && (r.coupe || r.fin === "length")) return { data: repare as T, jetons, modele: `${MODELE} (sortie réparée)` };
+        if (repare && (x.coupe || x.fin === "length")) return { data: await relu(repare as T), jetons, modele: `${modeleCourant} (sortie réparée)` };
         const fin = utile.slice(-160).replace(/\s+/g, " ");
-        derniere = r.coupe ? `sortie dégénérée (${r.coupe}, ${utile.length} car.) : …${fin}`
-          : r.fin === "length" ? `sortie tronquée (${utile.length} car.) : …${fin}` : `JSON invalide : …${fin}`;
+        derniere = x.coupe ? `sortie dégénérée (${x.coupe}, ${utile.length} car.) : …${fin}`
+          : x.fin === "length" ? `sortie tronquée (${utile.length} car.) : …${fin}` : `JSON invalide : …${fin}`;
+        console.warn(`LLM essai ${essai + 1} : ${derniere.slice(0, 120)}`);
       }
     }
     throw new ErreurTransitoire(`LLM : ${derniere}`);
   },
   async outils(o) {
-    const r = await appel({
-      temperature: 0.2, max_tokens: o.maxTokens ?? 2500, tool_choice: "auto", tools: o.outils,
-      messages: [{ role: "system", content: o.systeme }, ...o.messages],
-    }, o.prioritaire);
+    const corps = (temperature: number) => ({
+      temperature, max_tokens: o.maxTokens ?? 2500, tool_choice: "auto", tools: o.outils, priority: priorite(o.prioritaire),
+      messages: preparerMessages(o.systeme, o.messages),
+    });
+    let r = await appel(corps(0.2), o.prioritaire);
+    // Texte libre passé en chinois, japonais ou coréen : un nouvel essai, un peu plus aléatoire.
+    if (contientCJK(r.choix.message.content ?? "")) r = await appel(corps(0.5), o.prioritaire);
     const m = r.choix.message;
-    return { message: { role: "assistant", content: m.content ?? null, ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) }, jetons: r.jetons, modele: MODELE };
+    return { message: { role: "assistant", content: m.content ?? null, ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) }, jetons: r.jetons, modele: modeleCourant };
   },
 };
 

@@ -39,7 +39,7 @@ export function sansCitation(texte: string): string {
   return (coupe > 0 ? texte.slice(0, coupe) : texte).trim();
 }
 
-async function trier(texte: string): Promise<{ classe: (typeof CLASSES)[number] | "a_lire"; confiance: number }> {
+export async function trier(texte: string): Promise<{ classe: (typeof CLASSES)[number] | "a_lire"; confiance: number }> {
   const base = (process.env.TROOPER_LLM_URL ?? "http://172.18.0.1:17138/v1").replace(/\/v1$/, "");
   const res = await fetch(`${base}/v1/decide`, {
     method: "POST",
@@ -48,7 +48,7 @@ async function trier(texte: string): Promise<{ classe: (typeof CLASSES)[number] 
       context: texte.slice(0, 4000),
       system: "Tu classes la réponse d'un prospect à un email de prospection B2B. interesse : veut en savoir plus, un appel, un rendez-vous, une documentation. pas_maintenant : pas le moment, recontacter plus tard. mauvaise_personne : renvoie vers quelqu'un d'autre. objection : déjà équipé, trop cher, pas concerné, avec une raison. absent : réponse d'absence. stop : refuse d'être recontacté.",
       questions: [{ id: "classe", kind: "choice", question: "Nature de la réponse ?", choices: CLASSES }],
-      priority: -5,
+      priority: 5, // traitement de fond (brief Qwen : 5 en lot, 0 en direct)
     }),
     signal: AbortSignal.timeout(60_000),
   });
@@ -58,13 +58,16 @@ async function trier(texte: string): Promise<{ classe: (typeof CLASSES)[number] 
   return { classe: confiance < 0.7 ? "a_lire" : (a.value as (typeof CLASSES)[number]), confiance };
 }
 
-async function brouillonReponse(fil: string, classe: string, prenom: string | null, signataire: string): Promise<{ resume: string; brouillon: string }> {
+export async function brouillonReponse(fil: string, classe: string, prenom: string | null, signataire: string): Promise<{ resume: string; brouillon: string }> {
   const { data } = await json<{ resume: string; brouillon: string }>({
     systeme: "Tu prépares, pour un commercial, la réponse à un prospect qui a répondu à une prospection. Résumé : une phrase factuelle de ce que dit le prospect. Brouillon : réponse courte (80 mots au plus), vouvoiement, sans superlatif, qui répond à sa question ou propose deux créneaux si un échange est souhaité. Aucun fait inventé, aucun tarif, et ne promets ni pièce jointe ni document : le commercial les ajoutera lui-même s'il le souhaite.",
     utilisateur: `Classe : ${classe}. Prénom du prospect : ${prenom ?? "?"}. Signataire : ${signataire}.\n\nFil :\n${fil.slice(0, 6000)}`,
     schema: { type: "object", additionalProperties: false, required: ["resume", "brouillon"],
       properties: { resume: { type: "string", maxLength: 300 }, brouillon: { type: "string", maxLength: 900 } } },
     maxTokens: 800,
+    rappel: "Résumé : une phrase. Brouillon : 80 mots au plus, aucun tarif, aucun fait absent du fil.",
+    // Relecture des phrases suspectes, filtrée mot à mot (mots anglais, déformés, collés, sans accents).
+    relecture: "lot",
   });
   // Texte brut : le modèle glisse parfois des <br>.
   return { ...data, brouillon: data.brouillon.replace(/<br\s*\/?>/gi, "\n") };

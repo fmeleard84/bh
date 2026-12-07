@@ -1,5 +1,6 @@
 import { sysSql } from "./db";
 import { normaliser } from "./texte";
+import { departementsDeLaZone } from "./departements";
 import { json, prompt } from "./ia";
 import { chercher } from "./sources/recherche-entreprises";
 import { lire } from "./sources/web";
@@ -139,12 +140,24 @@ export async function repondre(rechercheId: string, message: string) {
     `Dirigeant : ${message}`,
   ].join("\n");
 
-  const { data } = await json<Sortie>({ systeme: await prompt("conseiller"), utilisateur: contexte, schema: SCHEMA, maxTokens: 3000 });
+  const { data } = await json<Sortie>({ systeme: await prompt("conseiller"), utilisateur: contexte, schema: SCHEMA, maxTokens: 3000, direct: true,
+    rappel: "« reponse » : texte simple, 120 mots au plus. « departements » : uniquement ceux de la zone dont parle le dirigeant, aucun autre.",
+    // Le dirigeant attend : seules les phrases suspectes au dictionnaire sont relues (ligne directrice Qwen du 2026-12-07).
+    relecture: "direct" });
   let proposition: Proposition | null = null;
   if (data.propose) {
     const naf = choisirNaf(data.cible.naf);
     proposition = nettoyer({ ...data.cible, naf: naf.codes });
     proposition.ecartes = [...naf.notes, ...(proposition.ecartes ?? [])];
+    // Contrôle par le code : quand le dirigeant nomme une région, aucun département hors de cette zone.
+    const zone = departementsDeLaZone(normaliser(message));
+    if (zone) {
+      const hors = proposition.departements.filter((d) => !zone.has(d.toUpperCase()));
+      if (hors.length) {
+        proposition.departements = proposition.departements.filter((d) => zone.has(d.toUpperCase()));
+        proposition.ecartes.push(`Département${hors.length > 1 ? "s" : ""} ${hors.join(", ")} retiré${hors.length > 1 ? "s" : ""} : hors de la zone demandée.`);
+      }
+    }
     if (proposition.cible_existante && !cibles.some((c) => c.code === proposition!.cible_existante)) proposition.cible_existante = "";
     const avant = cibles.find((c) => c.code === proposition!.cible_existante);
     proposition.volume = await volume({

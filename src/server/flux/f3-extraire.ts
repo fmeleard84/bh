@@ -7,15 +7,17 @@ import { evenement } from "./runs";
 import { desobfusquer } from "./f4-contacts";
 
 /**
- * F3 — Crawler et extraire. Lit l'accueil et jusqu'à 6 pages utiles d'un site
+ * F3 — Crawler et extraire. Lit l'accueil et jusqu'à 10 pages utiles d'un site
  * PROUVÉ, puis l'Extracteur (Gemma local) relève les faits et les personnes.
  *
  * Garde-fou anti-invention, appliqué ici et non confié au modèle : un fait n'est
  * gardé que si sa citation figure réellement dans la page citée ; un email ou
  * un téléphone que s'il est écrit tel quel dans une page lue.
  */
-const PAGES_MAX = 6;
-const CARACTERES_PAR_PAGE = 6_000;
+// Limites réglables pour les essais ; valeurs par défaut mesurées le 2026-12-06 (voir MODEL_BENCHMARK § 7).
+const PAGES_MAX = Number(process.env.BH_F3_PAGES ?? 10);
+const CARACTERES_PAR_PAGE = Number(process.env.BH_F3_CARACTERES ?? 15_000);
+const FAITS_MAX = Number(process.env.BH_F3_FAITS ?? 30);
 
 const TYPES_COMMUNS = ["activite_declaree", "clientele", "pour_compte_de", "nb_domaines", "regions_domaines", "zone", "catalogue_pro",
   "commande_en_ligne", "expedition", "equipe", "douane", "boutique_en_ligne", "autre"] as const;
@@ -43,7 +45,7 @@ const schema = (types: string[]) => ({
     },
     faits: {
       type: "array",
-      maxItems: 20,
+      maxItems: FAITS_MAX,
       items: {
         type: "object",
         additionalProperties: false,
@@ -170,7 +172,8 @@ export async function extraire(siren: string, ligneCode: string) {
       ...pages.map((p) => `\n=== PAGE ${p.url} ===\n${p.texte.slice(0, CARACTERES_PAR_PAGE)}`),
     ].join("\n"),
     schema: schema(types),
-    maxTokens: 6000,
+    maxTokens: Math.max(6000, FAITS_MAX * 300),
+    rappel: "Chaque extrait est un passage CONTINU de la page, copié caractère pour caractère (mêmes majuscules, même ponctuation) : ne regroupe jamais des éléments de liste éloignés, ne corrige rien.",
   });
 
   const maintenant = new Date();
