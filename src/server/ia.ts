@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { connu, motsDe, motsSuspects, remplacementsPour, textesLibres } from "./francais";
+import { aConfierAuModele, corrigerGrammaire, fauteDeGrammaire, verifier } from "./grammaire";
 
 /**
  * Appels au LLM local (Trooper) avec sortie JSON contrainte par schéma. Depuis le 2026-12-05,
@@ -98,13 +99,15 @@ export interface BilanRelecture {
   refusees: number;
   exemples: { avant: string; apres: string }[];
   ecartees: { avant: string; propose: string }[];
+  /** Corrections grammaticales sûres (LanguageTool, sans modèle). */
+  grammaire: { avant: string; apres: string; regle: string }[];
 }
-const bilanVide = (): BilanRelecture => ({ relus: 0, corriges: 0, acceptees: 0, refusees: 0, exemples: [], ecartees: [] });
+const bilanVide = (): BilanRelecture => ({ relus: 0, corriges: 0, acceptees: 0, refusees: 0, exemples: [], ecartees: [], grammaire: [] });
 
 /** Relit une phrase suspecte ; renvoie la proposition brute du modèle (l'original si vide, coupée ou en échec). */
-async function relire(phrase: string, direct: boolean): Promise<string> {
+async function relire(phrase: string, direct: boolean, consigneImposee?: string): Promise<string> {
   const imposes = remplacementsPour(phrase);
-  const consigne = imposes.length ? `${RELIRE} Remplacements imposés : ${imposes.map(([a, b]) => `${a} → ${b}`).join(" ; ")}.` : RELIRE;
+  const consigne = consigneImposee ?? (imposes.length ? `${RELIRE} Remplacements imposés : ${imposes.map(([a, b]) => `${a} → ${b}`).join(" ; ")}.` : RELIRE);
   await jeton();
   try {
     const res = await fetch(URL_CHAT(), {
@@ -247,6 +250,77 @@ export function relectureSure(avant: string, apres: string, permis: Set<string> 
   return true;
 }
 
+/**
+ * Grammaire en deux niveaux. 1) Corrections sûres de LanguageTool, appliquées par le code. 2) Les autres
+ * fautes de grammaire relevées (conjugaison, accord…) : la phrase est relue par le modèle avec le
+ * diagnostic, et sa version n'est gardée que si LanguageTool n'y relève plus rien, que seuls les mots
+ * fautifs (et les petits mots d'accord) ont changé, et que les garde-fous habituels passent.
+ * (« Je clore ma relance », « Je closes ma séquence » : la proposition de LanguageTool, « close », était fausse.)
+ */
+async function relireGrammaire(texte: string, direct: boolean, bilan: BilanRelecture): Promise<string> {
+  const g = await corrigerGrammaire(texte);
+  bilan.grammaire.push(...g.corrections);
+  const constats = (await verifier(g.texte))?.filter(aConfierAuModele) ?? [];
+  if (!constats.length) return g.texte;
+  const morceaux = phrases(g.texte);
+  let debut = 0;
+  const bornes = morceaux.map((m) => { const b = [debut, debut + m.length]; debut += m.length; return b; });
+  await Promise.all(morceaux.map(async (m, i) => {
+    const ici = constats.filter((c) => c.debut >= bornes[i][0] && c.debut < bornes[i][1]).map((c) => ({ ...c, debut: c.debut - bornes[i][0] }));
+    if (!ici.length) return;
+    const fautes = ici.map((c) => `« ${m.slice(c.debut, c.debut + c.longueur)} » : ${c.message}`).join(" ; ");
+    bilan.relus++;
+    const zone = new Set(ici.flatMap((c) => (m.slice(c.debut, c.debut + c.longueur).match(/[\p{L}\p{M}\d]+/gu) ?? []).map((w) => w.toLowerCase())));
+    // Deux essais : corriger la forme ; sinon remplacer le mot fautif par un mot courant de même sens
+    // (« Je clore ma relance » : le modèle ne sait pas conjuguer « clore », « Je clos » ou « Je termine » conviennent).
+    const consignes = [
+      `Recopie cette phrase à l'identique en corrigeant UNIQUEMENT ces fautes de grammaire : ${fautes}. Ne change aucun autre mot. Réponds par la phrase seule.`,
+      `Recopie cette phrase à l'identique, sauf ces fautes de grammaire : ${fautes}. Remplace chaque mot fautif par un mot courant de même sens, correctement conjugué ou accordé (par exemple « termine » au lieu d'un verbe rare). Ne change aucun autre mot. Réponds par la phrase seule.`,
+    ];
+    // D'abord les propositions de LanguageTool, une à une, gardées seulement s'il valide lui-même le résultat
+    // (« Je clore » → « Je clos » validé ; « Je closes » → « Je close » rejeté par une autre de ses règles).
+    let courant = m;
+    for (const c of [...ici].sort((x, y) => y.debut - x.debut)) {
+      for (const r of c.remplacements.filter((x) => x && !x.startsWith("(")).slice(0, 4)) {
+        const essai = courant.slice(0, c.debut) + r + courant.slice(c.debut + c.longueur);
+        const v = await verifier(essai);
+        if (v && !v.some((x) => fauteDeGrammaire(x) && x.debut <= c.debut + r.length && x.debut + x.longueur >= c.debut) && relectureSure(courant, essai)) { courant = essai; break; }
+      }
+    }
+    if (courant !== m && (await verifier(courant))?.some(fauteDeGrammaire) === false) {
+      bilan.acceptees++; bilan.corriges++;
+      bilan.grammaire.push({ avant: m.trim(), apres: courant.trim(), regle: ici.map((c) => c.regle).join("+") });
+      morceaux[i] = courant;
+      return;
+    }
+    for (const consigne of consignes) {
+      const propose = await relire(m, direct, consigne);
+      if (propose.trim() === m.trim()) continue;
+      const apres = await verifier(propose);
+      const ok = apres !== null && !apres.some(fauteDeGrammaire) && changementsLimites(m, propose, zone) && relectureSure(m, propose);
+      if (!ok) { bilan.refusees++; if (bilan.ecartees.length < 30) bilan.ecartees.push({ avant: m.trim(), propose: propose.trim() }); continue; }
+      bilan.acceptees++; bilan.corriges++;
+      bilan.grammaire.push({ avant: m.trim(), apres: propose.trim(), regle: ici.map((c) => c.regle).join("+") });
+      morceaux[i] = propose;
+      return;
+    }
+  }));
+  return morceaux.join("");
+}
+
+/** Vrai si la nouvelle phrase ne change que des mots de la zone fautive ou des petits mots d'accord. */
+export function changementsLimites(original: string, nouveau: string, zone: Set<string>): boolean {
+  for (const bl of blocs(tokens(original), tokens(nouveau))) {
+    if ("egal" in bl) continue;
+    const A = bl.a.filter(estMot), B = bl.b.filter(estMot);
+    if (!A.length && !B.length) continue; // ponctuation, espaces
+    if (!A.every((x) => zone.has(x.toLowerCase()) || PETITS.has(x.toLowerCase()))) return false;
+    if (!A.length && !B.every((x) => PETITS.has(x.toLowerCase()))) return false;
+    if (B.length > A.length + 2) return false;
+  }
+  return true;
+}
+
 /** Une phrase suspecte : relue, filtrée mot à mot, puis garde-fous. Renvoie la phrase gardée. */
 export async function corrigerPhrase(phrase: string, direct: boolean, permis: Set<string> = new Set(), bilan: BilanRelecture = bilanVide()): Promise<string> {
   bilan.relus++;
@@ -284,7 +358,8 @@ export async function relireJson<T>(data: T, _mode: ModeRelecture, opts: { direc
       if (!motsSuspects(m, opts.permis).length) return;
       morceaux[i] = await corrigerPhrase(m, !!opts.direct, opts.permis, bilan);
     }));
-    t.poser(morceaux.join(""));
+    // Puis la grammaire entre mots connus (accords, conjugaisons, élisions), sur tout le texte.
+    t.poser(await relireGrammaire(morceaux.join(""), !!opts.direct, bilan));
   }));
   return { data: copie, bilan };
 }

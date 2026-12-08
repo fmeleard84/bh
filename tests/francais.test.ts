@@ -62,3 +62,33 @@ describe("garde-fous de la relecture (ligne directrice Qwen)", async () => {
     expect(phrases(t).length).toBe(5);
   });
 }, 30_000);
+
+import { appliquer, type Constat } from "../src/server/grammaire";
+describe("grammaire : corrections sûres de LanguageTool", () => {
+  const c = (regle: string, categorie: string, texte: string, fautif: string, remplacements: string[]): Constat =>
+    ({ regle, categorie, debut: texte.indexOf(fautif), longueur: fautif.length, remplacements, message: "" });
+  it("élision, subjonctif, accord du déterminant ; règles non sûres ignorées", () => {
+    const t = "Je écris pour une échange. Je vous écrive à propos de Isoligne. Velosiq est utile.";
+    const r = appliquer(t, [
+      c("ELISION", "CAT_ELISION", t, "Je écris", ["J'écris"]),
+      c("D_N", "AGREEMENT", t, "une échange", ["un échange", "des échanges"]),
+      c("V_SUB_V_IND", "CAT_GRAMMAIRE", t, "écrive", ["écris", "écrit"]),
+      c("FR_SPELLING_RULE", "TYPOS", t, "Velosiq", ["Vélos"]),
+    ]);
+    expect(r.texte).toBe("J'écris pour un échange. Je vous écris à propos de Isoligne. Velosiq est utile.");
+    expect(r.corrections.map((x) => x.regle)).toEqual(["ELISION", "D_N", "V_SUB_V_IND"]);
+  });
+  it("n'accorde jamais un pluriel vers un singulier", () => {
+    const t = "des échange utiles";
+    expect(appliquer(t, [c("D_N", "AGREEMENT", t, "des échange", ["des échanges", "un échange"])]).texte).toBe(t);
+  });
+});
+
+import { eliderNomsPropres } from "../src/server/grammaire";
+describe("élision devant un nom propre", () => {
+  it("de Isoligne → d'Isoligne, que Orange → qu'Orange ; rien devant une consonne ni dans un mot", () => {
+    expect(eliderNomsPropres("Francis, de Isoligne, plus rapide que Orange. Jamil, de Velosiq. Le monde Entier.").texte)
+      .toBe("Francis, d'Isoligne, plus rapide qu'Orange. Jamil, de Velosiq. Le monde Entier.");
+    expect(eliderNomsPropres("la mode Ete").texte).toBe("la mode Ete");
+  });
+});

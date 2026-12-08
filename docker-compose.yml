@@ -34,6 +34,24 @@ services:
     mem_limit: 256m
     networks: [internal]
 
+  # Correcteur grammatical (LanguageTool, libre, local) : accords, conjugaisons, élisions que le
+  # dictionnaire mot à mot ne voit pas. Aucun texte ne sort de la machine.
+  languagetool:
+    # LanguageTool 6.8 (build du 2026-11-25), version figée : une mise à jour se teste d'abord (tests/francais, banc).
+    image: erikvl87/languagetool@sha256:4010609d184061db012accb65526349cddc7c15166c150b8b6bf69e465ffd731
+    restart: unless-stopped
+    environment:
+      Java_Xms: 256m
+      Java_Xmx: 2g
+      # Chaîne d'analyse gardée en mémoire : sans cela, chaque requête en français la reconstruisait (≈ 1 s).
+      langtool_pipelineCaching: "true"
+      langtool_maxPipelinePoolSize: "8"
+      langtool_pipelineExpireTimeInSeconds: "3600"
+    ports:
+      - "127.0.0.1:8010:8010"
+    mem_limit: 3g
+    networks: [internal]
+
   web:
     build: .
     restart: unless-stopped

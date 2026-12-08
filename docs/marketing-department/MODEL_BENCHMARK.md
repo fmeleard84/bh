@@ -217,3 +217,18 @@ Sources : § 2, § 6 et § 8 (Gemma : production jusqu'au 05/12 et notes du 01-0
 | Conseiller | sans chiffres | comptages réels du registre pour la zone de la question (3/3 sur l'essai Bretagne) |
 
 Restes connus : la lecture des sites ne relève pas toujours les mêmes faits (7 à 14 selon les passages), d'où l'écart de notes entre passages (MGI, L4) ; quelques fautes de grammaire non repérées par le dictionnaire (« Je vous écrive ») ; codes NAF proposés par le conseiller parfois faux (25.73A pour des cabinets de conseil), signalés avec leur libellé officiel ; site de Clariane résolu vers son site de recrutement (F2).
+
+## 10. Grammaire : LanguageTool (2026-12-08)
+
+Le contrôle au dictionnaire (mot à mot) ne voit pas les fautes entre mots connus. Ajout de **LanguageTool 6.8**, libre, hébergé dans BH (`languagetool`, image figée par empreinte, 2 Go, chaîne d'analyse en cache : 50 ms par contrôle au lieu de 1 s). Aucun texte ne sort de la machine. Si le service ne répond pas, le texte reste tel quel.
+
+Branché dans `relireJson` (`src/server/ia.ts`) : tous les textes libres (messages, réponses, point hebdo, conseiller, agents, directeur) passent par lui, après la relecture au dictionnaire. Deux niveaux (`src/server/grammaire.ts`) :
+1. **Corrigé par le code** (correction certaine) : élision (« Je écris », « que un »), élision devant un nom propre (« de Isoligne »), déterminant (« une échange »), « cet créneau », subjonctif après « je » (« Je vous écrive »), virgule avant « mais » et « car », mot répété (« ne ne »).
+2. **Confié au modèle avec le diagnostic** (liste fermée de règles : conjugaison après un pronom, participe, « a » / « à », nombre après un chiffre) : d'abord les propositions de LanguageTool, gardées seulement s'il valide le résultat ; sinon le modèle, en deux essais (corriger, puis remplacer le mot par un mot courant). Gardé seulement si LanguageTool ne relève plus rien et si seuls les mots fautifs ont changé.
+
+Règles écartées après mesure sur 115 000 mots de livrables et 15 000 mots de messages réels, faute de fiabilité : P_V_PAS (« L'activité est quasi nulle » → « n'est »), AU_MOIS_AU_MOINS, OU, LA_LA, DES_DES_ACCENT, J_N, ACCORD_SUJET_VERBE, accords d'adjectif éloigné, conditionnel / futur.
+
+| | Avant | Après |
+|---|---|---|
+| Vraies fautes de grammaire, sorties Qwen du 08/12 (8 959 mots) | 7 (« Je clore », « Je closes », « une échange », « cet créneau », « Je écris », « Je vous écrive », « de Isoligne ») | 0 sur les 39 textes régénérés (2 158 mots) ; 10 cas témoins justes, 7 phrases justes intactes |
+| Durée de rédaction d'une séquence (F6) | 8 à 11 s | 8 à 10 s |
