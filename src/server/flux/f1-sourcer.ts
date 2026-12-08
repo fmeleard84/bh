@@ -79,6 +79,16 @@ export function annee(x: unknown): number | null {
   return m ? Number(m[0]) : null;
 }
 
+/**
+ * Le registre range parmi les « dirigeants » des personnes qui ne décident de rien dans la société :
+ * commissaires aux comptes (contrôleurs extérieurs), liquidateurs, administrateurs et mandataires
+ * judiciaires. Leur écrire est une faute (banc Velosiq du 2026-12-08 : message à un commissaire aux
+ * comptes suppléant de TTOM, qui citait sa fonction).
+ */
+export function decideur(qualite: string | null | undefined): boolean {
+  return !/commissaire aux comptes|liquidateur|administrateur judiciaire|mandataire judiciaire|mandataire ad hoc/i.test(qualite ?? "");
+}
+
 /** Écrit la société, son ciblage et ses dirigeants. Rend true si le ciblage est nouveau. */
 async function enregistrer(r: Resultat, ligneCode: string): Promise<boolean> {
   const sql = sysSql();
@@ -103,8 +113,8 @@ async function enregistrer(r: Resultat, ligneCode: string): Promise<boolean> {
       await tx`
         insert into hub.contacts (siren, prenom, nom, qualite, annee_naissance, role_cible, source, collecte_le)
         values (${r.siren}, ${premierPrenom(d.prenoms)}, ${nomPropre(d.nom)}, ${d.qualite ?? null},
-          ${annee(d.annee_de_naissance)}, true, ${SOURCE}, ${maintenant})
-        on conflict (siren, lower(nom), lower(coalesce(prenom, ''))) do update set qualite = excluded.qualite, maj_le = now()`;
+          ${annee(d.annee_de_naissance)}, ${decideur(d.qualite)}, ${SOURCE}, ${maintenant})
+        on conflict (siren, lower(nom), lower(coalesce(prenom, ''))) do update set qualite = excluded.qualite, role_cible = excluded.role_cible, maj_le = now()`;
     }
 
     const nouveau = await tx`insert into hub.ciblages (siren, ligne_code) values (${r.siren}, ${ligneCode})

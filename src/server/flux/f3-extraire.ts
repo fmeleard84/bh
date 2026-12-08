@@ -5,6 +5,7 @@ import { lire, type PageLue } from "../sources/web";
 import { normaliser } from "../texte";
 import { evenement } from "./runs";
 import { desobfusquer } from "./f4-contacts";
+import { agrementOea, LIBELLE_OEA } from "../sources/oea";
 
 /**
  * F3 — Crawler et extraire. Lit l'accueil et jusqu'à 10 pages utiles d'un site
@@ -147,7 +148,7 @@ export async function extraire(siren: string, ligneCode: string) {
   const sql = sysSql();
   const [e] = await sql`select * from hub.entreprises where siren = ${siren}`;
   if (!e?.site_verifie) return { siren, faits: 0, raison: "site non prouvé" };
-  const [l] = await sql`select faits, scan_technique from hub.lignes where code = ${ligneCode}`;
+  const [l] = await sql`select faits, scan_technique, grille_signal from hub.lignes where code = ${ligneCode}`;
   const propres = (l?.faits ?? {}) as Record<string, string>;
   const types = [...TYPES_COMMUNS, ...Object.keys(propres).filter((t) => !(TYPES_COMMUNS as readonly string[]).includes(t))];
 
@@ -192,6 +193,20 @@ export async function extraire(siren: string, ligneCode: string) {
     gardes += r.length;
   }
 
+  // Agrément OEA vérifié dans la base européenne, pour les lignes dont la grille en tient compte : un fait
+  // officiel, même quand le site n'en parle pas (et une preuve quand il en parle).
+  if (/\b(OEA|AEO)\b|op[ée]rateur [ée]conomique agr[ée][ée]/i.test(JSON.stringify(l?.grille_signal ?? []))) {
+    const oea = await agrementOea([e.nom, ...((e.enseignes as string[] | null) ?? [])]);
+    if (oea) {
+      const valeur = `${LIBELLE_OEA[oea.type] ?? oea.type}, en vigueur depuis le ${oea.date} (base européenne des OEA)`;
+      const empreinte = createHash("sha256").update([siren, "douane", normaliser(valeur), oea.url].join("|")).digest("hex");
+      const r = await sql`insert into hub.signaux (siren, type, valeur, preuve_url, extrait, empreinte, source, collecte_le)
+                          values (${siren}, 'douane', ${valeur}, ${oea.url}, ${`${oea.titulaire} | France | ${oea.autorite} | ${oea.type} | ${oea.date}`}, ${empreinte}, 'registre:oea', ${maintenant})
+                          on conflict (empreinte) do nothing returning id`;
+      gardes += r.length;
+    }
+  }
+
   if (l?.scan_technique) {
     for (const f of scanTechnique(pages)) {
       const empreinte = createHash("sha256").update([siren, f.type, normaliser(f.valeur), f.preuve_url].join("|")).digest("hex");
@@ -223,10 +238,11 @@ export async function extraire(siren: string, ligneCode: string) {
     const generique = email ? /^(contact|info|infos|bonjour|hello|commercial|commandes?|admin|accueil|vente|ventes|office|secretariat)@/.test(email) : false;
     const mobile = tel && /^0[67]/.test(chiffres(tel)) ? tel : null;
     await sql`
-      insert into hub.contacts (siren, prenom, nom, qualite, email, email_statut, email_source, telephone_mobile, telephone_fixe, tel_source, source, collecte_le)
+      insert into hub.contacts (siren, prenom, nom, qualite, email, email_statut, email_source, telephone_mobile, telephone_fixe, tel_source, role_cible, source, collecte_le)
       values (${siren}, ${p.prenom}, ${p.nom}, ${p.role}, ${email}, ${generique ? "generique" : "inconnu"}, ${email ? p.preuve_url : null},
-              ${mobile}, ${tel && !mobile ? tel : null}, ${tel ? p.preuve_url : null}, ${`site:${p.preuve_url}`}, ${maintenant})
+              ${mobile}, ${tel && !mobile ? tel : null}, ${tel ? p.preuve_url : null}, ${dirigeantDuSite(p.role)}, ${`site:${p.preuve_url}`}, ${maintenant})
       on conflict (siren, lower(nom), lower(coalesce(prenom, ''))) do update set
+        role_cible = hub.contacts.role_cible or excluded.role_cible,
         email = coalesce(hub.contacts.email, excluded.email),
         email_statut = case when hub.contacts.email is null then excluded.email_statut else hub.contacts.email_statut end,
         email_source = coalesce(hub.contacts.email_source, excluded.email_source),
@@ -239,4 +255,16 @@ export async function extraire(siren: string, ligneCode: string) {
   await sql`update hub.ciblages set statut = 'enrichi', maj_le = now() where siren = ${siren} and ligne_code = ${ligneCode} and statut = 'source'`;
   await evenement({ siren, ligne: ligneCode, type: "site_lu", donnees: { pages: pages.map((p) => p.url), faits: gardes, rejets }, acteur: "F3" });
   return { siren, pages: pages.length, faits: gardes, rejets: rejets.length, personnes: data.personnes.length };
+}
+
+/**
+ * Une personne citée sur le site avec un rôle de dirigeant est un contact à viser : sans cela, une société
+ * dont le registre ne nomme que ses commissaires aux comptes (président personne morale) n'avait personne
+ * à qui écrire, alors que son site nomme son représentant légal (TTOM, banc du 2026-12-08).
+ */
+export function dirigeantDuSite(role: string | null | undefined): boolean {
+  const r = role ?? "";
+  // Contrôleurs extérieurs, vice-présidents, et personnes d'une autre société citées sur le site (« CEO de Google Cloud », « … chez bioMérieux »).
+  if (/commissaire aux comptes|liquidateur|mandataire|\bvice\b|\bchez\b|\bde google\b|google|microsoft|amazon/i.test(r)) return false;
+  return /\b(g[ée]rante?|pr[ée]sidente?|directeur g[ée]n[ée]ral|directrice g[ée]n[ée]rale|repr[ée]sentante? l[ée]gale?|dirigeante?|fondat(eur|rice)|co-?fondat(eur|rice)|pdg|ceo|directeur associ[ée]|associ[ée] g[ée]rant)\b/i.test(r);
 }

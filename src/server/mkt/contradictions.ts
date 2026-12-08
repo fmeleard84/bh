@@ -34,12 +34,32 @@ export async function releverContradictions(declare: string, sources: { url: str
     messages: [{ role: "user", content: `Déclarations du propriétaire :\n${declare.slice(0, 6000)}\n\nPages lues :\n${pages.map((p) => `<source url="${p.url}">\n${p.texte.slice(0, 8000)}\n</source>`).join("\n\n").slice(0, 60000)}\n\nÉcarts de fait seulement. Chaque extrait est un passage continu de la page citée.` }],
   });
   const parUrl = new Map(pages.map((p) => [p.url, normaliser(p.texte)]));
-  const gardees = r.data.contradictions.filter((c) => {
+  const citees = r.data.contradictions.filter((c) => {
     const texte = parUrl.get(c.source_url);
     const e = normaliser(c.extrait);
     return texte !== undefined && e.length >= 4 && texte.includes(e);
   });
+  // Second filtre : les deux énoncés sont-ils réellement incompatibles ? Sans lui, Qwen relevait
+  // « nous visons d'abord les DOM » contre « la page cite six territoires desservis » (banc du 2026-12-08).
+  const verdicts = await Promise.all(citees.map((c) => incompatibles(c)));
+  const gardees = citees.filter((_, i) => verdicts[i] !== false);
   return { contradictions: gardees, rejetees: r.data.contradictions.length - gardees.length, jetons: r.jetons, modele: r.modele };
+}
+
+/**
+ * Faux seulement si le modèle juge, avec une confiance d'au moins 0,85, que les deux énoncés peuvent être
+ * vrais ensemble ; sinon l'écart est gardé (un écart est une question au propriétaire, pas une conclusion).
+ * L'écart formulé est transmis : sur un extrait court (« Raison sociale LUNA »), le verdict seul se trompait.
+ */
+export async function incompatibles(c: Contradiction): Promise<boolean | null> {
+  const v = await llm().decider?.({
+    systeme: "Tu vérifies un écart de fait relevé entre ce que déclare le propriétaire d'une entreprise et une page de son site. Deux énoncés sont incompatibles s'ils ne peuvent pas être vrais en même temps : deux éditeurs ou raisons sociales différents, deux prix, deux adresses, deux nombres différents pour la même chose. Ne sont PAS incompatibles : un ordre de priorité face à une liste, une précision en plus, une information présente d'un seul côté, une différence de formulation.",
+    contexte: `Déclaration du propriétaire : ${c.declaration}\nExtrait de la page ${c.source_url} : « ${c.extrait} »\nÉcart relevé : ${c.ecart}`,
+    question: "Ces deux énoncés sont-ils incompatibles ?",
+    choix: ["oui", "non"],
+  });
+  if (!v) return null;
+  return !(v.valeur === "non" && v.confiance >= 0.85);
 }
 
 /** Question ouverte ajoutée au livrable pour chaque écart vérifié. */

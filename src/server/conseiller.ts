@@ -126,11 +126,24 @@ export async function repondre(rechercheId: string, message: string) {
   const aLire = [...new Set([...cites, ...avant, ...(r.site ? [r.site] : [])].map((u) => u.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0].toLowerCase()))].slice(0, 2);
   const pages = (await Promise.all(aLire.map(lireSite))).flat();
 
+  // Comptages au registre pour la zone dont parle le dirigeant (ou les zones des cibles s'il demande « combien ») :
+  // sans eux, le conseiller répondait « je n'ai pas de base SIRENE sous les yeux » (banc Velosiq du 2026-12-08).
+  const zoneDemandee = departementsDeLaZone(normaliser(message));
+  const comptages = zoneDemandee || /\bcombien\b|nombre d.entreprises|taille du march/i.test(message)
+    ? (await Promise.all(cibles.filter((c) => c.naf?.length).slice(0, 3).map(async (c) => {
+        const deps = zoneDemandee ? [...zoneDemandee] : c.departements;
+        const n = await volume({ naf: c.naf, departements: deps, effectif_min: c.effectif_min ?? "", effectif_max: c.effectif_max ?? "" });
+        const tous = await volume({ naf: c.naf, departements: deps, effectif_min: "", effectif_max: "" });
+        return n === null ? null : `- NAF ${c.naf.join(", ")} (cible ${c.code}), départements ${deps.join(", ") || "toute la France"} : ${n} entreprise${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""} dans la tranche d'effectif de la cible, ${tous ?? "?"} toutes tailles confondues.`;
+      }))).filter(Boolean)
+    : [];
+
   const contexte = [
     `Société : ${r.nom}${r.raison_sociale && r.raison_sociale !== r.nom ? ` (${r.raison_sociale})` : ""}${r.site ? `, ${r.site}` : ""}.`,
     `Ce qu'elle vend : ${r.presentation || "à demander au dirigeant"}.`,
     cibles.length ? "Cibles existantes :" : "Aucune cible définie pour l'instant.",
     ...cibles.map((c) => `- ${c.code} « ${c.nom} » : ${c.description ?? ""} NAF ${c.naf.join(", ") || "?"} ; départements ${c.departements.join(", ") || "?"} ; effectif ${c.effectif_min ?? "?"} à ${c.effectif_max ?? "?"} ; constat « ${c.constat_type ?? ""} » ; offre « ${c.offre_entree ?? ""} ».`),
+    comptages.length ? `Comptages au registre SIRENE (entreprises actives, aujourd'hui) — cite-les quand on te demande un nombre :\n${comptages.join("\n")}` : "",
     r.titre.startsWith("Ajuster") ? `Objet de la conversation : ${r.titre}.` : "",
     pages.length
       ? `Pages lues pour cette réponse (tu n'as lu QUE celles-ci) :\n${pages.map((x) => `### ${x.url}\n${x.texte}`).join("\n\n")}\n`

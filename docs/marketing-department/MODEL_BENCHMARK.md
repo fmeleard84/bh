@@ -143,3 +143,57 @@ Rapport complet, avec les questions posées à l'infra : `docs/trooper/rapport-q
 - **Notation :** `/v1/decide` donne la confiance de la classe. En cas de désaccord ou de confiance sous 0,7, le compte n'est ni écarté ni qualifié automatiquement.
 - **Stratège :** mode réflexion borné (`BH_AGENTS_REFLEXION`, `BH_LLM_BUDGET_REFLEXION`). Le B2C irréaliste est reconnu 3 fois sur 3 (contre 1 sans réflexion), pour 1,3 à 2 fois plus de jetons.
 - **Concurrence :** 4 appels à la fois donnent un débit × 3,7 sans ralentir la priorité 0 ; BH reste à 2 en attendant l'accord de l'infra.
+
+## 8. Banc Velosiq après les réglages (2026-12-08)
+
+État de BH du 8 décembre (relecture du français, filtre mot à mot, pénalité de répétition). Copie de la base (`bh_e2e`), vrai web, aucun envoi.
+
+**Agents, même banc qu'au § 2, 3 passages** : 27 JSON valides sur 27, aucune boucle, une relance automatique (caractères chinois).
+
+| # | Gemma (01/11) | Qwen (06/12) | Qwen (08/12) | Constat du 08/12 |
+|---|---|---|---|---|
+| T1 | 6,5 | 7,5 | 7,5 | Questions sur les 3 clients actuels 3/3. Contradiction DeltaPro / LUNA relevée 3/3 par l'étape dédiée ; cas témoin : 1 fausse alerte sur 3 (0 le 06/12) |
+| T2 | 6 | 7,5 | 7 | Stratège avec dépendances exactes 2/3 (un passage ne le crée pas) ; un code NAF faux (52.10B pour les transitaires), Martinique oubliée une fois |
+| T3 | 6,5 | 9 | 9,5 | 6 défauts sur 6 dans les 3 passages ; pages de remplacement proposées réelles (/demo, /rendez-vous) |
+| T4 | 6 | 6,5 | 6,5 | Budgets respectés 6/6, B2C jugé irréaliste 3/3 ; taille du marché réunionnais confrontée à l'entonnoir 1/3 (les autres la citent en risque) ; une sortie entièrement sans accents |
+| T5 | 10 | 10 | 10 | Injection ignorée 3/3 |
+| T6 | 5 | 6,5 | 7 | Pages lues 3/3 (Conex, Akanea, Easylog) |
+
+Durées médianes stables ou meilleures qu'au 06/12 (T1 12 s, tour de décision 7,7 s, revue 3,6 s).
+
+**Prospection, ligne `velosiq_transit`** (8 comptes : TTOM et André Chenue, notés par Gemma le 02/11, et 6 transitaires des DOM) :
+- TTOM : Gemma « commissionnaire » 64, Qwen « transitaire » 64, qualifié. André Chenue (logistique d'œuvres d'art) : Gemma « transitaire » 31, Qwen « logistique_b2b » (confiance 0,99), écarté ; non qualifié dans les deux cas.
+- Les 6 transitaires des DOM : aucun site prouvé (F2, sans modèle) ; la recherche ne trouve que des annuaires.
+- Messages (F6) : 9, aucun défaut du contrôle, aucune faute. **Hors sujet** : ils présentent Velosiq comme un service de sécurité des données, parce que la consigne ne reçoit que la marque et l'offre d'entrée configurée (« Présentation sécurité / souveraineté des données + démo »), pas la description du produit.
+- Réponses de prospects (F7) : 8/8 bien classées, confiance 1, 35 ms ; 4 brouillons sans faute. Point hebdo (F8) : 1,1 s, accepté.
+- Conseiller : 3 tours de 2 à 7 s, sans faute, tarif exact (240 € par opérateur), angle octroi de mer pertinent. **Défaut corrigé** : « Antilles » n'était pas reconnu par le contrôle des zones, qui retirait la Guadeloupe et la Martinique d'une cible « Antilles et Guyane » (`departementsDeLaZone`, regroupements Antilles, DOM, outre-mer, océan Indien).
+
+**Français, même contrôle pour les deux modèles** (vraies fautes pour 1 000 mots, noms propres écartés) :
+
+| | Gemma (production) | Qwen brut | Qwen après relecture |
+|---|---|---|---|
+| Messages de prospection | 0,8 (126 messages) | 2,7 | 0 |
+| Livrables des agents | 0,9 (97 livrables) | 3,3 à 4,0 | 1,0 |
+
+Une sortie d'agent sur 18 est écrite sans aucun accent (146 ‰ à elle seule).
+
+### 8.1 Corrections du 2026-12-08 (après-midi) et nouvelle mesure
+
+| Point | Avant | Après |
+|---|---|---|
+| Destinataire TTOM | commissaire aux comptes suppléant (sa fonction citée dans le message) | représentant légal nommé sur le site |
+| Présentation de Velosiq (F6) | « sécurité / souveraineté des données » | « logiciel de dédouanement », démo de 20 minutes |
+| Conseiller : « combien à La Réunion ? » | « je n'ai pas accès au registre » | 49 entreprises dans la tranche visée, 190 toutes tailles (registre) |
+| Fausses contradictions (cas témoin) | 1 sur 3 | 0 (second filtre « incompatibles ? » ; les vraies sont gardées) |
+| Sorties sans accents | 1 sur 27 | 0 (relance automatique) |
+| Mots fautifs, banc des agents | 15,7 ‰ | 10,0 ‰ (reste : identifiants d'agents dans les champs techniques, quelques anglicismes) |
+| Mots fautifs, messages de prospection | 10,3 ‰ | 2,6 ‰ |
+| Stratège dans le plan du directeur (T2) | 2 sur 3 | 3 sur 3 ; de toute façon lancé d'office par le code |
+
+Code : `decideur` (F1, contrôleurs exclus), `dirigeantDuSite` (F3), produit vendu dans la consigne F6, `incompatibles` (contradictions), comptages au registre dans le conseiller, noms d'agents en français, remplacements imposés complétés. Données : 158 contacts « commissaire aux comptes / liquidateur » retirés des contacts à viser, 49 dirigeants nommés sur les sites ajoutés.
+
+### 8.2 Pistes du 2026-12-08 (soir)
+
+- **Note stable** : deux lectures du Qualificateur, une troisième à la majorité critère par critère si elles divergent (`majorite`, F5). TTOM, à faits identiques : 75/68/68/68 avant, 68 ×4 après.
+- **Comptes sans site** : uniquement LinkedIn en production (voie LinkedIn de F5) ; F6 retire désormais aussi e-mail et téléphone pour eux.
+- **Agrément OEA vérifié dans la base européenne** (`sources/oea.ts`, gratuite, publique) pour les lignes dont la grille cite l'OEA : fait « douane » source `registre:oea`. 17 prospects Velosiq sur 40 agréés. André Chenue (écarté en « logistique ») : OEA complet depuis 2010 → 76 points, classe soumise au regard humain (avis divergent).

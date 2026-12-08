@@ -29,7 +29,7 @@ export interface DefinitionAgent {
 
 export const CATALOGUE: DefinitionAgent[] = [
   {
-    slug: "business-analyst", version: "1.2.0", nom: "Business Analyst", categorie: "Audit",
+    slug: "business-analyst", version: "1.2.0", nom: "Analyste de l'offre", categorie: "Audit",
     specialite: "Offre, prix, modèle économique, canaux et preuves de l'entreprise",
     competences: ["lecture de site", "registre des entreprises", "modèle économique", "repérage des contradictions"],
     outils: ["lire_site", "lire_page", "entreprise_registre", "recherche_web"],
@@ -42,7 +42,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "market-researcher", version: "1.4.0", nom: "Market Researcher", categorie: "Audit",
+    slug: "market-researcher", version: "1.4.0", nom: "Chargé d'études de marché", categorie: "Audit",
     specialite: "Taille et structure du marché, segments, tendances, facteurs d'achat",
     competences: ["dimensionnement SIRENE", "demande Google mesurée", "veille sectorielle sourcée", "segmentation"],
     outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
@@ -54,7 +54,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "competitor-analyst", version: "1.3.0", nom: "Competitor Analyst", categorie: "Audit",
+    slug: "competitor-analyst", version: "1.3.0", nom: "Analyste de la concurrence", categorie: "Audit",
     specialite: "Concurrents, alternatives, offres, prix publics, positionnements, écarts",
     competences: ["recherche de concurrents", "lecture d'offres", "comparaison de positionnement"],
     outils: ["recherche_web", "lire_page", "lire_site"],
@@ -66,7 +66,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.10.0", nom: "Marketing Strategist", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.10.0", nom: "Stratège marketing", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
     outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
@@ -102,7 +102,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "copywriter", version: "1.0.0", nom: "Copywriter", categorie: "Contenu",
+    slug: "copywriter", version: "1.0.0", nom: "Rédacteur", categorie: "Contenu",
     specialite: "Messages de prospection, annonces, posts et pages, fidèles à la stratégie et sans chiffre inventé",
     competences: ["rédaction B2B", "variantes à tester", "adaptation par canal"],
     outils: ["lire_site"],
@@ -113,7 +113,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "lead-generation-expert", version: "1.3.0", nom: "Lead Generation Expert", categorie: "Prospection",
+    slug: "lead-generation-expert", version: "1.3.0", nom: "Expert en génération de prospects", categorie: "Prospection",
     specialite: "Cible de prospection directe sourçable dans SIRENE, reliée à l'équipe prospection de BH",
     competences: ["ciblage NAF et effectifs", "dimensionnement SIRENE", "vérification au registre"],
     outils: ["compter_entreprises", "entreprise_registre", "recherche_web", "lire_page"],
@@ -129,7 +129,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "linkedin-ads-expert", version: "1.2.0", nom: "LinkedIn Ads Expert", categorie: "Publicité",
+    slug: "linkedin-ads-expert", version: "1.2.0", nom: "Expert des publicités LinkedIn", categorie: "Publicité",
     specialite: "Campagnes LinkedIn Ads : ciblage par facettes, créations, budget dans le plafond du canal, règles d'arrêt",
     competences: ["ciblage B2B", "génération de leads", "règles d'arrêt", "tests de créations"],
     outils: ["audience_linkedin", "lire_page"],
@@ -149,7 +149,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "google-ads-expert", version: "1.3.0", nom: "Google Ads Expert", categorie: "Publicité",
+    slug: "google-ads-expert", version: "1.3.0", nom: "Expert des publicités Google", categorie: "Publicité",
     specialite: "Campagnes Google Ads sur le réseau de recherche : intention, mots-clés et négatifs, annonces responsives, plafond du canal, règles d'arrêt",
     competences: ["mots-clés d'intention", "annonces responsives", "qualification des leads", "règles d'arrêt"],
     outils: ["volumes_recherche", "lire_page", "lire_site"],
@@ -170,7 +170,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "chatgpt-ads-expert", version: "1.2.0", nom: "ChatGPT Ads Expert", categorie: "Publicité",
+    slug: "chatgpt-ads-expert", version: "1.2.0", nom: "Expert des publicités ChatGPT", categorie: "Publicité",
     specialite: "Annonces contextuelles dans ChatGPT : sujets de conversation, annonces utiles, cible de qualification, test court et mesuré",
     competences: ["sujets de conversation", "annonces contextuelles", "qualification des leads", "règles d'arrêt"],
     outils: ["lire_page", "lire_site"],

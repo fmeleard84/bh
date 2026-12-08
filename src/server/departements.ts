@@ -121,6 +121,14 @@ export function lieuxDuDepartement(code: string | null | undefined): string[] {
 /** Régions (actuelles et outre-mer) reconnues dans un message, forme normalisée. */
 const REGIONS = [...Object.values(R), "guadeloupe", "martinique", "guyane", "reunion", "mayotte"];
 
+/** Regroupements de départements nommés couramment, forme normalisée. */
+const DOM = ["971", "972", "973", "974", "976"];
+const GROUPES: Record<string, string[]> = {
+  antilles: ["971", "972"],
+  "ocean indien": ["974", "976"],
+  dom: DOM, drom: DOM, "dom tom": DOM, "outre mer": DOM, ultramarins: DOM, ultramarin: DOM,
+};
+
 /**
  * Départements de la zone que le dirigeant nomme dans son message (régions, ou départements cités
  * par leur nom). null si le message ne nomme aucune région : rien à contrôler.
@@ -130,8 +138,11 @@ const REGIONS = [...Object.values(R), "guadeloupe", "martinique", "guyane", "reu
 export function departementsDeLaZone(texteNormalise: string): Set<string> | null {
   const t = ` ${texteNormalise.replace(/grande bretagne/g, " ")} `;
   const regions = REGIONS.filter((r) => t.includes(` ${r} `));
-  if (!regions.length) return null;
-  const zone = new Set<string>();
+  // Regroupements usuels qui ne sont pas des régions (« les Antilles et la Guyane ») : sans eux,
+  // « Antilles » n'était pas reconnu et la Guadeloupe et la Martinique étaient retirées.
+  const groupes = Object.entries(GROUPES).filter(([g]) => t.includes(` ${g} `));
+  if (!regions.length && !groupes.length) return null;
+  const zone = new Set<string>(groupes.flatMap(([, codes]) => codes));
   for (const [code, lieux] of Object.entries(LIEUX)) {
     if (lieux.some((l) => regions.includes(l))) zone.add(code);
     // Département cité par son nom en plus de la région (pas par son numéro : « 10 à 50 salariés »).

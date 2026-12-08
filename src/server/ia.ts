@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { connu, motsDe, motsSuspects, remplacementsPour } from "./francais";
+import { connu, motsDe, motsSuspects, remplacementsPour, textesLibres } from "./francais";
 
 /**
  * Appels au LLM local (Trooper) avec sortie JSON contrainte par schéma. Depuis le 2026-12-05,
@@ -45,6 +45,20 @@ export async function prompt(nom: string): Promise<string> {
 /** Caractères chinois, japonais ou coréens : signe que Qwen a changé de langue. */
 const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿ｦ-ﾟ]/;
 export function contientCJK(t: string): boolean { return CJK.test(t); }
+
+/**
+ * Sortie écrite sans accents : Qwen rend parfois un livrable entier sans aucun accent
+ * (« fiscalite », « reseau », « demarrage »), que la relecture phrase à phrase corrigerait mal.
+ * Mesuré sur 190 sorties de plus de 800 lettres (Gemma et Qwen) : la sortie fautive a 0,16 %
+ * de lettres accentuées, la plus basse des autres 1,7 %, la médiane 3,2 %. Seuil : 0,8 %.
+ */
+export function sortieSansAccents(v: unknown): boolean {
+  const t = textesLibres(typeof v === "string" ? v : v ?? "").join(" ");
+  const lettres = t.match(/[a-zA-ZÀ-ÿ]/g)?.length ?? 0;
+  if (lettres < 800) return false;
+  const accents = t.match(/[À-ÿ]/g)?.length ?? 0;
+  return accents / lettres < 0.008;
+}
 
 /** Retire les balises de code (```json … ```) que Qwen ajoute parfois autour d'un JSON. */
 export function sansBalises(t: string): string {
@@ -315,6 +329,8 @@ export async function json<T>(opts: {
       const texte = sansBalises(d.choices[0].message.content ?? "");
       if (contientCJK(texte)) throw new Error("LLM : caractères chinois, japonais ou coréens dans la sortie");
       data = JSON.parse(texte) as T;
+      // Au dernier essai, la sortie est gardée : la relecture des phrases suspectes prend le relais.
+      if (essai === 0 && sortieSansAccents(data)) throw new Error("LLM : sortie écrite sans accents");
     } catch (e) {
       derniere = e as Error;
       continue;

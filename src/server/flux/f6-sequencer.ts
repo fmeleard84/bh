@@ -96,7 +96,9 @@ function rang(c: { email_statut: string; linkedin_url: string | null; telephone_
 
 export async function sequencer(ligneCode: string, opts: { max?: number; siren?: string } = {}) {
   const sql = sysSql();
-  const [l] = await sql`select * from hub.lignes where code = ${ligneCode}`;
+  // Le produit vendu, tel que la société le décrit : sans lui, le modèle déduisait l'offre de la seule
+  // « offre d'entrée » et présentait Velosiq comme un service de sécurité des données (banc du 2026-12-08).
+  const [l] = await sql`select l.*, s.presentation as produit from hub.lignes l left join hub.societes s on s.code = l.societe_code where l.code = ${ligneCode}`;
   const quota = opts.max ?? Number((l.quotas as Record<string, number>).nouvelles_sequences_jour ?? 20);
   const run = await Run.debut("F6", ligneCode, { quota });
 
@@ -122,9 +124,12 @@ export async function sequencer(ligneCode: string, opts: { max?: number; siren?:
       const preuves = new Set((await sql`select preuve_url from hub.signaux where siren = ${compte.siren}`).map((x) => x.preuve_url as string));
       const surSite = (await sql`select site_verifie from hub.entreprises where siren = ${compte.siren}`)[0].site_verifie as boolean;
       compte.source_constats = surSite ? "site" : "profil LinkedIn";
+      // Sans site prouvé, les constats ne viennent que d'un profil LinkedIn : on n'écrit que par LinkedIn,
+      // jamais un e-mail ou un appel fondé sur si peu (6 transitaires des DOM sans site, banc du 2026-12-08).
+      const canaux = surSite ? (l.canaux_autorises as string[]) : (l.canaux_autorises as string[]).filter((c) => c === "linkedin");
       const tries = (contacts as unknown as ContactLigne[])
         .map((c) => ({ ...c, telephone: c.telephone_mobile ?? c.telephone_fixe ?? (compte.tel_societe as string | null) }))
-        .filter((c) => choisirGabarit(c, l.canaux_autorises))
+        .filter((c) => choisirGabarit(c, canaux))
         // Le contact dont le profil est la preuve des constats passe devant (sinon : constats d'Aurore, message à Jacques).
         .sort((a, b) => rang(b) + (preuves.has(b.linkedin_url ?? "") ? 3 : 0) - rang(a) - (preuves.has(a.linkedin_url ?? "") ? 3 : 0));
       const contact = tries[0];
@@ -133,7 +138,7 @@ export async function sequencer(ligneCode: string, opts: { max?: number; siren?:
                   where siren = ${compte.siren} and ligne_code = ${ligneCode}`;
         continue;
       }
-      const gabarit = choisirGabarit(contact, l.canaux_autorises)!;
+      const gabarit = choisirGabarit(contact, canaux)!;
       await preparer(l, compte, contact, gabarit);
       run.ecrits++;
       await run.point();
@@ -153,6 +158,7 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
   const systeme = await prompt("redacteur");
   const utilisateur = [
       `Marque : ${l.marque} (société ${l.societe_expeditrice}). Signataire : ${g.signature ?? "l'équipe"}.`,
+      l.produit ? `Ce que vend ${l.marque} : ${l.produit} Présente toujours l'offre ainsi, jamais autrement.` : "",
       `Voix : ${g.voix ?? "directe, chaleureuse, vouvoiement"}.`,
       `Offre d'entrée : ${l.offre_entree ?? "un échange de 20 minutes"}.`,
       `Destinataire : ${prenomUsuel(contact.prenom) ?? ""} ${contact.nom}, ${contact.qualite ?? "dirigeant"} de ${compte.entreprise}.`,

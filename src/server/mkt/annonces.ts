@@ -45,7 +45,7 @@ const pluriel = (n: number, s: string, p = `${s}s`) => `${n} ${n > 1 ? p : s}`;
 export async function annoncerLivrable(sql: Sql, dep: string, slug: string, missionId: string): Promise<void> {
   if (slug === "copywriter") {
     const [n] = await sql`select count(*)::int as n from mkt.contenus where mission_id = ${missionId} and statut = 'a_valider'`;
-    if (n?.n) await annoncer(sql, dep, `Le Copywriter a rédigé ${pluriel(n.n, "message")}. À vous : valider ou refuser chacun (valider ne publie ni n'envoie rien).`, "contenus", "Valider les messages");
+    if (n?.n) await annoncer(sql, dep, `Le Rédacteur a rédigé ${pluriel(n.n, "message")}. À vous : valider ou refuser chacun (valider ne publie ni n'envoie rien).`, "contenus", "Valider les messages");
   } else if (/-ads-expert$/.test(slug)) {
     const cs = await sql`select plateforme, nom, budget_quotidien_cents::int as b, duree_jours from mkt.campagnes where mission_id = ${missionId} and statut = 'proposee' order by cree_le, nom`;
     const nom: Record<string, string> = { linkedin_ads: "LinkedIn Ads", google_ads: "Google Ads", chatgpt_ads: "publicité ChatGPT" };

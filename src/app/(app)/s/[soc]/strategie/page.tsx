@@ -53,7 +53,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       <div className="space-y-6">
         <h1 className="text-3xl font-semibold tracking-tight">Stratégie</h1>
         <EtatVide icone={<Compass />} titre="Pas encore de stratégie"
-          texte="Le directeur la fait rédiger par le Marketing Strategist dès que le profil de l'entreprise est validé et que l'audit est terminé." />
+          texte="Le directeur la fait rédiger par le Stratège marketing dès que le profil de l'entreprise est validé et que l'audit est terminé." />
       </div>
     );
   }
@@ -64,7 +64,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
         <h1 className="text-3xl font-semibold tracking-tight">Stratégie</h1>
         <Link href={`/s/${soc}/missions/${enCours.id}`} className="flex items-center gap-3 rounded-xl border border-primary/40 bg-card p-6 shadow-[0_0_30px_var(--c-primary-soft)]">
           <Loader2 className="animate-spin text-primary" />
-          <div><div className="font-medium">Le Marketing Strategist rédige la stratégie</div><div className="text-sm text-muted-foreground">Elle vous sera soumise ici, avec son entonnoir chiffré. Suivre la mission →</div></div>
+          <div><div className="font-medium">Le Stratège marketing rédige la stratégie</div><div className="text-sm text-muted-foreground">Elle vous sera soumise ici, avec son entonnoir chiffré. Suivre la mission →</div></div>
         </Link>
       </div>
     );
@@ -113,7 +113,7 @@ export default async function StrategiePage({ params, searchParams }: { params: 
       )}
       {enCours && (
         <Link href={`/s/${soc}/missions/${enCours.id}`} className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary-soft/40 px-4 py-3 text-sm">
-          <Loader2 size={15} className="animate-spin text-primary" /> Le Marketing Strategist rédige une nouvelle version{s.statut === "modifications_demandees" ? " suite à votre demande" : s.statut === "validee" ? " à votre demande ; la version validée reste en vigueur d'ici là" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}. Comptez quelques minutes, jusqu'à une dizaine s'il doit la reprendre. Vous n'avez rien à faire, cette page se met à jour seule. <span className="text-primary">Voir le détail</span>
+          <Loader2 size={15} className="animate-spin text-primary" /> Le Stratège marketing rédige une nouvelle version{s.statut === "modifications_demandees" ? " suite à votre demande" : s.statut === "validee" ? " à votre demande ; la version validée reste en vigueur d'ici là" : s.statut === "a_reexaminer" ? " : le directeur la refait avec les mesures de la demande" : ""}. Comptez quelques minutes, jusqu'à une dizaine s'il doit la reprendre. Vous n'avez rien à faire, cette page se met à jour seule. <span className="text-primary">Voir le détail</span>
         </Link>
       )}
       {!enCours && relanceEnCours && (

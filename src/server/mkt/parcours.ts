@@ -49,7 +49,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   if (r.strategie === "proposee") actions.push({ quoi: "Une stratégie attend votre décision", pourquoi: "Canaux, budgets et objectifs : rien ne démarre sans votre validation.", lien: `${b}/strategie`, libelle: "Décider" });
   if (r.campagnes) actions.push({ quoi: `${r.campagnes} campagne${r.campagnes > 1 ? "s" : ""} : dépense à approuver`, pourquoi: "Aucune dépense sans votre accord, campagne par campagne.", lien: `${b}/campagnes`, libelle: "Examiner" });
   if (r.sujets) actions.push({ quoi: `${r.sujets} sujet${r.sujets > 1 ? "s" : ""} du calendrier éditorial`, pourquoi: "Cochez ceux à commander à la Rédaction.", lien: `${b}/contenus`, libelle: "Choisir" });
-  if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Copywriter.", lien: `${b}/contenus`, libelle: "Valider" });
+  if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Rédacteur.", lien: `${b}/contenus`, libelle: "Valider" });
   if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible" });
   if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider" });
   if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction`, libelle: "Relire", facultatif: true });
@@ -71,10 +71,10 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
 }
 
 /** Spécialistes de ces rôles qui préparent leur livrable (pour les onglets encore vides). */
-export async function enPreparation(sql: postgres.Sql | postgres.TransactionSql, dep: string, slugs: string[]): Promise<{ nom: string; etat: string }[]> {
-  const rows = await sql`select distinct on (contexte->>'agent_slug') contexte->>'agent_nom' as nom, statut from mkt.missions
+export async function enPreparation(sql: postgres.Sql | postgres.TransactionSql, dep: string, slugs: string[]): Promise<{ slug: string; nom: string; etat: string }[]> {
+  const rows = await sql`select distinct on (contexte->>'agent_slug') contexte->>'agent_slug' as slug, contexte->>'agent_nom' as nom, statut from mkt.missions
                          where departement_id = ${dep} and type = 'agent' and contexte->>'agent_slug' in ${sql(slugs)} and statut in ('planned', 'queued', 'running', 'waiting')
                          order by contexte->>'agent_slug', cree_le desc`;
   const etat: Record<string, string> = { planned: "prévu", queued: "en attente de son tour", running: "au travail", waiting: "attend une réponse" };
-  return rows.map((r) => ({ nom: String(r.nom), etat: etat[r.statut] ?? r.statut }));
+  return rows.map((r) => ({ slug: String(r.slug), nom: String(r.nom), etat: etat[r.statut] ?? r.statut }));
 }

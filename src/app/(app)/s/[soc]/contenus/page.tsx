@@ -38,7 +38,7 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
     <div className="space-y-6">
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Contenus</h1>
-        <p className="mt-1 text-text-2">{aValider ? `${aValider} contenu${aValider > 1 ? "s" : ""} à valider. ` : ""}Rédigés par le Copywriter à partir de la stratégie ; chaque chiffre vient d'une source. Valider un contenu ne le publie pas.</p>
+        <p className="mt-1 text-text-2">{aValider ? `${aValider} contenu${aValider > 1 ? "s" : ""} à valider. ` : ""}Rédigés par le Rédacteur à partir de la stratégie ; chaque chiffre vient d'une source. Valider un contenu ne le publie pas.</p>
       </header>
       {(sujets.length > 0 || connexion) && (
         <Card>
@@ -56,13 +56,13 @@ export default async function Contenus({ params }: { params: Promise<{ soc: stri
                 <ul className="mt-1 list-disc pl-5 text-text-2">{aActiver.map((x) => <li key={x.format}><span className="font-medium">{x.format}</span> : {x.raison}</li>)}</ul>
               </div>
             )}
-            {sujets.length === 0 ? <p className="text-sm text-muted-foreground">{(() => { const r = prepa.find((x) => x.nom === "Responsable éditorial"); return r ? `Le Responsable éditorial prépare le calendrier (${r.etat}). Il apparaîtra ici : vous cocherez les sujets à commander à la Rédaction.` : "Pas de calendrier éditorial pour l'instant."; })()}</p>
+            {sujets.length === 0 ? <p className="text-sm text-muted-foreground">{(() => { const r = prepa.find((x) => x.slug === "editorial-manager"); return r ? `Le Responsable éditorial prépare le calendrier (${r.etat}). Il apparaîtra ici : vous cocherez les sujets à commander à la Rédaction.` : "Pas de calendrier éditorial pour l'instant."; })()}</p>
               : <CalendrierEditorial sujets={sujets as unknown as Sujet[]} gerer={gerer} autoPublication={autoPublication} />}
           </CardContent>
         </Card>
       )}
       {contenus.length === 0 ? (
-        <EtatVide icone={<FileText />} titre={prepa.some((x) => x.nom === "Copywriter") ? "Messages en préparation" : "Pas de message à valider"} texte={(() => { const c = prepa.find((x) => x.nom === "Copywriter"); return c ? `Le Copywriter rédige les messages de la stratégie (${c.etat}). Ils apparaîtront ici : vous les validerez ou les refuserez un par un. Valider ne publie rien.` : "Aucun message n'attend votre validation."; })()} />
+        <EtatVide icone={<FileText />} titre={prepa.some((x) => x.slug === "copywriter") ? "Messages en préparation" : "Pas de message à valider"} texte={(() => { const c = prepa.find((x) => x.slug === "copywriter"); return c ? `Le rédacteur rédige les messages de la stratégie (${c.etat}). Ils apparaîtront ici : vous les validerez ou les refuserez un par un. Valider ne publie rien.` : "Aucun message n'attend votre validation."; })()} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {contenus.map((c) => (

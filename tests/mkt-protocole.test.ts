@@ -320,10 +320,10 @@ describe.skipIf(!ADMIN_URL)("mkt : protocole de brief et directeur", () => {
     expect(t).toMatch(/^J'ai décidé 20 comptes par semaine\.\n\n/);
     expect(t).not.toMatch(/Je lance/);
     expect(t).toMatch(/« Plan de test Google Ads \(intention\) » : déjà faite \(« Plan de test Google Ads »\), pas relancée/);
-    expect(t).toMatch(/Terminé :\n- « Plan de test Google Ads » \(Market Researcher\) : terminé, mais la relecture ne l'a pas validé \(Le coût par lead n'est pas chiffré\.\).*Google est quasi nulle/);
+    expect(t).toMatch(/Terminé :\n- « Plan de test Google Ads » \(Chargé d'études de marché\) : terminé, mais la relecture ne l'a pas validé \(Le coût par lead n'est pas chiffré\.\).*Google est quasi nulle/);
     expect(t).toMatch(/Fait :\n- Sujet proposé à la Rédaction, à approuver dans l'onglet Contenus : « Étude de cas : une mutuelle nationale »/);
     expect(t).not.toMatch(/aucun spécialiste « redaction »/); // le sujet est bien proposé à la Rédaction
-    expect(t).toMatch(/« Messages étude de cas » : le Copywriter ne travaille que sur les canaux de la stratégie validée/);
+    expect(t).toMatch(/« Messages étude de cas » : le Rédacteur ne travaille que sur les canaux de la stratégie validée/);
     expect(t).toMatch(/sujet « Nous garantissons vos réponses » : promesse de résultat/);
     // Une seule question, nouvelle : celle sur le volume (déjà posée et répondue) est retirée.
     expect(t.split("\n").filter((l) => /^\d+\.\s/.test(l))).toEqual(["1. Préférez-vous un PDF détaillé ou des visuels courts pour l'étude de cas ?"]);

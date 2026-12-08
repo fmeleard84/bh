@@ -1,5 +1,5 @@
 import { ErreurDefinitive, ErreurTransitoire } from "./orchestrateur";
-import { contientCJK, sansBalises, RAPPEL_FRANCAIS, PRIORITE_DIRECT, PRIORITE_FOND, relireJson, type ModeRelecture } from "../ia";
+import { contientCJK, sortieSansAccents, sansBalises, RAPPEL_FRANCAIS, PRIORITE_DIRECT, PRIORITE_FOND, relireJson, type ModeRelecture } from "../ia";
 import { motsDe } from "../francais";
 
 /**
@@ -28,6 +28,8 @@ export interface FournisseurLLM {
     /** Texte libre en français : relecture des phrases suspectes, filtrée mot à mot (« direct » : priorité 0). */
     relecture?: ModeRelecture }): Promise<{ data: T; jetons: number; modele: string }>;
   outils(o: { systeme: string; messages: Message[]; outils: DefOutil[]; maxTokens?: number; prioritaire?: boolean }): Promise<Reponse>;
+  /** Choix fermé avec sa confiance (/v1/decide de Trooper) ; absent ou null : pas de verdict. */
+  decider?(o: { systeme: string; contexte: string; question: string; choix: string[] }): Promise<{ valeur: string; confiance: number } | null>;
 }
 
 const MODELE = process.env.MKT_LLM_MODEL ?? process.env.BH_LLM_MODEL ?? "gemma-26b";
@@ -252,8 +254,15 @@ const trooper: FournisseurLLM = {
       // Un JSON complet suivi d'espaces (ou coupé dans les espaces finaux) reste valable.
       const utile = sansBalises(x.texte);
       if (contientCJK(utile)) { derniere = "caractères chinois, japonais ou coréens dans la sortie"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue; }
+      let brut: T | undefined;
+      try { brut = JSON.parse(utile) as T; } catch { /* traité plus bas */ }
+      // Livrable entier sans accents : nouvel essai plutôt qu'une relecture de chaque phrase.
+      if (brut !== undefined && sortieSansAccents(brut) && essai < temperatures.length - 1) {
+        derniere = "sortie écrite sans accents"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue;
+      }
       try {
-        return { data: await relu(JSON.parse(utile) as T), jetons, modele: modeleCourant };
+        if (brut === undefined) throw new Error("JSON invalide");
+        return { data: await relu(brut), jetons, modele: modeleCourant };
       } catch {
         // Sortie coupée (dégénérescence, troncature) : on garde ce qui a été écrit de valide.
         const repare = reparerJson(utile, o.schema);
@@ -265,6 +274,23 @@ const trooper: FournisseurLLM = {
       }
     }
     throw new ErreurTransitoire(`LLM : ${derniere}`);
+  },
+  async decider(o) {
+    const base = (process.env.TROOPER_LLM_URL ?? "http://172.18.0.1:17138/v1").replace(/\/v1$/, "");
+    try {
+      const res = await fetch(`${base}/v1/decide`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ context: o.contexte.slice(0, 12000), system: o.systeme, priority: PRIORITE_FOND,
+          questions: [{ id: "q", kind: "choice", question: o.question, choices: o.choix }] }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) return null;
+      const a = ((await res.json()) as { answers: { q: { value: string; confidence?: number } } }).answers.q;
+      return { valeur: a.value, confiance: a.confidence ?? 0 };
+    } catch {
+      return null;
+    }
   },
   async outils(o) {
     const corps = (temperature: number) => ({

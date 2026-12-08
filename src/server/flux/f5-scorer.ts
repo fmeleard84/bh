@@ -50,6 +50,23 @@ export function indices(mots: string[]): RegExp | null {
   return motifs.length ? new RegExp(`\\b(${motifs.join("|")})\\b`) : null;
 }
 
+/**
+ * Majorité de trois lectures : classe la plus citée (la première en cas d'égalité), chaque critère vrai
+ * s'il l'est au moins deux fois (faits réunis des lectures qui le disent vrai) ; constats et raisons
+ * de la première lecture qui a la classe retenue.
+ */
+export function majorite(ls: Sortie[]): Sortie {
+  const n = new Map<string, number>();
+  for (const l of ls) n.set(l.classe_activite, (n.get(l.classe_activite) ?? 0) + 1);
+  const classe = [...n].sort((a, b) => b[1] - a[1])[0][0];
+  const base = ls.find((l) => l.classe_activite === classe)!;
+  const criteres = base.criteres.map((_, i) => {
+    const vrais = ls.filter((l) => l.criteres[i]?.vrai);
+    return { vrai: vrais.length * 2 > ls.length, faits: vrais.length * 2 > ls.length ? [...new Set(vrais.flatMap((l) => l.criteres[i].faits))] : [] };
+  });
+  return { ...base, classe_activite: classe, criteres };
+}
+
 /** « … clientèle professionnelle [2, 3]. » → « … clientèle professionnelle. » */
 const sansRenvois = (t: string) => t.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "").trim();
 
@@ -91,8 +108,9 @@ export async function scorer(siren: string, ligneCode: string) {
     const numero = new Map(signaux.map((s, i) => [i + 1, s]));
     const lignesFaits = [...numero].map(([n, s]) => `[${n}] ${s.type} : ${s.valeur}${s.valeur_num != null ? ` (${s.valeur_num})` : ""} — « ${s.extrait} »`);
     const verif = confianceClasse([`Société : ${e.nom}, ${e.commune}.`, "Faits :", ...lignesFaits].join("\n"), definitions, classes);
-    const r = await json<Sortie>({
-      systeme: await prompt("qualificateur"),
+    const systeme = await prompt("qualificateur");
+    const lire = () => json<Sortie>({
+      systeme,
       utilisateur: [
         `Ligne : ${l.nom}. Classes retenues par cette ligne : ${l.classes_retenues.join(", ")}.`,
         "Classes possibles :",
@@ -119,7 +137,13 @@ export async function scorer(siren: string, ligneCode: string) {
       },
       maxTokens: 2500,
     });
-    sortie = r.data;
+    // Deux lectures ; si elles divergent (classe ou un critère), une troisième tranche à la majorité, critère par critère.
+    // À faits identiques et température nulle, TTOM obtenait 75 ou 68 selon que « multi-sites » était coché (banc du 2026-12-08).
+    const lectures = [await lire(), await lire()];
+    const cle = (x: Sortie) => `${x.classe_activite}|${x.criteres.map((c) => (c.vrai ? 1 : 0)).join("")}`;
+    if (cle(lectures[0].data) !== cle(lectures[1].data)) lectures.push(await lire());
+    const r = lectures[0];
+    sortie = lectures.length === 2 ? r.data : majorite(lectures.map((x) => x.data));
     sortie.raisons = sortie.raisons.map(sansRenvois);
     const v = await verif;
     controleClasse = v ? { decide: v.classe, confiance: Math.round(v.confiance * 100) / 100,
