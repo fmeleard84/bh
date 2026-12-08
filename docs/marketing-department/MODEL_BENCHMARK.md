@@ -197,3 +197,23 @@ Code : `decideur` (F1, contrôleurs exclus), `dirigeantDuSite` (F3), produit ven
 - **Note stable** : deux lectures du Qualificateur, une troisième à la majorité critère par critère si elles divergent (`majorite`, F5). TTOM, à faits identiques : 75/68/68/68 avant, 68 ×4 après.
 - **Comptes sans site** : uniquement LinkedIn en production (voie LinkedIn de F5) ; F6 retire désormais aussi e-mail et téléphone pour eux.
 - **Agrément OEA vérifié dans la base européenne** (`sources/oea.ts`, gratuite, publique) pour les lignes dont la grille cite l'OEA : fait « douane » source `registre:oea`. 17 prospects Velosiq sur 40 agréés. André Chenue (écarté en « logistique ») : OEA complet depuis 2010 → 76 points, classe soumise au regard humain (avis divergent).
+
+## 9. Comparatif global Gemma → Qwen corrigé (2026-12-08)
+
+Sources : § 2, § 6 et § 8 (Gemma : production jusqu'au 05/12 et notes du 01-02/11), essais de bout en bout du 08/12 sur une copie de la base (Velosiq : 6 passages, Isoligne : 3 passages, 7 comptes dont 5 notés par Gemma le 02/11).
+
+| Domaine | Gemma | Qwen corrigé |
+|---|---|---|
+| Vitesse en sortie | ~80 jetons/s | ~170 jetons/s |
+| Agents (banc § 2, notes sur 10, T1 à T6) | 6,5 / 6 / 6,5 / 6 / 10 / 5 | 7,5 / 7 / 9,5 / 6,5 / 10 / 7 (notes du 08/12 matin, avant les corrections de l'après-midi) |
+| Contradictions déclaration / site | non relevées | relevées 3/3, fausses alertes du cas témoin 0/3 |
+| Sorties sans accents | — | 0 (relancées) |
+| Français, vraies fautes ‰ (messages / livrables) | 0,8 / 0,9 | 0 / 1,0 après relecture |
+| Velosiq : TTOM | commissionnaire 64, qualifié | 68 stable (4/4), message au représentant légal, faits exacts |
+| Velosiq : André Chenue | transitaire 31 | OEA complet depuis 2010 (base européenne) : 76, soumis au regard humain |
+| Velosiq : 6 transitaires des DOM | pas de site | pas de site ; LinkedIn seulement |
+| Isoligne : notes (Gemma → 3 passages Qwen) | Cyllene 86, MGI 86, L4 89, Systerel 86, AIS 86, Clariane 0, Graines de Sol 0 | Cyllene 86/86/86, MGI 71/86/68, L4 81/81/70, Systerel 83 ×3, AIS 86/83/83, Clariane 0 ×3, Graines de Sol 86 (à vérifier) / 86 (à vérifier) / 0 |
+| Réponses de prospects (F7) | — | 8/8 bien classées sur chaque passage, Velosiq et Isoligne |
+| Conseiller | sans chiffres | comptages réels du registre pour la zone de la question (3/3 sur l'essai Bretagne) |
+
+Restes connus : la lecture des sites ne relève pas toujours les mêmes faits (7 à 14 selon les passages), d'où l'écart de notes entre passages (MGI, L4) ; quelques fautes de grammaire non repérées par le dictionnaire (« Je vous écrive ») ; codes NAF proposés par le conseiller parfois faux (25.73A pour des cabinets de conseil), signalés avec leur libellé officiel ; site de Clariane résolu vers son site de recrutement (F2).
