@@ -264,7 +264,7 @@ export async function extraire(siren: string, ligneCode: string) {
  */
 export function dirigeantDuSite(role: string | null | undefined): boolean {
   const r = role ?? "";
-  // Contrôleurs extérieurs, vice-présidents, et personnes d'une autre société citées sur le site (« CEO de Google Cloud », « … chez bioMérieux »).
-  if (/commissaire aux comptes|liquidateur|mandataire|\bvice\b|\bchez\b|\bde google\b|google|microsoft|amazon/i.test(r)) return false;
+  // Contrôleurs extérieurs, vice-présidents, délégués à la protection des données (« Dirigeant Délégué à la protection des données », AIS, essai Isoligne), et personnes d'une autre société citées sur le site (« CEO de Google Cloud », « … chez bioMérieux »).
+  if (/commissaire aux comptes|liquidateur|mandataire|\bvice\b|\bchez\b|protection des donn[ée]es|\bdpo\b|d[ée]l[ée]gu[ée] [àa] la|\bde google\b|google|microsoft|amazon/i.test(r)) return false;
   return /\b(g[ée]rante?|pr[ée]sidente?|directeur g[ée]n[ée]ral|directrice g[ée]n[ée]rale|repr[ée]sentante? l[ée]gale?|dirigeante?|fondat(eur|rice)|co-?fondat(eur|rice)|pdg|ceo|directeur associ[ée]|associ[ée] g[ée]rant)\b/i.test(r);
 }

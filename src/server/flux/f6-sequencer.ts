@@ -80,6 +80,11 @@ export function sansDomaine(corps: string, siteUrl: string | null | undefined, t
 }
 
 /** Canal retenu pour un contact, d'après sa fiche. */
+/** « de Velosiq », « d'Isoligne » : élision devant une voyelle ou un h muet. */
+export function deMarque(marque: string): string {
+  return /^[aeiouyàâéèêëîïôöûüh]/i.test(marque.trim()) ? `d'${marque.trim()}` : `de ${marque.trim()}`;
+}
+
 export function choisirGabarit(c: { email_statut: string; linkedin_url: string | null; telephone: string | null }, canaux: string[]): Gabarit | null {
   if (canaux.includes("email") && c.email_statut === "valide") return "nominatif";
   if (canaux.includes("email") && c.email_statut === "generique") return "generique";
@@ -158,6 +163,8 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
   const systeme = await prompt("redacteur");
   const utilisateur = [
       `Marque : ${l.marque} (société ${l.societe_expeditrice}). Signataire : ${g.signature ?? "l'équipe"}.`,
+      // Sans cette consigne, l'expéditeur se présentait de trois façons pour une même ligne, dont un « hub commercial Isoligne » inventé.
+      `Pour te présenter, n'emploie que le signataire, la marque et la société ci-dessus (« ${g.signature ?? "l'équipe"}, ${deMarque(l.marque)} ») : n'invente ni titre, ni service, ni équipe.`,
       l.produit ? `Ce que vend ${l.marque} : ${l.produit} Présente toujours l'offre ainsi, jamais autrement.` : "",
       `Voix : ${g.voix ?? "directe, chaleureuse, vouvoiement"}.`,
       `Offre d'entrée : ${l.offre_entree ?? "un échange de 20 minutes"}.`,

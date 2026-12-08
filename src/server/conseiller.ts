@@ -128,13 +128,23 @@ export async function repondre(rechercheId: string, message: string) {
 
   // Comptages au registre pour la zone dont parle le dirigeant (ou les zones des cibles s'il demande « combien ») :
   // sans eux, le conseiller répondait « je n'ai pas de base SIRENE sous les yeux » (banc Velosiq du 2026-12-08).
+  // Les activités comptées sont celles de la DERNIÈRE cible proposée dans la conversation, sinon celles des cibles
+  // existantes : à la question « combien en Bretagne ? » après une cible « cabinets de conseil », compter avec les codes
+  // de la cible existante (logiciels, logistique) donnait 10 000 entreprises hors sujet (essai Isoligne du 2026-12-08).
   const zoneDemandee = departementsDeLaZone(normaliser(message));
+  const derniere = [...historique].reverse().find((m) => (m.proposition as Proposition | null)?.naf?.length)?.proposition as Proposition | undefined;
+  const aCompter = derniere
+    ? [{ libelle: `la cible proposée « ${derniere.nom} »`, naf: derniere.naf, departements: derniere.departements, effectif_min: derniere.effectif_min, effectif_max: derniere.effectif_max }]
+    : cibles.filter((c) => c.naf?.length).slice(0, 3).map((c) => ({ libelle: `la cible existante ${c.code} (${(c.naf as string[]).map((n) => libelle(n) ?? n).join(", ")})`, naf: c.naf as string[], departements: c.departements as string[], effectif_min: c.effectif_min ?? "", effectif_max: c.effectif_max ?? "" }));
   const comptages = zoneDemandee || /\bcombien\b|nombre d.entreprises|taille du march/i.test(message)
-    ? (await Promise.all(cibles.filter((c) => c.naf?.length).slice(0, 3).map(async (c) => {
-        const deps = zoneDemandee ? [...zoneDemandee] : c.departements;
+    ? (await Promise.all(aCompter.map(async (c) => {
+        const deps = zoneDemandee ? [...zoneDemandee].sort() : c.departements;
         const n = await volume({ naf: c.naf, departements: deps, effectif_min: c.effectif_min ?? "", effectif_max: c.effectif_max ?? "" });
         const tous = await volume({ naf: c.naf, departements: deps, effectif_min: "", effectif_max: "" });
-        return n === null ? null : `- NAF ${c.naf.join(", ")} (cible ${c.code}), départements ${deps.join(", ") || "toute la France"} : ${n} entreprise${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""} dans la tranche d'effectif de la cible, ${tous ?? "?"} toutes tailles confondues.`;
+        // La zone d'abord, avec les mots du dirigeant : sinon le modèle attribuait le comptage « Bretagne » aux
+        // « Hauts-de-France » du nom de la cible proposée (essai Isoligne du 2026-12-08).
+        const zone = zoneDemandee ? `Zone de SA DERNIÈRE QUESTION (« ${message.slice(0, 100)} »), départements ${deps.join(", ")}, et non la zone de la cible` : `Départements ${deps.join(", ") || "de toute la France"}`;
+        return n === null ? null : `- ${zone} : ${n} entreprise${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""} des activités de ${c.libelle} (NAF ${c.naf.join(", ")}) dans sa tranche d'effectif, ${tous ?? "?"} toutes tailles confondues.`;
       }))).filter(Boolean)
     : [];
 
@@ -143,7 +153,7 @@ export async function repondre(rechercheId: string, message: string) {
     `Ce qu'elle vend : ${r.presentation || "à demander au dirigeant"}.`,
     cibles.length ? "Cibles existantes :" : "Aucune cible définie pour l'instant.",
     ...cibles.map((c) => `- ${c.code} « ${c.nom} » : ${c.description ?? ""} NAF ${c.naf.join(", ") || "?"} ; départements ${c.departements.join(", ") || "?"} ; effectif ${c.effectif_min ?? "?"} à ${c.effectif_max ?? "?"} ; constat « ${c.constat_type ?? ""} » ; offre « ${c.offre_entree ?? ""} ».`),
-    comptages.length ? `Comptages au registre SIRENE (entreprises actives, aujourd'hui) — cite-les quand on te demande un nombre :\n${comptages.join("\n")}` : "",
+    comptages.length ? `Comptages au registre SIRENE (entreprises actives, aujourd'hui), pour les activités indiquées et elles seules :\n${comptages.join("\n")}\n${derniere ? "Cite-les quand on te demande un nombre." : "Si le dirigeant parle d'autres activités que celles-ci, ne cite pas ces chiffres : dis que le nombre sera compté dès que tu proposes la cible, et propose-la."}` : "",
     r.titre.startsWith("Ajuster") ? `Objet de la conversation : ${r.titre}.` : "",
     pages.length
       ? `Pages lues pour cette réponse (tu n'as lu QUE celles-ci) :\n${pages.map((x) => `### ${x.url}\n${x.texte}`).join("\n\n")}\n`

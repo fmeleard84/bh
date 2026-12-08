@@ -38,7 +38,7 @@ describe("personnes du site à qui écrire", () => {
 });
 describe("personnes d'autres sociétés citées sur le site", () => {
   it("ne sont pas des contacts à viser", () => {
-    expect(["Google Cloud CEO", "Directeur Général Adjoint chez autobiz", "Sr Vice President R&D"].map(dirigeantDuSite)).toEqual([false, false, false]);
+    expect(["Google Cloud CEO", "Directeur Général Adjoint chez autobiz", "Sr Vice President R&D", "Dirigeant Délégué à la protection des données / Data Protection Officer (DPO)"].map(dirigeantDuSite)).toEqual([false, false, false, false]);
   });
 });
 
@@ -63,5 +63,12 @@ describe("base européenne des OEA", () => {
     expect(lireResultats(html)).toEqual([{ titulaire: "TTOM", autorite: "FR750681", type: "AEOF", date: "21/05/2012" }]);
     expect(nomComparable("TTOM SAS")).toBe(nomComparable("Société TTOM"));
     expect(nomComparable("Transports Chenue")).not.toBe(nomComparable("Chenue"));
+  });
+});
+
+import { deMarque } from "../src/server/flux/f6-sequencer";
+describe("présentation de l'expéditeur", () => {
+  it("élide devant une voyelle", () => {
+    expect([deMarque("Isoligne"), deMarque("Velosiq"), deMarque("Hexa")]).toEqual(["d'Isoligne", "de Velosiq", "d'Hexa"]);
   });
 });
