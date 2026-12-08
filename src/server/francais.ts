@@ -1,6 +1,6 @@
 import nspell from "nspell";
-import fr from "dictionary-fr";
-import en from "dictionary-en";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 /**
  * Contrôle du français des textes libres (ligne directrice Qwen du 2026-12-07, point 3.A) : Qwen glisse parfois un mot
@@ -16,8 +16,15 @@ import en from "dictionary-en";
  * Le dictionnaire français pèse environ 470 Mo et se charge en 4 s : une seule fois par processus.
  */
 let dicos: { F: ReturnType<typeof nspell>; E: ReturnType<typeof nspell> } | null = null;
+// Les fichiers sont lus par leur chemin, au premier contrôle : importer « dictionary-fr » les lisait dès
+// l'import avec une URL que le serveur de pages (Next) ne sait pas lire, et toutes les pages des sociétés
+// tombaient en erreur (« The "path" argument must be of type string… », depuis le 2026-12-07).
+const dico = (nom: string) => {
+  const d = path.join(process.cwd(), "node_modules", nom);
+  return { aff: readFileSync(path.join(d, "index.aff")), dic: readFileSync(path.join(d, "index.dic")) };
+};
 function charger() {
-  dicos ??= { F: nspell(fr as never), E: nspell(en as never) };
+  dicos ??= { F: nspell(dico("dictionary-fr") as never), E: nspell(dico("dictionary-en") as never) };
   return dicos;
 }
 /** Charge les dictionnaires tout de suite (démarrage du worker) plutôt qu'au premier appel. */
