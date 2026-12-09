@@ -76,12 +76,12 @@ export const CATALOGUE: DefinitionAgent[] = [
         comment_ils_achetent: T(600), recherche_active: { type: "boolean" }, declencheurs: arr(S, 5),
         acheteurs_nommables: { type: "boolean" }, nombre_comptes: N, freins: arr(S, 4), familles_de_canaux: T(400),
       }),
-      economie: obj({ valeur_client_annuelle_eur: N, marge_pct: N, cout_max_par_client_eur: N, base: T(400) }),
+      economie: obj({ valeur_client_annuelle_eur: N, marge_pct: N, cout_max_par_client_eur: N, base: T(700) }),
       segments_prioritaires: arr(obj({ segment: T(160), pourquoi: S }), 4),
       positionnement: T(600),
       propositions_valeur: arr(S, 4),
-      canaux_retenus: arr(obj({ canal: T(80), pourquoi: S, moyens: arr({ type: "string", enum: ["prospection_directe", "signaux_achat", "messages", "redaction", "linkedin_ads", "google_ads", "chatgpt_ads", "linkedin_organique", "reseau_proprietaire", "telephone", "salons_evenements", "partenaires"] }, 4), budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
-      canaux_ecartes: arr(obj({ canal: T(80), pourquoi: S }), 6),
+      canaux_retenus: arr(obj({ canal: T(140), pourquoi: S, moyens: arr({ type: "string", enum: ["prospection_directe", "signaux_achat", "messages", "redaction", "linkedin_ads", "google_ads", "chatgpt_ads", "linkedin_organique", "reseau_proprietaire", "telephone", "salons_evenements", "partenaires"] }, 4), budget_mensuel_eur: N, indicateur: T(120), objectif_mensuel: N }), 4),
+      canaux_ecartes: arr(obj({ canal: T(140), pourquoi: S }), 6),
       entonnoir: obj({
         objectif_clients: N, echeance: { type: "string", pattern: "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$" }, taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,
         demos_par_semaine_max: N, taille_marche_cible: N, bases: arr(S, 6),
@@ -227,7 +227,7 @@ export const CATALOGUE: DefinitionAgent[] = [
  * trois morceaux courts (constats, analyse, données) : une longue sortie JSON dégénère plus souvent.
  */
 export const schemaConstats = () => obj({
-  resume: T(1200),
+  resume: T(1800),
   affirmations: arr(obj({ enonce: S, statut: { type: "string", enum: ["fait", "hypothese", "inconnu"] }, sources: arr(T(300), 3), confiance: { type: "number" } }), 14),
 });
 export const schemaAnalyse = () => obj({

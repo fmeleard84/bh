@@ -26,6 +26,29 @@ export function sansCJK<T>(x: T): T {
   return x;
 }
 
+/**
+ * Texte arrêté net par la longueur maximale du schéma (le décodage contraint coupe au caractère près :
+ * « unions régicales », « (NAF ») : on revient à la dernière fin de phrase, sinon au dernier mot entier,
+ * sans parenthèse laissée ouverte.
+ */
+export function coupePropre(t: string, max: number): string {
+  if (t.length < max - 2) return t;
+  const fin = Math.max(t.lastIndexOf(". "), t.lastIndexOf(" ; "), t.lastIndexOf("! "), t.lastIndexOf("? "), t.endsWith(".") ? t.length - 1 : -1);
+  let r = fin >= t.length * 0.6 ? t.slice(0, fin + 1) : t.slice(0, Math.max(t.lastIndexOf(" "), 1));
+  const ouverte = r.lastIndexOf("("), fermee = r.lastIndexOf(")");
+  if (ouverte > fermee) r = r.slice(0, ouverte);
+  r = r.replace(/[\s,;:–—-]+$/, "").replace(/ ;$/, "");
+  return /[.!?)»]$/.test(r) || r.length < 160 ? r : `${r}…`;
+}
+type Schema = { type?: string; maxLength?: number; properties?: Record<string, Schema>; items?: Schema };
+export function sansCoupes<T>(x: T, schema: object): T {
+  const s = schema as Schema;
+  if (typeof x === "string") return (s.maxLength ? coupePropre(x, s.maxLength) : x) as T;
+  if (Array.isArray(x)) return (s.items ? x.map((v) => sansCoupes(v, s.items!)) : x) as T;
+  if (x && typeof x === "object" && s.properties) return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, s.properties![k] ? sansCoupes(v, s.properties![k]) : v])) as T;
+  return x;
+}
+
 export interface Message { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: AppelOutil[]; tool_call_id?: string }
 export interface AppelOutil { id: string; type: "function"; function: { name: string; arguments: string } }
 export interface DefOutil { type: "function"; function: { name: string; description: string; parameters: object } }
@@ -276,11 +299,11 @@ const trooper: FournisseurLLM = {
       }
       try {
         if (brut === undefined) throw new Error("JSON invalide");
-        return { data: sansCJK(await relu(brut)), jetons, modele: modeleCourant };
+        return { data: sansCoupes(sansCJK(await relu(brut)), o.schema), jetons, modele: modeleCourant };
       } catch {
         // Sortie coupée (dégénérescence, troncature) : on garde ce qui a été écrit de valide.
         const repare = reparerJson(utile, o.schema);
-        if (repare && (x.coupe || x.fin === "length")) return { data: sansCJK(await relu(repare as T)), jetons, modele: `${modeleCourant} (sortie réparée)` };
+        if (repare && (x.coupe || x.fin === "length")) return { data: sansCoupes(sansCJK(await relu(repare as T)), o.schema), jetons, modele: `${modeleCourant} (sortie réparée)` };
         const fin = utile.slice(-160).replace(/\s+/g, " ");
         derniere = x.coupe ? `sortie dégénérée (${x.coupe}, ${utile.length} car.) : …${fin}`
           : x.fin === "length" ? `sortie tronquée (${utile.length} car.) : …${fin}` : `JSON invalide : …${fin}`;
