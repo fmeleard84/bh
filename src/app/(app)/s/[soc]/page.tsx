@@ -76,7 +76,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
           <h1 className="text-2xl font-semibold">{s.nom} n'a pas encore de direction marketing</h1>
           <p className="text-text-2">Un directeur marketing IA prend l'entreprise en charge : il vous interroge, audite le marché et la concurrence, propose une stratégie à valider, puis constitue et pilote son équipe dans les limites que vous fixez.</p>
         </div>
-        <Card><CardContent className="pt-5"><FormulaireDepartement societes={[]} societeFixe={s.code} peutCreerSociete={false} /></CardContent></Card>
+        <Card><CardContent className="pt-5"><FormulaireDepartement societes={[]} societeFixe={{ code: s.code, site: s.site }} peutCreerSociete={false} /></CardContent></Card>
         <p className="text-center text-sm text-muted-foreground">La prospection de {s.nom} reste accessible : <Link className="text-primary hover:underline" href={`/s/${s.code}/prospection`}>tableau de bord</Link>.</p>
       </div>
     );

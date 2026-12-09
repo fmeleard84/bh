@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { sysSql } from "@/server/db";
+import { decrireDepuisSite, type DescriptionSite } from "@/server/mkt/description-site";
 import { creerDepartement, ErreurDroit, ErreurMetier, peutGerer, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
 import { signaler } from "@/server/mkt/evenements";
@@ -43,6 +44,17 @@ export async function creerDepartementAction(_: EtatFormulaire, f: FormData): Pr
   revalidatePath("/", "layout");
   // On entre directement dans la conversation : c'est là que le directeur se présente et pose ses questions.
   redirect(`/s/${code}/direction`);
+}
+
+/** Description proposée depuis le site de la marque (formulaire de création) : le propriétaire la relit avant de valider. */
+export async function decrireSiteAction(site: string): Promise<{ erreur?: string } & Partial<DescriptionSite>> {
+  await requireUser();
+  if (!site.trim()) return { erreur: "Indiquez l'adresse du site de la marque." };
+  try {
+    return await decrireDepuisSite(site);
+  } catch (e) {
+    return { erreur: (e as Error).message || "Le site n'a pas pu être analysé." };
+  }
 }
 
 export async function suspendreAction(f: FormData) {

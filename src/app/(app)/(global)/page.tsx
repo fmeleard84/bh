@@ -49,7 +49,7 @@ export default async function Direction() {
     departementsVisibles(user.id),
   ]);
   const parSociete = new Map(departements.map((d) => [d.societe_code, d]));
-  const sansDepartement = liste.filter((s) => !parSociete.has(s.code)).map((s) => ({ code: s.code as string, nom: s.nom as string }));
+  const sansDepartement = liste.filter((s) => !parSociete.has(s.code)).map((s) => ({ code: s.code as string, nom: s.nom as string, site: (s.site as string | null) ?? null }));
 
   const decisions = liste.flatMap((s) => [
     s.strategie_a_valider && { societe: s, n: 1, icone: <Target />, quoi: "stratégie d'acquisition à valider", lien: `/s/${s.code}/strategie` },

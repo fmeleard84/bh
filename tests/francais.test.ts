@@ -92,3 +92,8 @@ describe("élision devant un nom propre", () => {
     expect(eliderNomsPropres("la mode Ete").texte).toBe("la mode Ete");
   });
 });
+describe("expressions figées", () => {
+  it("chiffre d'affaire → chiffre d'affaires", () => {
+    expect(eliderNomsPropres("Chiffre d'affaire et objectifs ; notre chiffre d’affaire.").texte).toBe("Chiffre d'affaires et objectifs ; notre chiffre d'affaires.");
+  });
+});

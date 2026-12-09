@@ -99,12 +99,20 @@ export function appliquer(texte: string, constats: Constat[]): { texte: string; 
   return { texte: t, corrections };
 }
 
+/** « chiffre d'affaire » (description générée depuis tontongg.com, 2026-12-09) : expressions figées corrigées par le code. */
+const FIGEES: [RegExp, string][] = [
+  [/\bchiffre d['’]affaire\b/gi, "chiffre d'affaires"],
+  [/\bchiffres d['’]affaire\b/gi, "chiffres d'affaires"],
+];
+
 /**
  * Élision devant un nom propre à voyelle initiale, que LanguageTool ne contrôle pas (« Francis, de Isoligne »,
  * essai Isoligne du 2026-12-08) : « de » → « d' », « que » → « qu' ».
  */
 export function eliderNomsPropres(texte: string): { texte: string; corrections: { avant: string; apres: string; regle: string }[] } {
   const corrections: { avant: string; apres: string; regle: string }[] = [];
+  // Expressions figées que LanguageTool laisse passer.
+  for (const [re, juste] of FIGEES) texte = texte.replace(re, (tout) => { const apres = tout[0] === tout[0].toUpperCase() ? juste[0].toUpperCase() + juste.slice(1) : juste; if (apres !== tout) corrections.push({ avant: tout, apres, regle: "EXPRESSION_FIGEE" }); return apres; });
   const t = texte.replace(/(?<![\p{L}'’])(de|De|que|Que) ([AEIOUÉÈÊÂÎÔ][\p{L}\p{M}-]+)/gu, (tout, mot: string, nom: string) => {
     const apres = `${mot === "de" || mot === "De" ? mot[0] : mot.slice(0, 2)}'${nom}`;
     corrections.push({ avant: tout, apres, regle: "ELISION_NOM_PROPRE" });
