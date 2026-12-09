@@ -7,6 +7,7 @@ import { sysSql } from "@/server/db";
 import { decrireDepuisSite, type DescriptionSite } from "@/server/mkt/description-site";
 import { creerDepartement, ErreurDroit, ErreurMetier, peutGerer, reinitialiser, reprendre, suspendre } from "@/server/mkt/departements";
 import { envoyerMessage, validerProfil } from "@/server/mkt/conversation";
+import { composerReponses } from "@/server/mkt/a-faire";
 import { signaler } from "@/server/mkt/evenements";
 import { demanderModifications, refuserStrategie, revoirStrategie, validerStrategie } from "@/server/mkt/strategie";
 import { creerCibleProposee, deciderContenu } from "@/server/mkt/equipe";
@@ -75,6 +76,28 @@ export async function envoyerMessageAction(_: EtatFormulaire, f: FormData): Prom
     const enregistre = await envoyerMessage(user, texte(f, "departement"), texte(f, "contenu"), undefined, texte(f, "jeton"));
     // Jamais de perte silencieuse : un envoi pris pour un doublon le dit.
     if (!enregistre) return { erreur: "Ce message était déjà enregistré : l'envoi en double a été ignoré.", envoye: Date.now() };
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
+/** Formulaire « Vos réponses » : questions, hypothèses et compléments du profil, envoyés en un seul message au directeur. */
+export async function repondreAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const tous = (k: string) => f.getAll(k).map((x) => String(x));
+  const [qt, qr, ct, cv, ht, hv, hc] = ["q_texte", "q_reponse", "c_champ", "c_texte", "h_texte", "h_verdict", "h_correction"].map(tous);
+  const contenu = composerReponses({
+    questions: qt.map((texte, i) => ({ texte, reponse: qr[i] ?? "" })),
+    complements: ct.map((champ, i) => ({ champ, texte: cv[i] ?? "" })),
+    hypotheses: ht.map((texte, i) => ({ texte, verdict: hv[i] as "juste" | "faux", correction: hc[i] ?? "" })).filter((h) => h.verdict === "juste" || h.verdict === "faux"),
+  });
+  if (!contenu) return { erreur: "Aucune réponse à envoyer : écrivez au moins une réponse." };
+  try {
+    const enregistre = await envoyerMessage(user, texte(f, "departement"), contenu, undefined, texte(f, "jeton"));
+    if (!enregistre) return { erreur: "Ces réponses étaient déjà enregistrées : l'envoi en double a été ignoré.", envoye: Date.now() };
   } catch (e) {
     if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
     throw e;

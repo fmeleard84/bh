@@ -1,4 +1,5 @@
 import { BLOQUANTS, manquantsBloquants, remplissage } from "./decouverte";
+import { questionsOuvertes } from "./a-faire";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type postgres from "postgres";
@@ -174,10 +175,8 @@ async function contexteTour(sql: Sql, departementId: string) {
     where m.departement_id = ${departementId} and m.statut = 'waiting'
       and not exists (select 1 from mkt.mission_messages r where r.mission_id = m.id and r.type = 'reponse')`;
   // Questions déjà posées au propriétaire depuis son dernier message : elles attendent sa réponse.
-  const sansReponse = (await sql`
-    select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null
-      and cree_le > coalesce((select max(cree_le) from mkt.messages where departement_id = ${departementId} and auteur = 'proprietaire'), '-infinity')`)
-    .flatMap((x) => String(x.contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s*/, "")));
+  // (un message libre répond à tout ce qui précède ; le formulaire de réponses ne clôt que les questions qu'il cite).
+  const sansReponse = (await questionsOuvertes(sql, departementId)).filter((q) => !q.mission_id).map((q) => q.texte);
   const historique = (await sql`select contenu from mkt.messages where departement_id = ${departementId} and auteur = 'directeur' and mission_id is null`)
     .map((x) => questionsDe(String(x.contenu)));
   const questionsPosees = historique.reduce((n, l) => n + l.length, 0);
@@ -393,6 +392,11 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     if (annonce.split(/\s+/).length >= 8) { // un accusé de réception court peut légitimement se répéter
       const [dernier] = await tx`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' and cree_le > now() - interval '15 minutes' order by cree_le desc limit 1`;
       if (dernier && proximite(annonce, String(dernier.contenu)) >= 0.6) annonce = "";
+    }
+    // Questions encore ouvertes et rien de nouveau à demander : le directeur renvoie à « À vous », sans les reposer.
+    // Une seule fois par réponse du propriétaire (pas à chaque fin d'étude), et seulement pendant la découverte.
+    if (!questions.length && c.sansReponse.length && !c.profilValide && !c.strategie && annonce && c.evenements.some((e) => e.type === "message_proprietaire")) {
+      validation = [`Il reste ${c.sansReponse.length} question${c.sansReponse.length > 1 ? "s" : ""} sans réponse dans « À vous » : répondez-y si vous le pouvez, ou validez le profil tel quel (je poserai des hypothèses écrites).`, validation].filter(Boolean).join("\n\n");
     }
     message = { annonce, rapport, questions, validation };
   });

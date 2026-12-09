@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CheckCircle2, CircleHelp, ExternalLink, FileSearch, ShieldCheck, ShieldX, XCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronDown, CircleHelp, ExternalLink, FileSearch, ShieldCheck, ShieldX, TriangleAlert, Wrench, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { sansMarqueur } from "@/server/mkt/controles";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +48,8 @@ function Texte({ t }: { t: unknown }) {
 }
 
 const STATUT_AFFIRMATION = { fait: "succes", hypothese: "alerte", inconnu: "neutre" } as const;
+const LIBELLE_AFFIRMATION: Record<string, string> = { fait: "fait sourcé", hypothese: "hypothèse", inconnu: "inconnu" };
+const court = (t: string, max: number) => { const x = sansMarqueur(t).replace(/\s+/g, " ").trim(); if (x.length <= max) return x; const c = x.slice(0, max); const p = c.lastIndexOf(". "); return p > max * 0.5 ? c.slice(0, p + 1) : `${c.replace(/\s+\S*$/, "")}…`; };
 
 /** Une mission d'agent : le fil du protocole de brief, le livrable contrôlé, les sources lues. */
 export default async function MissionPage({ params }: { params: Promise<{ soc: string; id: string }> }) {
@@ -70,6 +74,7 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
   const controles = livrable?.controles as { ok: boolean; problemes: string[]; stats: J } | undefined;
   const enCours = ["queued", "running"].includes(m.statut);
   const duree = etapes.reduce((a, e) => a + (e.duree_ms ?? 0), 0);
+  const revue = livrable?.revue as { a_corriger?: string[]; synthese?: string } | undefined;
 
   return (
     <div className="space-y-6">
@@ -79,17 +84,47 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-semibold">{m.titre}</h1>
           <StatutMission statut={m.statut} />
-          {livrable && <Badge variant={livrable.statut === "accepte" ? "succes" : livrable.statut === "renvoye" ? "danger" : "info"}>livrable {livrable.statut === "accepte" ? "accepté" : livrable.statut === "renvoye" ? "renvoyé (incomplet)" : "soumis"}</Badge>}
+          {livrable && !enCours && <Badge variant={livrable.statut === "accepte" ? "succes" : livrable.statut === "renvoye" ? "alerte" : "info"}>{livrable.statut === "accepte" ? "fiable" : livrable.statut === "renvoye" ? "incomplet · à lire avec prudence" : "en relecture"}</Badge>}
         </div>
-        <p className="text-sm text-muted-foreground">
-          {String(ctx.agent_nom ?? m.type)} {ctx.agent_version ? `v${ctx.agent_version}` : ""} · {etapes.length} étapes · {sources.length} pages lues · {Math.round(duree / 1000)} s de travail · {(m.consommation as J).jetons as number} jetons
-          {m.motif_statut ? ` · ${m.motif_statut}` : ""}
-        </p>
+        <p className="text-sm text-muted-foreground">Par {String(ctx.agent_nom ?? m.type)} · {sources.length} source{sources.length > 1 ? "s" : ""} consultée{sources.length > 1 ? "s" : ""}{m.motif_statut ? ` · ${m.motif_statut}` : ""}</p>
       </header>
+
+      {/* En bref : ce qu'il faut retenir, si c'est fiable, et ce que vous avez à faire. Le détail vient après, replié. */}
+      {contenu && (
+        <section className="grid gap-4 rounded-xl border border-border bg-card p-5 md:grid-cols-[1fr_300px]">
+          <div className="space-y-3">
+            <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground"><BookOpen size={15} /> En bref</h2>
+            <p className="leading-relaxed"><Texte t={court(String(contenu.resume ?? ""), 700)} /></p>
+            {LS(contenu.recommandations).length > 0 && (
+              <div><div className="mb-1 text-xs font-medium text-muted-foreground">Ce que l'équipe recommande</div><ul className="list-disc space-y-0.5 pl-4 text-sm text-text-2">{LS(contenu.recommandations).slice(0, 3).map((x, i) => <li key={i}><Texte t={court(x, 260)} /></li>)}</ul></div>
+            )}
+          </div>
+          <div className="space-y-3 text-sm">
+            {livrable?.statut === "accepte" ? (
+              <div className="rounded-lg bg-success-soft/40 p-3"><div className="flex items-center gap-1.5 font-medium text-success"><ShieldCheck size={15} /> Fiable</div><p className="mt-1 text-xs text-text-2">Le directeur l'a relue et acceptée : il s'appuie dessus.</p></div>
+            ) : livrable?.statut === "renvoye" ? (
+              <div className="rounded-lg bg-warning-soft/40 p-3">
+                <div className="flex items-center gap-1.5 font-medium text-warning"><TriangleAlert size={15} /> Incomplète : à lire avec prudence</div>
+                <p className="mt-1 text-xs text-text-2">Le directeur l'a relue{revue?.a_corriger?.length ? " ; il lui manque :" : "."}</p>
+                {!!revue?.a_corriger?.length && <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-text-2">{revue.a_corriger.slice(0, 3).map((x, i) => <li key={i}>{court(x, 170)}</li>)}</ul>}
+                <p className="mt-1.5 text-xs text-text-2">Il en garde ce qui est sourcé et traite le reste comme des hypothèses.</p>
+              </div>
+            ) : null}
+            <div className="rounded-lg border border-border p-3">
+              <div className="text-xs font-medium text-muted-foreground">Ce que vous avez à faire</div>
+              {m.statut === "waiting"
+                ? <><p className="mt-1">Répondre à sa question : son travail attend.</p><Button asChild size="sm" className="mt-2"><Link href={`/s/${soc}/direction#a-vous`}>Répondre <ArrowRight /></Link></Button></>
+                : <p className="mt-1 text-text-2">Rien. Si un point est faux, dites-le au directeur dans la conversation.</p>}
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
         <div className="space-y-6">
           {contenu && (
+            <details className="group">
+            <summary className="mb-3 flex cursor-pointer list-none items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"><ChevronDown size={15} className="transition-transform group-open:rotate-180" /> Lire l'étude complète</summary>
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -109,7 +144,7 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
                   <ul className="space-y-2">
                     {LO(contenu.affirmations).map((a, i) => (
                       <li key={i} className="flex gap-3 rounded-md border border-border p-3">
-                        <Badge variant={STATUT_AFFIRMATION[a.statut as keyof typeof STATUT_AFFIRMATION] ?? "neutre"} className="h-fit">{String(a.statut)}</Badge>
+                        <Badge variant={STATUT_AFFIRMATION[a.statut as keyof typeof STATUT_AFFIRMATION] ?? "neutre"} className="h-fit shrink-0">{LIBELLE_AFFIRMATION[String(a.statut)] ?? String(a.statut)}</Badge>
                         <div className="min-w-0">
                           <div>{String(a.enonce)}</div>
                           {LS(a.sources).map((u) => <a key={u} href={u} target="_blank" rel="noreferrer" className="mt-0.5 flex items-center gap-1 break-all text-xs text-primary hover:underline"><ExternalLink size={11} />{u}</a>)}
@@ -125,6 +160,7 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
                 ))}
               </CardContent>
             </Card>
+            </details>
           )}
           {!contenu && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{enCours ? "Le spécialiste travaille ; le livrable apparaîtra ici." : "Pas de livrable."}</p>}
 
@@ -142,7 +178,8 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
         </div>
 
         <aside className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Fil de la mission</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground"><Wrench size={14} /> Coulisses</h2>
+          <p className="text-xs text-muted-foreground">Comment l'étude a été faite : le brief du directeur, le plan du spécialiste, les relectures. {String(ctx.agent_nom ?? "")} {ctx.agent_version ? `v${ctx.agent_version}` : ""} · {etapes.length} étapes · {Math.round(duree / 1000)} s · {(m.consommation as J).jetons as number} jetons.</p>
           <ol className="relative space-y-3 border-l border-border pl-5">
             {fil.map((f) => {
               const c = f.contenu as J;

@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { ArrowRight, Check, CircleDot, Hand, Loader2 } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CircleDot, CircleHelp, Hand, Loader2, PencilLine, Stamp } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { ActionProprietaire, Etape } from "@/server/mkt/parcours";
+import type { ActionProprietaire, Etape, Phase } from "@/server/mkt/parcours";
+import { VERBES, type Verbe } from "@/server/mkt/a-faire";
 
 /** Lien d'action : un lien à ancre (#…) est un lien ordinaire, pour que le navigateur défile jusqu'au bloc et le mette en évidence, même sur la page déjà ouverte. */
 function Lien({ href, ...p }: React.ComponentProps<"a"> & { href: string }) {
@@ -14,6 +15,69 @@ const STYLE = {
   a_vous: { icone: <Hand size={14} />, rond: "bg-warning text-black", texte: "text-foreground font-medium" },
   a_venir: { icone: <CircleDot size={14} />, rond: "bg-surface-2 text-muted-foreground", texte: "text-muted-foreground" },
 } as const;
+
+/** Icône et couleur de chaque verbe : on reconnaît d'un coup d'œil ce qu'on attend de vous. */
+export const STYLE_VERBE: Record<Verbe, { icone: React.ReactNode; classe: string }> = {
+  repondre: { icone: <CircleHelp size={13} />, classe: "bg-warning-soft text-warning" },
+  valider: { icone: <Stamp size={13} />, classe: "bg-primary-soft text-primary" },
+  completer: { icone: <PencilLine size={13} />, classe: "bg-violet/15 text-violet" },
+  lire: { icone: <BookOpen size={13} />, classe: "bg-muted text-muted-foreground" },
+};
+export function PastilleVerbe({ verbe }: { verbe: Verbe }) {
+  const v = STYLE_VERBE[verbe];
+  return <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${v.classe}`}>{v.icone}{VERBES[verbe].libelle}</span>;
+}
+
+/**
+ * Les quatre grandes étapes, de gauche à droite, avec l'étape courante expliquée : à quoi elle
+ * sert et ce qui la termine. Première chose à lire en arrivant.
+ */
+export function Phases({ phases }: { phases: Phase[] }) {
+  const courante = phases.find((p) => p.etat === "a_vous" || p.etat === "en_cours") ?? phases.find((p) => p.etat === "a_venir") ?? phases.at(-1)!;
+  const i = phases.indexOf(courante);
+  return (
+    <section className="space-y-2">
+      <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {phases.map((p, n) => {
+          const st = STYLE[p.etat];
+          return (
+            <li key={p.cle}>
+              <Link href={p.lien} className={`flex h-full items-start gap-2.5 rounded-lg border p-3 transition-colors hover:bg-surface-2 ${p === courante ? (p.etat === "a_vous" ? "border-warning/70 bg-warning-soft/20" : "border-primary/50 bg-primary-soft/20") : "border-border"}`}>
+                <span className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full ${st.rond}`}>{st.icone}</span>
+                <span className="min-w-0">
+                  <span className={`block text-sm ${st.texte}`}>{n + 1}. {p.titre}</span>
+                  <span className="block text-xs text-muted-foreground">{p.etat === "fait" ? "terminé" : p.etat === "a_venir" ? "plus tard" : p.etat === "a_vous" ? "à vous" : "en cours"}{p.detail ? ` · ${p.detail}` : ""}</span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-xs text-muted-foreground"><span className="font-medium text-text-2">Étape {i + 1} sur 4 · {courante.titre} :</span> {courante.but} {courante.sortie}</p>
+    </section>
+  );
+}
+
+/** Tout ce qui vous attend, regroupé par verbe : répondre et valider d'abord, compléter et lire ensuite. */
+export function ListeAVous({ actions }: { actions: ActionProprietaire[] }) {
+  const ordre: Verbe[] = ["repondre", "valider", "completer", "lire"];
+  const triees = [...actions].sort((a, b) => ordre.indexOf(a.verbe) - ordre.indexOf(b.verbe) || Number(!!a.facultatif) - Number(!!b.facultatif));
+  if (!triees.length) return <p className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">Rien ne vous attend : le directeur et son équipe avancent. Revenez quand ce bandeau change.</p>;
+  return (
+    <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+      {triees.map((a) => (
+        <li key={a.quoi} className={`flex flex-wrap items-center gap-3 px-4 py-3 ${a.facultatif ? "" : "bg-warning-soft/10"}`}>
+          <PastilleVerbe verbe={a.verbe} />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium">{a.quoi}{a.facultatif && <span className="ml-2 text-xs font-normal text-muted-foreground">facultatif</span>}</div>
+            <div className="text-xs text-text-2">{a.pourquoi}</div>
+          </div>
+          <Button asChild size="sm" variant={a.facultatif ? "outline" : "default"}><Lien href={a.lien}>{a.libelle} <ArrowRight /></Lien></Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** Où en est la direction, et ce qui vous attend : la première chose à lire en arrivant. */
 export function Parcours({ etapes, actions }: { etapes: Etape[]; actions: ActionProprietaire[] }) {
@@ -52,7 +116,7 @@ export function AVous({ etapes, actions, travailleurs = [], compact = false }: {
   const enCours = etapes.find((e) => e.etat === "en_cours" && ["profil", "audit", "strategie", "equipe"].includes(e.cle));
   return premiere ? (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning-soft/40 px-4 py-3">
-          <Hand size={18} className="shrink-0 text-warning" />
+          <PastilleVerbe verbe={premiere.verbe} />
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium">À vous : {premiere.quoi}</div>
             <div className="text-xs text-text-2">{premiere.pourquoi}</div>

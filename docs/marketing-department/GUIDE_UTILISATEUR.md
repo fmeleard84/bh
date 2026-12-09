@@ -5,21 +5,31 @@ Vous décidez ; rien ne se dépense ni ne se publie sans votre accord explicite.
 
 ## Le parcours (vue d'ensemble de la société)
 
-En tête de la vue d'ensemble, six étapes montrent où en est la direction, et un encadré « À vous »
-dit ce qui vous attend, avec le bouton qui y mène. C'est le seul endroit à regarder pour savoir quoi faire.
+En tête de la vue d'ensemble et de la conversation, **quatre étapes** montrent où en est la direction,
+avec, pour l'étape en cours, à quoi elle sert et ce qui la termine. Dessous, **« À vous »** liste tout ce
+qui vous attend, chaque ligne marquée d'un verbe :
 
-| Étape | Ce qui se passe | Ce que vous faites |
+| Verbe | Ce qu'on attend de vous | Bloquant ? |
 |---|---|---|
-| 1. Profil | Le directeur vous interroge (au plus 9 questions), complète le profil de l'entreprise. | Répondre dans **Conversation**, puis **Valider ce profil**. |
-| 2. Audit | Trois études : offre, marché, concurrence. | Rien : suivez l'activité en direct. |
-| 3. Stratégie | Le stratège choisit les canaux et les moyens (prospection, Rédaction, LinkedIn Ads, Google Ads, publicité ChatGPT), chiffre l'entonnoir. | **Valider** ou **demander des modifications** (onglet Stratégie). |
-| 4. Équipe et plans | Les spécialistes retenus préparent leurs plans. | Valider les messages, choisir les sujets éditoriaux, créer la cible de prospection, approuver la dépense de chaque campagne. |
-| 5. Exécution | Campagnes lancées et suivies jour par jour (règles d'arrêt automatiques) ; sujets produits et publiés par la Rédaction ; prospection. | Faire avancer vos leads (rendez-vous, démo, client). |
-| 6. Résultats et pilotage | Chaque mois, l'Analyste de performance confronte objectifs et réalisé, propose des réallocations. | Appliquer ou refuser les réallocations (onglet Résultats). |
+| **Répondre** | Les questions du directeur et de ses spécialistes, une par une. | Oui : il en a besoin pour avancer. |
+| **Valider** | Profil, stratégie, dépense d'une campagne, messages, sujets éditoriaux, réallocations. | Oui : rien ne démarre sans vous. |
+| **Compléter ou corriger** | Confirmer ou démentir ses hypothèses, combler un élément inconnu du profil, mettre à jour vos leads. | Non, mais le travail en est plus juste. |
+| **Lire** | Les études livrées par l'équipe. | Non : pour information. |
+
+| Étape | Ce qui se passe | Ce que vous faites | Se termine quand |
+|---|---|---|---|
+| 1. Découverte | Le directeur vous interroge (9 questions au plus) ; trois études : offre, marché, concurrence. | Dans **Conversation**, bloc « À vous » : répondre aux questions (une réponse partielle est acceptée : les questions laissées vides restent ouvertes, « Je ne sais pas » est une réponse), confirmer ou corriger ses hypothèses, compléter le profil. Tout part en un seul envoi. | Vous cliquez sur **Valider le profil** (possible aussi « tel quel » : le directeur pose alors des hypothèses écrites). |
+| 2. Stratégie | Le stratège choisit les canaux et les moyens (prospection, Rédaction, LinkedIn Ads, Google Ads, publicité ChatGPT), chiffre l'entonnoir. | **Valider** ou **demander des modifications** (onglet Stratégie). | Vous validez la stratégie. |
+| 3. Mise en œuvre | Les spécialistes retenus préparent leurs plans ; campagnes, sujets éditoriaux et prospection sont lancés. | Valider les messages, choisir les sujets, créer la cible de prospection, approuver la dépense de chaque campagne. | Chaque dépense et chaque message passe par vous. |
+| 4. Pilotage | Leads suivis jusqu'au client ; chaque mois, l'Analyste de performance confronte objectifs et réalisé, propose des réallocations. | Faire avancer vos leads ; appliquer ou refuser les réallocations (onglet Résultats). | En continu. |
+
+Une étude marquée **incomplète · à lire avec prudence** n'appelle aucune action : le directeur l'a relue,
+en garde ce qui est sourcé et traite le reste comme des hypothèses. Sa page s'ouvre sur « En bref »
+(ce qu'il faut retenir, fiabilité, ce que vous avez à faire) ; l'étude complète et les coulisses sont repliées dessous.
 
 ## Les onglets
 
-- **Conversation** : parler au directeur ; profil de l'entreprise à droite.
+- **Conversation** : dans l'ordre, l'étape en cours, « À vous » (questions, hypothèses, profil à compléter, validation), ce que l'équipe a livré, puis les échanges et un champ de message libre ; à droite, le profil en liste de contrôle (connu, partiel, inconnu).
 - **Stratégie** : la stratégie proposée ou validée, ses canaux, les moyens de chaque canal, l'entonnoir et les réserves éventuelles du directeur.
 - **Équipe** : les spécialistes recrutés, leurs missions, la cible de prospection proposée.
 - **Contenus** : le calendrier éditorial (cochez les sujets à commander à la Rédaction) et les messages du Copywriter à valider.

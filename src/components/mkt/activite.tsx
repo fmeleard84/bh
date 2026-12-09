@@ -47,7 +47,7 @@ export function ActiviteEnDirect({ a: brut, soc, compact, sansAttente }: { a: Ac
             {travaille && <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />}
             <span className={`relative inline-flex size-2.5 rounded-full ${travaille ? "bg-primary" : a.attend_proprietaire ? "bg-warning" : "bg-muted-foreground"}`} />
           </span>
-          <h2 className="font-semibold">{travaille ? "Votre direction marketing travaille" : a.attend === "strategie" ? "Une stratégie attend votre décision" : a.attend === "depense" ? "Une campagne attend votre approbation de dépense" : a.attend === "calendrier" ? "Le calendrier éditorial attend votre approbation" : a.attend === "profil" ? "Le profil attend votre validation" : a.attend_proprietaire ? "Votre directeur attend vos réponses" : "Activité récente"}</h2>
+          <h2 className="font-semibold">{travaille ? "Votre direction marketing travaille" : a.attend === "strategie" ? "Une stratégie attend votre décision" : a.attend === "depense" ? "Une campagne attend votre approbation de dépense" : a.attend === "calendrier" ? "Le calendrier éditorial attend votre approbation" : a.attend === "profil" ? "Le profil attend votre validation" : a.attend_proprietaire ? "Votre directeur attend vos réponses" : "Travaux de l'équipe"}</h2>
         </div>
         {a.fin_estimee && <span className="text-sm text-muted-foreground">fin estimée vers <span className="font-medium text-foreground">{heure(a.fin_estimee)}</span></span>}
       </header>
@@ -108,7 +108,7 @@ export function ActiviteEnDirect({ a: brut, soc, compact, sansAttente }: { a: Ac
                   <span className="text-sm text-muted-foreground"> · {m.titre}</span>
                 </div>
                 {m.phase === "terminee"
-                  ? <Badge variant={m.livrable === "accepte" ? "succes" : "alerte"}>{m.livrable === "accepte" ? "livrable accepté" : "livrable insuffisant"}</Badge>
+                  ? <Badge variant={m.livrable === "accepte" ? "succes" : "alerte"}>{m.livrable === "accepte" ? "fiable" : "incomplet · à lire avec prudence"}</Badge>
                   : m.phase === "bloquee" ? <Badge variant="danger">bloquée</Badge>
                   : m.fin_estimee && <span className="text-xs text-muted-foreground">vers {heure(m.fin_estimee)}</span>}
               </div>

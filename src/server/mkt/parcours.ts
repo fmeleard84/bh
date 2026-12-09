@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import { ESSAIS_EQUIPE } from "./equipe";
+import { ETAPES, questionsOuvertes, type CleEtape, type Verbe } from "./a-faire";
 
 /**
  * Parcours d'une direction marketing, calculé depuis l'état réel : où en est-on, qu'est-ce qui
@@ -9,9 +10,11 @@ type Sql = postgres.Sql | postgres.TransactionSql;
 
 export type EtatEtape = "fait" | "en_cours" | "a_vous" | "a_venir";
 export interface Etape { cle: string; titre: string; detail: string; etat: EtatEtape; lien: string }
-export interface ActionProprietaire { quoi: string; pourquoi: string; lien: string; libelle: string; facultatif?: boolean }
+export interface ActionProprietaire { quoi: string; pourquoi: string; lien: string; libelle: string; facultatif?: boolean; verbe: Verbe }
+/** Les quatre grandes étapes vues par le propriétaire (les six étapes détaillées y sont regroupées). */
+export interface Phase { cle: CleEtape; titre: string; but: string; sortie: string; detail: string; etat: EtatEtape; lien: string }
 
-export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ etapes: Etape[]; actions: ActionProprietaire[] }> {
+export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ etapes: Etape[]; actions: ActionProprietaire[]; phases: Phase[]; questions: number }> {
   const b = `/s/${soc}`;
   // Missions de l'équipe de la dernière stratégie validée (essais compris) : equipe-<spécialiste>-v<version>[-essaiN].
   const [v] = await sql`select version from mkt.strategies where departement_id = ${dep} and statut = 'validee' order by version desc limit 1`;
@@ -41,20 +44,20 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
       (select count(*)::int from mkt.analyses where departement_id = ${dep} and statut = 'proposee') as reallocations,
       (select count(*)::int from mkt.leads where departement_id = ${dep} and qualification = 'qualifie' and etape in ('nouveau', 'contacte', 'rendez_vous', 'demo')) as leads_ouverts`;
   // Questions en attente : le dernier message est du directeur et pose des questions numérotées.
-  const [dernier] = await sql`select auteur, contenu from mkt.messages where departement_id = ${dep} and auteur <> 'systeme' order by cree_le desc limit 1`;
-  r.questions = dernier?.auteur === "directeur" && /^\d+\.\s/m.test(String(dernier.contenu)) ? 1 : 0;
+  const ouvertes = await questionsOuvertes(sql, dep);
+  r.questions = ouvertes.length;
   const actions: ActionProprietaire[] = [];
-  if (r.questions) actions.push({ quoi: "Le directeur attend votre réponse", pourquoi: "Ses questions servent à établir le profil de l'entreprise.", lien: `${b}/direction`, libelle: "Répondre" });
-  if (r.profil_valide === false && r.audits_finis >= 1 && !r.questions) actions.push({ quoi: "Validez le profil de l'entreprise", pourquoi: "La stratégie se lance dès que le profil est validé.", lien: `${b}/direction#profil`, libelle: "Relire et valider" });
-  if (r.strategie === "proposee") actions.push({ quoi: "Une stratégie attend votre décision", pourquoi: "Canaux, budgets et objectifs : rien ne démarre sans votre validation.", lien: `${b}/strategie`, libelle: "Décider" });
-  if (r.campagnes) actions.push({ quoi: `${r.campagnes} campagne${r.campagnes > 1 ? "s" : ""} : dépense à approuver`, pourquoi: "Aucune dépense sans votre accord, campagne par campagne.", lien: `${b}/campagnes`, libelle: "Examiner" });
-  if (r.sujets) actions.push({ quoi: `${r.sujets} sujet${r.sujets > 1 ? "s" : ""} du calendrier éditorial`, pourquoi: "Cochez ceux à commander à la Rédaction.", lien: `${b}/contenus`, libelle: "Choisir" });
-  if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Rédacteur.", lien: `${b}/contenus`, libelle: "Valider" });
-  if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible" });
-  if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider" });
-  if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction`, libelle: "Relire", facultatif: true });
-  if (r.equipe_non_aboutie) actions.push({ quoi: `${r.equipe_non_aboutie > 1 ? `${r.equipe_non_aboutie} plans de l'équipe n'ont` : "Un plan de l'équipe n'a"} pas abouti`, pourquoi: "Rien n'est proposé ni dépensé pour ce canal : dites au directeur si vous voulez le relancer autrement ou y renoncer.", lien: `${b}/direction`, libelle: "En parler", facultatif: true });
-  if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour" });
+  if (r.questions) actions.push({ quoi: `${r.questions} question${r.questions > 1 ? "s" : ""} attend${r.questions > 1 ? "ent" : ""} votre réponse`, pourquoi: "Répondez à celles que vous pouvez, une par une ; « je ne sais pas » est une réponse utile.", lien: `${b}/direction#a-vous`, libelle: "Répondre", verbe: "repondre" });
+  if (r.profil_valide === false && r.audits_finis >= 1 && !r.questions) actions.push({ quoi: "Validez le profil de l'entreprise", pourquoi: "La stratégie se lance dès que le profil est validé.", lien: `${b}/direction#valider`, libelle: "Relire et valider", verbe: "valider" });
+  if (r.strategie === "proposee") actions.push({ quoi: "Une stratégie attend votre décision", pourquoi: "Canaux, budgets et objectifs : rien ne démarre sans votre validation.", lien: `${b}/strategie`, libelle: "Décider", verbe: "valider" });
+  if (r.campagnes) actions.push({ quoi: `${r.campagnes} campagne${r.campagnes > 1 ? "s" : ""} : dépense à approuver`, pourquoi: "Aucune dépense sans votre accord, campagne par campagne.", lien: `${b}/campagnes`, libelle: "Examiner", verbe: "valider" });
+  if (r.sujets) actions.push({ quoi: `${r.sujets} sujet${r.sujets > 1 ? "s" : ""} du calendrier éditorial`, pourquoi: "Cochez ceux à commander à la Rédaction.", lien: `${b}/contenus`, libelle: "Choisir", verbe: "valider" });
+  if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Rédacteur.", lien: `${b}/contenus`, libelle: "Valider", verbe: "valider" });
+  if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible", verbe: "valider" });
+  if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider", verbe: "valider" });
+  if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction#profil`, libelle: "Relire", facultatif: true, verbe: "completer" });
+  if (r.equipe_non_aboutie) actions.push({ quoi: `${r.equipe_non_aboutie > 1 ? `${r.equipe_non_aboutie} plans de l'équipe n'ont` : "Un plan de l'équipe n'a"} pas abouti`, pourquoi: "Rien n'est proposé ni dépensé pour ce canal : dites au directeur si vous voulez le relancer autrement ou y renoncer.", lien: `${b}/direction`, libelle: "En parler", facultatif: true, verbe: "completer" });
+  if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour", verbe: "completer" });
 
   const e = (cle: string, titre: string, detail: string, etat: EtatEtape, lien: string): Etape => ({ cle, titre, detail, etat, lien });
   const strategieFaite = Boolean(r.strategie_validee);
@@ -67,7 +70,25 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
     e("execution", "Exécution", execution ? `${r.campagnes_lancees} campagne${r.campagnes_lancees > 1 ? "s" : ""}, ${r.sujets_lances} sujet${r.sujets_lances > 1 ? "s" : ""} lancés` : "après vos approbations", execution ? "en_cours" : "a_venir", `${b}/campagnes`),
     e("pilotage", "Résultats et pilotage", r.analyses ? `${r.analyses} analyse${r.analyses > 1 ? "s" : ""}${r.reallocations ? ", réallocation à décider" : ""}` : "analyse mensuelle", r.reallocations ? "a_vous" : r.analyses ? "fait" : execution ? "en_cours" : "a_venir", `${b}/resultats`),
   ];
-  return { etapes, actions };
+  if (!r.profil_valide && r.audits_finis >= 1) actions.push({ quoi: `${r.audits_finis} étude${r.audits_finis > 1 ? "s" : ""} de l'audit livrée${r.audits_finis > 1 ? "s" : ""}`, pourquoi: "Ce que l'équipe a appris de votre offre, du marché et des concurrents : utile pour répondre et pour relire le profil.", lien: `${b}/direction#etudes`, libelle: "Lire", facultatif: true, verbe: "lire" });
+
+  // Quatre grandes étapes : découverte (profil + audit), stratégie, mise en œuvre (équipe + exécution), pilotage.
+  const x = Object.fromEntries(etapes.map((y) => [y.cle, y]));
+  const decouverte: EtatEtape = r.profil_valide ? "fait" : r.questions || r.audits_finis >= 1 && !(r.audits > r.audits_finis) ? "a_vous" : "en_cours";
+  const detailDecouverte = r.profil_valide ? `profil v${r.profil_version} validé` : [
+    r.questions ? `${r.questions} question${r.questions > 1 ? "s" : ""} pour vous` : "",
+    r.audits ? `${r.audits_finis}/${r.audits} études` : "audit à lancer",
+    r.audits_finis && !r.questions ? "profil à valider" : "",
+  ].filter(Boolean).join(" · ");
+  const miseEnOeuvre: EtatEtape = x.equipe.etat === "a_vous" ? "a_vous" : x.equipe.etat === "en_cours" || x.execution.etat === "en_cours" ? "en_cours" : x.equipe.etat === "a_venir" ? "a_venir" : "fait";
+  const detail: Record<CleEtape, [string, EtatEtape, string]> = {
+    decouverte: [detailDecouverte, decouverte, `${b}/direction`],
+    strategie: [x.strategie.detail, x.strategie.etat, x.strategie.lien],
+    mise_en_oeuvre: [x.execution.etat === "en_cours" ? x.execution.detail : x.equipe.detail, miseEnOeuvre, x.equipe.lien],
+    pilotage: [x.pilotage.detail, x.pilotage.etat, x.pilotage.lien],
+  };
+  const phases: Phase[] = ETAPES.map((p) => ({ ...p, detail: detail[p.cle][0], etat: detail[p.cle][1], lien: detail[p.cle][2] }));
+  return { etapes, actions, phases, questions: r.questions };
 }
 
 /** Spécialistes de ces rôles qui préparent leur livrable (pour les onglets encore vides). */

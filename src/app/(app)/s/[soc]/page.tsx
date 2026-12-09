@@ -18,7 +18,8 @@ import { Reinitialiser } from "@/components/mkt/reinitialiser";
 import { activite } from "@/server/mkt/activite";
 import { parcours } from "@/server/mkt/parcours";
 import { LIBELLE_ETAPE, type Etape } from "@/server/mkt/leads";
-import { Parcours } from "@/components/mkt/parcours";
+import { ListeAVous, Phases } from "@/components/mkt/parcours";
+import { champsProfil } from "@/server/mkt/a-faire";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
 
 export const dynamic = "force-dynamic";
@@ -138,7 +139,12 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
         </div>
       )}
 
-      <Parcours etapes={etapes.etapes} actions={etapes.actions} />
+      <Phases phases={etapes.phases} />
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">À vous</h2>
+        <ListeAVous actions={etapes.actions} />
+      </section>
 
       <ActiviteEnDirect a={act} soc={s.code} sansAttente />
 
@@ -155,11 +161,11 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
             <div><div className="text-xs font-medium text-muted-foreground">Description</div><p className="mt-1 whitespace-pre-wrap text-text-2">{profil?.description || s.presentation || "Non renseignée."}</p></div>
             <div><div className="text-xs font-medium text-muted-foreground">Objectifs exprimés</div><p className="mt-1 whitespace-pre-wrap text-text-2">{profil?.objectifs_initiaux || "Non renseignés."}</p></div>
             <div className="grid gap-3 sm:grid-cols-3">
-              {[["Offre", (profil?.offre as unknown[])?.length], ["Segments", (profil?.segments as unknown[])?.length], ["Questions ouvertes", (profil?.questions_ouvertes as unknown[])?.length]].map(([k, n]) => (
-                <div key={k as string} className="rounded-md border border-border px-3 py-2">
+              {(() => { const c = champsProfil(profil); return [["Connus", c.filter((x) => x.etat === "connu").length], ["Partiels", c.filter((x) => x.etat === "partiel").length], ["Inconnus", c.filter((x) => x.etat === "manquant").length]] as [string, number][]; })().map(([k, n]) => (
+                <a key={k} href={`/s/${s.code}/direction#profil`} className="rounded-md border border-border px-3 py-2 hover:bg-surface-2">
                   <div className="text-xs text-muted-foreground">{k}</div>
-                  <div className="font-medium">{n ? `${n} élément${(n as number) > 1 ? "s" : ""}` : "à établir"}</div>
-                </div>
+                  <div className="font-medium">{n} élément{n > 1 ? "s" : ""} sur 15</div>
+                </a>
               ))}
             </div>
           </CardContent>
