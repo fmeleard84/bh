@@ -298,6 +298,10 @@ export async function executer(m: Mission, worker: string, sql: Sql = sysSql()):
     }
     await transition(sql, m.id, "failed", systeme, msg.slice(0, 500), "running");
     await finRun("echec", transitoire ? "essais_epuises" : "definitive", msg);
+    if (m.type === "agent" && m.departement_id) {
+      const { signaler } = await import("./evenements");
+      await signaler(m.departement_id, "mission_bloquee", { mission_id: m.id, titre: m.titre, agent: (m.contexte as { agent_slug?: string } | null)?.agent_slug ?? null, motif: msg }, sql).catch(() => {});
+    }
     return "failed";
   } finally {
     clearInterval(battement);

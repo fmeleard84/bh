@@ -340,7 +340,7 @@ export async function reexaminerSiNonMesuree(sql: Sql, dep: string): Promise<boo
   return true;
 }
 
-export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte: string, acteur: { type: "directeur"; id: string }): Promise<string | null> {
+export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte: string, acteur: { type: "directeur"; id: string }, forcer = false): Promise<string | null> {
   const [p] = await sql`select valide_le from mkt.profils where departement_id = ${dep} and valide_le is not null order by version desc limit 1`;
   if (!p) return null;
   await reexaminerSiNonMesuree(sql, dep);
@@ -348,10 +348,12 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
   if (manquantsBloquants(dernierProfil).length) return null; // le directeur pose d'abord les questions
   const [actif] = await sql`select 1 from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (actif) return null;
-  // Stratège arrêté deux fois (limite de travail…) depuis la dernière stratégie : plus de relance automatique.
+  // Stratège arrêté deux fois (limite de travail, réponses inutilisables…) depuis la dernière stratégie et
+  // depuis le dernier message du propriétaire : plus de relance automatique. Un message de sa part relance.
   const [arrets] = await sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('blocked', 'failed')
-                             and cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
-  if (arrets.n >= 2) return null;
+                             and cree_le > greatest(coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity'),
+                                                    coalesce((select max(cree_le) from mkt.messages where departement_id = ${dep} and auteur = 'proprietaire'), '-infinity'))`;
+  if (arrets.n >= 2 && !forcer) return null; // « forcer » : relance demandée explicitement (administrateur)
   const [auditEnCours] = await sql`select 1 from mkt.missions where departement_id = ${dep} and type = 'agent' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (auditEnCours) return null;
   const [derniere] = await sql`select id, version, statut, commentaire_proprietaire from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;

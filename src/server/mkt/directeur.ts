@@ -533,13 +533,14 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
   // ── Spécialistes arrêtés avant la fin (limite de travail, accès…) : dit au propriétaire par le code ──
   for (const e of c.evenements.filter((x) => x.type === "mission_bloquee")) {
     const ch = e.charge as { titre: string; agent: string | null; motif: string };
-    const motif = /plafond|durée maximale/.test(ch.motif) ? "il a atteint sa limite de travail avant d'avoir fini" : ch.motif;
+    const motif = /plafond|durée maximale/.test(ch.motif) ? "il a atteint sa limite de travail avant d'avoir fini"
+      : /^LLM/.test(ch.motif) ? "le modèle a rendu plusieurs fois une réponse inutilisable" : ch.motif;
     if (ch.agent === "marketing-strategist") {
       const [n] = await sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('blocked', 'failed')
                              and cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
       await annoncer(sql, dep, n.n < 2
         ? `Le Stratège marketing s'est arrêté (${motif}). Je relance la stratégie une fois, automatiquement : vous n'avez rien à faire, elle arrivera dans l'onglet Stratégie.`
-        : `Le Stratège marketing s'est arrêté une deuxième fois (${motif}). Je ne relance plus de moi-même : dites-moi dans la conversation si je dois réessayer, ou ce qu'il faut simplifier.`, "strategie", "Stratégie");
+        : `Le Stratège marketing s'est arrêté une deuxième fois (${motif}). Je ne relance plus de moi-même : écrivez-moi dans la conversation (par exemple « réessaie ») et je la relancerai.`, "strategie", "Stratégie");
     } else {
       await annoncer(sql, dep, `${nomAgent(ch.agent ?? "")} s'est arrêté sur « ${ch.titre} » (${motif}). Je ne le relance pas de moi-même : dites-moi dans la conversation s'il faut le refaire.`, "direction", "En parler");
     }

@@ -5,6 +5,7 @@ import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { appliquerVerdicts, champsProfil, composerReponses, estInconnu, questionsOuvertes, questionsRepondues } from "../src/server/mkt/a-faire";
 import { completude } from "../src/server/mkt/directeur";
 import { controlerStrategie } from "../src/server/mkt/strategie";
+import { sansCJK } from "../src/server/mkt/llm";
 
 describe("à vous : réponses structurées", () => {
   it("le message de réponses cite chaque question et ne garde que ce qui est rempli", () => {
@@ -33,6 +34,9 @@ describe("fin de découverte et verdicts", () => {
     const m = composerReponses({ questions: [], complements: [], hypotheses: [{ texte: "700 coopératives.", verdict: "juste", correction: "" }, { texte: "Créée à Paris.", verdict: "faux", correction: "Marseille" }] });
     expect(appliquerVerdicts(["700 coopératives.", "Créée à Paris.", "Autre."], [m])).toEqual(["700 coopératives. (confirmé par le propriétaire)", "Autre."]);
     expect(appliquerVerdicts(["700 coopératives. (confirmé par le propriétaire)"], [m])).toEqual(["700 coopératives. (confirmé par le propriétaire)"]);
+  });
+  it("les caractères chinois restants sont retirés partout", () => {
+    expect(sansCJK({ a: "La vente 主要 est proactive , ici.", b: ["ok", "démo 演示"], n: 3 })).toEqual({ a: "La vente est proactive, ici.", b: ["ok", "démo"], n: 3 });
   });
   it("un taux écrit en pourcentage est converti en proportion", () => {
     const donnees = { canaux_retenus: [], canaux_ecartes: [], budget_mensuel_total_eur: 0, entonnoir: { objectif_clients: 100, echeance: "2027-12-31", taux_contact_demo: 3, taux_demo_client: 25, cout_par_contact_eur: 0 } };

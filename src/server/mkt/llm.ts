@@ -17,6 +17,15 @@ import { motsDe } from "../francais";
  * température différente, puis erreur transitoire (l'orchestrateur réessaie plus tard).
  * Concurrence bornée : le GPU est partagé avec la Rédaction et les flux BH.
  */
+/** Retire d'une sortie les caractères chinois, japonais ou coréens restants (et les espaces doublés qu'ils laissent). */
+const CJK_SUITE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]+/g;
+export function sansCJK<T>(x: T): T {
+  if (typeof x === "string") return (contientCJK(x) ? x.replace(CJK_SUITE, "").replace(/ {2,}/g, " ").replace(/ ([,.;:])/g, "$1").trim() : x) as T;
+  if (Array.isArray(x)) return x.map(sansCJK) as T;
+  if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, sansCJK(v)])) as T;
+  return x;
+}
+
 export interface Message { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: AppelOutil[]; tool_call_id?: string }
 export interface AppelOutil { id: string; type: "function"; function: { name: string; arguments: string } }
 export interface DefOutil { type: "function"; function: { name: string; description: string; parameters: object } }
@@ -253,7 +262,12 @@ const trooper: FournisseurLLM = {
       const x = r.choix[0];
       // Un JSON complet suivi d'espaces (ou coupé dans les espaces finaux) reste valable.
       const utile = sansBalises(x.texte);
-      if (contientCJK(utile)) { derniere = "caractères chinois, japonais ou coréens dans la sortie"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue; }
+      // Caractères chinois (dérive connue de Qwen) : nouvel essai ; au dernier, la sortie est gardée et la
+      // relecture réécrit les phrases touchées, puis ce qui resterait est retiré (TTGG 2026-12-09 : trois
+      // essais de suite en chinois avaient fait échouer toute une stratégie).
+      const dernierEssai = essai === temperatures.length - 1;
+      if (contientCJK(utile) && !dernierEssai) { derniere = "caractères chinois, japonais ou coréens dans la sortie"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue; }
+      if (contientCJK(utile)) console.warn("LLM dernier essai : caractères chinois gardés, relecture puis retrait");
       let brut: T | undefined;
       try { brut = JSON.parse(utile) as T; } catch { /* traité plus bas */ }
       // Livrable entier sans accents : nouvel essai plutôt qu'une relecture de chaque phrase.
@@ -262,11 +276,11 @@ const trooper: FournisseurLLM = {
       }
       try {
         if (brut === undefined) throw new Error("JSON invalide");
-        return { data: await relu(brut), jetons, modele: modeleCourant };
+        return { data: sansCJK(await relu(brut)), jetons, modele: modeleCourant };
       } catch {
         // Sortie coupée (dégénérescence, troncature) : on garde ce qui a été écrit de valide.
         const repare = reparerJson(utile, o.schema);
-        if (repare && (x.coupe || x.fin === "length")) return { data: await relu(repare as T), jetons, modele: `${modeleCourant} (sortie réparée)` };
+        if (repare && (x.coupe || x.fin === "length")) return { data: sansCJK(await relu(repare as T)), jetons, modele: `${modeleCourant} (sortie réparée)` };
         const fin = utile.slice(-160).replace(/\s+/g, " ");
         derniere = x.coupe ? `sortie dégénérée (${x.coupe}, ${utile.length} car.) : …${fin}`
           : x.fin === "length" ? `sortie tronquée (${utile.length} car.) : …${fin}` : `JSON invalide : …${fin}`;
