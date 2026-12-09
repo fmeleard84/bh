@@ -14,6 +14,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Chiffre } from "@/components/ui/chiffre";
 import { EtatVide } from "@/components/ui/etat-vide";
+import { Bandeau, EnTete, Section, Tuiles } from "@/components/mkt/ecran";
+import { ChaineValeur } from "@/components/mkt/chaine-valeur";
+import { chaineDeValeur } from "@/server/mkt/chaine";
+import { parcours } from "@/server/mkt/parcours";
 
 export const dynamic = "force-dynamic";
 
@@ -52,44 +56,49 @@ export default async function Resultats({ params }: { params: Promise<{ soc: str
   const s = r.strategie?.contenu as DonneesStrategie | undefined;
   const q = (sim: boolean) => r.qualifies.find((x) => x.simulation === sim)?.n ?? 0;
   const eur = (c: number) => `${(Math.round(c) / 100).toLocaleString("fr-FR")} €`;
+  const [chaine, etapes] = await asUser(user.id, (sql) => Promise.all([chaineDeValeur(sql, d.id, soc), parcours(sql, d.id, soc)]));
+  const objectif = s?.entonnoir.objectif_clients ?? 0;
+  const clients = reel?.clients ?? 0;
+  const aAjuster = (an?.verdicts ?? []).filter((v) => v.verdict !== "continuer").length;
+  const echeance = s ? (() => { const m = String(s.entonnoir.echeance).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : s.entonnoir.echeance; })() : "";
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-3xl font-semibold tracking-tight">Résultats</h1>
-        <p className="mt-1 text-text-2">Le réel et le simulé ne sont jamais additionnés. Aucun retour sur investissement n'est affiché sans chiffre d'affaires mesuré.</p>
-      </header>
-      {!s ? <EtatVide icone={<BarChart3 />} titre="Pas encore de stratégie validée" texte="Les objectifs viennent de la stratégie validée ; les résultats, des campagnes et de la prospection." /> : (
-        <Card>
-          <CardHeader><CardTitle>Objectifs de la stratégie v{r.strategie.version}</CardTitle><CardDescription>{s.entonnoir.objectif_clients} clients d'ici le {s.entonnoir.echeance}</CardDescription></CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full text-sm"><thead className="text-left text-xs text-muted-foreground"><tr><th className="py-2">Canal</th><th>Indicateur</th><th className="text-right">Objectif / mois</th><th className="text-right">Plafond</th><th className="text-right">Consommé ce mois</th></tr></thead>
-              <tbody className="divide-y divide-border">{s.canaux_retenus.map((c) => {
-                const b = r.budget.find((x) => x.canal === c.canal);
-                return <tr key={c.canal}><td className="py-2 font-medium">{c.canal}</td><td>{c.indicateur}</td><td className="text-right tabular-nums">{c.objectif_mensuel}</td>
-                  <td className="text-right tabular-nums">{b ? eur(b.plafond) : "—"}</td><td className="text-right tabular-nums">{b ? eur(b.consomme) : "—"} {b?.simulation && b.consomme > 0 && <Badge variant="simulation" className="ml-1">Simulation</Badge>}</td></tr>;
-              })}</tbody></table>
-          </CardContent>
-        </Card>
-      )}
-      {s && (
-        <Card>
-          <CardHeader><CardTitle>Entonnoir : objectif et réel</CardTitle>
-            <CardDescription>Ce que la stratégie prévoit pour atteindre l'objectif, face aux leads réels que vous faites avancer dans l'onglet Leads.</CardDescription></CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Chiffre libelle="Contacts nécessaires" valeur={calc.contacts_necessaires ?? null} precision={reel ? `${reel.contactes} contactés` : "aucun lead réel"} />
-            <Chiffre libelle="Démos nécessaires" valeur={calc.demos_necessaires ?? null} precision={reel ? `${reel.demos} démos réalisées` : undefined} />
-            <Chiffre libelle="Rendez-vous" valeur={reel?.rendez_vous ?? 0} />
-            <Chiffre libelle="Clients" valeur={reel?.clients ?? 0} precision={`objectif ${s.entonnoir.objectif_clients}`} />
-          </CardContent>
-        </Card>
-      )}
+      <EnTete titre="Résultats" phases={etapes.phases} droite={gerer && s ? <LancerAnalyse departementId={d.id} enCours={r.analyseEnCours} /> : undefined}
+        sousTitre="L'objectif de la stratégie face au réel, canal par canal. Le réel et le simulé ne sont jamais additionnés ; aucun retour sur investissement sans chiffre d'affaires mesuré." />
+      {!s ? <EtatVide icone={<BarChart3 />} titre="Pas encore de stratégie validée" texte="Les objectifs viennent de la stratégie validée ; les résultats, des campagnes, de la prospection et de vos leads." /> : <>
+        {r.analyse?.statut === "proposee" && an?.reallocations.length ? <Bandeau ton="a_vous" titre="À vous : l'analyse propose de déplacer du budget" texte="Appliquez ou refusez dans l'analyse ci-dessous. Rien ne change sans vous." />
+          : r.analyseEnCours ? <Bandeau ton="en_cours" titre="Analyse de performance en cours" texte="Elle arrive dans quelques minutes." />
+          : clients >= objectif && objectif > 0 ? <Bandeau ton="succes" titre={`Objectif atteint : ${clients} clients sur ${objectif}`} />
+          : <Bandeau ton={aAjuster ? "danger" : "neutre"} titre={`${clients} client${clients > 1 ? "s" : ""} sur ${objectif} visés d'ici le ${echeance}`}
+              texte={an ? `Dernière analyse (${new Date(r.analyse.cree_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}) : ${aAjuster ? `${aAjuster} ${aAjuster > 1 ? "canaux" : "canal"} sur ${an.verdicts.length} à ajuster ou tester. Voyez la chaîne ci-dessous pour savoir où ça bloque.` : "tous les canaux sont à continuer."}` : "Pas encore d'analyse : lancez-en une, ou attendez la première (un mois après la validation)."} />}
+        <Tuiles items={[
+          { titre: "Clients", valeur: `${clients} / ${objectif}`, ton: clients >= objectif && objectif ? "succes" : undefined, detail: `d'ici le ${echeance}${reel?.valeur_mensuelle_eur ? ` · ${reel.valeur_mensuelle_eur.toLocaleString("fr-FR")} €/mois` : ""}` },
+          { titre: "Démos", valeur: `${reel?.demos ?? 0}${calc.demos_necessaires ? ` / ${calc.demos_necessaires}` : ""}`, detail: "réalisées / nécessaires", lien: `/s/${soc}/leads` },
+          { titre: "Dépense réelle", valeur: eur(r.reel.dep), detail: `${r.reel.leads} leads des régies · ${q(false)} qualifiés` },
+          { titre: "Site", valeur: audience ? String(audience.visiteurs) : "—", detail: audience ? `visiteurs sur ${audience.jours} jours` : "mesure non connectée" },
+        ]} />
+        {chaine && chaine.canaux.length > 0 && (
+          <Section n={1} titre="Chaîne de valeur, canal par canal" description="Où chaque canal en est, de la stratégie au résultat ; le maillon qui bloque est expliqué sous la ligne.">
+            <ChaineValeur canaux={chaine.canaux} version={chaine.version} />
+            <details className="text-xs">
+              <summary className="cursor-pointer list-none text-muted-foreground hover:text-foreground">Budgets du mois par canal · voir</summary>
+              <table className="mt-2 w-full"><thead className="text-left text-muted-foreground"><tr><th className="py-1">Canal</th><th>Indicateur</th><th className="text-right">Objectif / mois</th><th className="text-right">Plafond</th><th className="text-right">Consommé ce mois</th></tr></thead>
+                <tbody className="divide-y divide-border">{s.canaux_retenus.map((c) => {
+                  const b = r.budget.find((x) => x.canal === c.canal);
+                  return <tr key={c.canal}><td className="py-1.5 font-medium">{c.canal}</td><td className="text-text-2">{c.indicateur}</td><td className="text-right tabular-nums">{c.objectif_mensuel}</td>
+                    <td className="text-right tabular-nums">{b ? eur(b.plafond) : "—"}</td><td className="text-right tabular-nums">{b ? eur(b.consomme) : "—"}{b?.simulation && b.consomme > 0 ? " (simulé)" : ""}</td></tr>;
+                })}</tbody></table>
+            </details>
+          </Section>
+        )}
+      </>}
       {s && (
         <Card className={r.analyse?.statut === "proposee" ? "border-warning/50" : ""}>
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><CardTitle>Analyse de performance</CardTitle>
                 <CardDescription>Chaque mois, l'Analyste de performance confronte les objectifs au réalisé et propose des ajustements. Les chiffres viennent de la plateforme, jamais du modèle.</CardDescription></div>
-              {gerer && <LancerAnalyse departementId={d.id} enCours={r.analyseEnCours} />}
+
             </div>
           </CardHeader>
           <CardContent className="space-y-4 text-sm">

@@ -45,6 +45,8 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
       (select count(*)::int from mkt.missions m where m.departement_id = ${dep} and m.type = 'agent' and m.statut in ('blocked', 'failed') and m.maj_le > now() - interval '14 days'
          and not exists (select 1 from mkt.missions x where x.departement_id = m.departement_id and x.type = 'agent' and x.cree_le > m.cree_le
                          and x.contexte->>'agent_slug' = m.contexte->>'agent_slug' and x.statut not in ('blocked', 'failed', 'cancelled'))) as arretees,
+      (select count(*)::int from hub.echanges e join hub.lignes l on l.code = e.ligne_code join mkt.departements d on d.societe_code = l.societe_code
+         where d.id = ${dep} and e.sens = 'sortant' and e.statut_envoi = 'a_valider') as emails_a_valider,
       (select count(*)::int from mkt.leads where departement_id = ${dep} and qualification = 'qualifie' and etape in ('nouveau', 'contacte', 'rendez_vous', 'demo')) as leads_ouverts`;
   // Questions en attente : le dernier message est du directeur et pose des questions numérotées.
   const ouvertes = await questionsOuvertes(sql, dep);
@@ -57,6 +59,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   if (r.campagnes) actions.push({ quoi: `${r.campagnes} campagne${r.campagnes > 1 ? "s" : ""} : dépense à approuver`, pourquoi: "Aucune dépense sans votre accord, campagne par campagne.", lien: `${b}/campagnes`, libelle: "Examiner", verbe: "valider" });
   if (r.sujets) actions.push({ quoi: `${r.sujets} sujet${r.sujets > 1 ? "s" : ""} du calendrier éditorial`, pourquoi: "Cochez ceux à commander à la Rédaction.", lien: `${b}/contenus`, libelle: "Choisir", verbe: "valider" });
   if (r.contenus) actions.push({ quoi: `${r.contenus} message${r.contenus > 1 ? "s" : ""} à valider`, pourquoi: "Messages de prospection et annonces rédigés par le Rédacteur.", lien: `${b}/contenus`, libelle: "Valider", verbe: "valider" });
+  if (r.emails_a_valider) actions.push({ quoi: `${r.emails_a_valider} email${r.emails_a_valider > 1 ? "s" : ""} de prospection à valider`, pourquoi: "La séquence de prospection directe n'envoie rien tant que vous ne les avez pas validés.", lien: `/s/${soc}/prospection`, libelle: "Valider", verbe: "valider" });
   if (r.cibles) actions.push({ quoi: "Une cible de prospection est proposée", pourquoi: "Créez-la pour que la prospection trouve les comptes.", lien: `${b}/equipe`, libelle: "Voir la cible", verbe: "valider" });
   if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider", verbe: "valider" });
   if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction#profil`, libelle: "Relire", facultatif: true, verbe: "completer" });

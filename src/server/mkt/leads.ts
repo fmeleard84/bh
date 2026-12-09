@@ -95,3 +95,25 @@ export function texteEntonnoir(e: EntonnoirReel[]): string {
   if (!e.length) return "Entonnoir réel : aucun lead pour l'instant.";
   return e.map((x) => `Entonnoir ${x.simulation ? "SIMULÉ (leads du simulateur)" : "RÉEL"} : ${x.leads} leads qualifiés, ${x.contactes} contactés, ${x.rendez_vous} rendez-vous, ${x.demos} démos, ${x.clients} clients${x.valeur_mensuelle_eur ? ` (${x.valeur_mensuelle_eur} €/mois)` : ""}, ${x.perdus} perdus.`).join("\n");
 }
+
+/**
+ * Demande du site (formulaire) probablement indésirable : lien dans le message, promesse d'argent,
+ * offre d'outil ou de référencement. Simple présélection : c'est le propriétaire qui trie.
+ */
+export function indesirableProbable(l: { note?: string | null; entreprise?: string | null; email?: string | null }): boolean {
+  const t = `${l.note ?? ""} ${l.entreprise ?? ""}`;
+  return /https?:\/\/|www\.|telegra\.ph|\$\s?\d|\d\s?\$|earn|money|crypto|bitcoin|casino|backlink|\bseo\b|free (ai|api)|viagra|loan|investment|whatsapp/i.test(t);
+}
+
+/** Tri des demandes « à qualifier » : gardées (lead qualifié, au suivi) ou indésirables (écartées, conservées). */
+export async function trierLeads(user: Pick<SessionUser, "id">, dep: string, ids: string[], verdict: "qualifie" | "non_qualifie", sql: Sql = sysSql()): Promise<number> {
+  if (!["qualifie", "non_qualifie"].includes(verdict)) throw new ErreurMetier("tri inconnu");
+  if (!ids.length) throw new ErreurMetier("Cochez au moins une demande.");
+  if (!(await peutGerer(user.id, dep, sql))) throw new ErreurDroit("droit insuffisant");
+  return sql.begin(async (tx) => {
+    const r = await tx`update mkt.leads set qualification = ${verdict}, motif = ${verdict === "qualifie" ? "gardé par le propriétaire" : "indésirable (trié par le propriétaire)"}
+                       where departement_id = ${dep} and id = any(${ids}::uuid[]) and qualification = 'a_qualifier' returning id`;
+    await journaliser(tx, { departementId: dep, acteurType: "utilisateur", acteurId: user.id, action: "leads.tries", cibleType: "departement", cibleId: dep, metadonnees: { verdict, nombre: r.length } });
+    return r.length;
+  });
+}

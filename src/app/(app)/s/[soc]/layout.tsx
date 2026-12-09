@@ -50,7 +50,7 @@ export default async function SocieteLayout({ children, params }: { children: Re
         <NavLien href={`${base}/comptes`} prefixe><Building2 /> Comptes</NavLien>
       </NavSection>
     </>}>
-      {etat && <BandeauOnglets base={base}><AVous etapes={etat.etapes.etapes} actions={etat.etapes.actions} travailleurs={etat.travailleurs} /></BandeauOnglets>}
+      {etat && <BandeauOnglets base={base} actions={etat.etapes.actions} />}
       {children}
     </Coque>
   );

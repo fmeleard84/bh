@@ -3,14 +3,19 @@ import { UserPlus } from "lucide-react";
 import { requireUser } from "@/server/auth";
 import { asUser } from "@/server/db";
 import { departementParSociete, peutGerer } from "@/server/mkt/departements";
-import { entonnoirReel, LIBELLE_ETAPE, type Etape } from "@/server/mkt/leads";
+import { entonnoirReel, indesirableProbable, LIBELLE_ETAPE, type Etape } from "@/server/mkt/leads";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Chiffre } from "@/components/ui/chiffre";
 import { EtatVide } from "@/components/ui/etat-vide";
 import { AjouterLead, AvancerLead } from "@/components/mkt/lead-actions";
+import { TrierLeads } from "@/components/mkt/trier-leads";
+import { Bandeau, EnTete, Section, Tuiles } from "@/components/mkt/ecran";
+import { parcours } from "@/server/mkt/parcours";
 
 export const dynamic = "force-dynamic";
+
+const dateLisible = (t: string) => { const m = String(t ?? "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : t; };
 
 const ORDRE: Etape[] = ["demo", "rendez_vous", "contacte", "nouveau", "client", "perdu"];
 const VARIANTE: Record<Etape, "info" | "primaire" | "alerte" | "succes" | "neutre" | "danger"> = { nouveau: "info", contacte: "primaire", rendez_vous: "alerte", demo: "alerte", client: "succes", perdu: "neutre" };
@@ -24,42 +29,53 @@ export default async function Leads({ params }: { params: Promise<{ soc: string 
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, leads, entonnoir] = await Promise.all([
+  const [gerer, leads, entonnoir, etapes, objectif] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, (sql) => sql`select l.*, c.nom as campagne, c.plateforme from mkt.leads l left join mkt.campagnes c on c.id = l.campagne_id
                                  where l.departement_id = ${d.id} order by l.etape_le desc limit 400`),
     asUser(user.id, (sql) => entonnoirReel(sql, d.id)),
+    asUser(user.id, (sql) => parcours(sql, d.id, soc)),
+    asUser(user.id, async (sql) => (await sql`select (contenu->'entonnoir'->>'objectif_clients')::int as clients, contenu->'entonnoir'->>'echeance' as echeance
+                                              from mkt.strategies where departement_id = ${d.id} and statut = 'validee' order by version desc limit 1`)[0]),
   ]);
   const qualifies = leads.filter((l) => l.qualification === "qualifie");
-  const horsCible = leads.length - qualifies.length;
+  const aTrier = leads.filter((l) => l.qualification === "a_qualifier");
+  const ecartes = leads.filter((l) => l.qualification === "non_qualifie");
+  const ouverts = qualifies.filter((l) => ["nouveau", "contacte", "rendez_vous", "demo"].includes(l.etape) && !l.simulation);
+  const reel = entonnoir.find((e) => !e.simulation);
+  const simule = entonnoir.find((e) => e.simulation);
+  const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeZone: "Europe/Paris" }).format(x);
+  let n = 0;
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Leads</h1>
-          <p className="mt-1 max-w-3xl text-text-2">De la première prise de contact au client. Les leads arrivent des campagnes, de la prospection (un prospect qui répond « intéressé ») ou d'un ajout de votre part. Les rendez-vous et les démos ont lieu hors de la plateforme : indiquez-les ici, c'est ce qui mesure l'objectif.</p>
-        </div>
-        {gerer && <AjouterLead departementId={d.id} />}
-      </header>
+      <EnTete titre="Leads" phases={etapes.phases} droite={gerer ? <AjouterLead departementId={d.id} /> : undefined}
+        sousTitre="Des premiers contacts aux clients : c'est ce qui mesure l'objectif. Les rendez-vous et démos ont lieu hors de la plateforme : vous les indiquez ici." />
 
-      {entonnoir.map((e) => (
-        <Card key={String(e.simulation)} className={e.simulation ? "border-dashed border-violet/50" : ""}>
-          <CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-base">Entonnoir {e.simulation ? <Badge variant="simulation">Simulation</Badge> : <Badge variant="succes">Réel</Badge>}</CardTitle>
-            <CardDescription>{e.simulation ? "Leads produits par les régies simulées : ils valident le fonctionnement, pas le marché." : "Leads réels qualifiés, par étape atteinte."}</CardDescription></CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            <Chiffre libelle="Leads qualifiés" valeur={e.leads} /><Chiffre libelle="Contactés" valeur={e.contactes} /><Chiffre libelle="Rendez-vous" valeur={e.rendez_vous} />
-            <Chiffre libelle="Démos" valeur={e.demos} /><Chiffre libelle="Clients" valeur={e.clients} precision={e.valeur_mensuelle_eur ? `${e.valeur_mensuelle_eur.toLocaleString("fr-FR")} €/mois` : undefined} />
-          </CardContent>
-        </Card>
-      ))}
+      {aTrier.length > 0 ? <Bandeau ton="a_vous" titre={`${aTrier.length} demande${aTrier.length > 1 ? "s" : ""} du site à trier`} texte="Arrivées par le formulaire du site : gardez les vraies, écartez les indésirables. Elles ne comptent pas tant qu'elles ne sont pas triées." />
+        : ouverts.length > 0 ? <Bandeau ton="a_vous" titre={`${ouverts.length} lead${ouverts.length > 1 ? "s" : ""} à faire avancer`} texte="Indiquez les rendez-vous, démos et clients : c'est ce que l'analyse compare à l'objectif." />
+        : <Bandeau ton="neutre" titre="Pas encore de lead à suivre" texte="Ils arriveront des campagnes, des réponses « intéressé » à la prospection, du formulaire du site ou de vos ajouts." />}
 
-      {leads.length === 0 ? (
-        <EtatVide icone={<UserPlus />} titre="Pas encore de lead" texte="Ils arriveront des campagnes, des réponses à la prospection, ou de vos ajouts." />
-      ) : (
+      <Tuiles items={[
+        { titre: "Leads suivis", valeur: String(reel?.leads ?? 0), detail: aTrier.length ? `+ ${aTrier.length} à trier` : "qualifiés" },
+        { titre: "Rendez-vous", valeur: String(reel?.rendez_vous ?? 0), detail: "atteints ou dépassés" },
+        { titre: "Démos", valeur: String(reel?.demos ?? 0), detail: "atteintes ou dépassées" },
+        { titre: "Clients", valeur: `${reel?.clients ?? 0}${objectif?.clients ? ` / ${objectif.clients}` : ""}`, ton: objectif?.clients && (reel?.clients ?? 0) >= objectif.clients ? "succes" : undefined,
+          detail: objectif?.clients ? `objectif d'ici le ${dateLisible(objectif.echeance)}${reel?.valeur_mensuelle_eur ? ` · ${reel.valeur_mensuelle_eur.toLocaleString("fr-FR")} €/mois` : ""}` : "aucun objectif validé" },
+      ]} />
+
+      {aTrier.length > 0 && gerer && (
+        <Section n={++n} titre="À trier : demandes du site" description="Les indésirables probables (liens, promesses d'argent, offres d'outils) sont cochées d'avance.">
+          <TrierLeads departementId={d.id} demandes={aTrier.map((l) => ({ id: l.id, entreprise: l.entreprise, email: l.email, contact: l.contact, note: l.note, quand: quand(l.cree_le), suspect: indesirableProbable(l) }))} />
+        </Section>
+      )}
+
+      <Section n={++n} titre="Suivi des leads" description="Du plus avancé au plus récent. Changez l'étape et enregistrez.">
+        {qualifies.length === 0 ? (
+          <EtatVide icone={<UserPlus />} titre="Pas encore de lead suivi" texte="Ils arriveront des campagnes, des réponses à la prospection, des demandes du site gardées, ou de vos ajouts." />
+        ) : (
         <div className="space-y-6">
           {ORDRE.map((et) => {
-            const liste = qualifies.filter((l) => l.etape === et);
-            if (!liste.length) return null;
+            const liste = qualifies.filter((l) => l.etape === et);            if (!liste.length) return null;
             return (
               <section key={et} className="space-y-2">
                 <h2 className="flex items-center gap-2 text-sm font-medium text-text-2"><Badge variant={VARIANTE[et]}>{LIBELLE_ETAPE[et]}</Badge> {liste.length}</h2>
@@ -83,8 +99,24 @@ export default async function Leads({ params }: { params: Promise<{ soc: string 
               </section>
             );
           })}
-          {horsCible > 0 && <p className="text-xs text-muted-foreground">{horsCible} lead{horsCible > 1 ? "s" : ""} hors cible (secteur, taille ou fonction) écarté{horsCible > 1 ? "s" : ""} par la qualification.</p>}
         </div>
+        )}
+      </Section>
+
+      {ecartes.length > 0 && (
+        <details className="group rounded-xl border border-border bg-card px-5 py-3 text-sm">
+          <summary className="cursor-pointer list-none text-muted-foreground hover:text-foreground">{ecartes.length} demande{ecartes.length > 1 ? "s" : ""} écartée{ecartes.length > 1 ? "s" : ""} (indésirables ou hors cible) · voir</summary>
+          <ul className="mt-2 space-y-1 text-xs text-text-2">{ecartes.slice(0, 100).map((l) => <li key={l.id}>{l.entreprise} · {l.email ?? "—"} · {l.motif ?? ""}</li>)}</ul>
+        </details>
+      )}
+      {simule && (
+        <details className="rounded-xl border border-dashed border-violet/50 px-5 py-3 text-sm">
+          <summary className="cursor-pointer list-none text-muted-foreground hover:text-foreground">Entonnoir simulé (régies en simulation) : {simule.leads} leads, {simule.clients} clients · ne compte pas</summary>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <Chiffre libelle="Leads qualifiés" valeur={simule.leads} /><Chiffre libelle="Contactés" valeur={simule.contactes} /><Chiffre libelle="Rendez-vous" valeur={simule.rendez_vous} />
+            <Chiffre libelle="Démos" valeur={simule.demos} /><Chiffre libelle="Clients" valeur={simule.clients} />
+          </div>
+        </details>
       )}
     </div>
   );

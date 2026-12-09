@@ -1,14 +1,26 @@
 "use client";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Hand } from "lucide-react";
+import type { ActionProprietaire } from "@/server/mkt/parcours";
 
 /**
- * Le bandeau « à vous / en cours » en tête des onglets de la direction marketing. La vue
- * d'ensemble (parcours complet) et la conversation (bandeau au-dessus de la saisie) ont le leur.
+ * Ligne discrète en tête des écrans de mise en œuvre et de pilotage : ce qui vous attend AILLEURS
+ * (l'écran courant le dit lui-même dans son bandeau d'état). La vue d'ensemble, la Découverte et
+ * la Stratégie ont leur propre « À vous ».
  */
-export function BandeauOnglets({ base, children }: { base: string; children: React.ReactNode }) {
+export function BandeauOnglets({ base, actions }: { base: string; actions: ActionProprietaire[] }) {
   const p = usePathname();
-  // La page Stratégie a son propre panneau « À trancher par vous ».
   const onglets = ["equipe", "contenus", "campagnes", "leads", "resultats", "missions"];
   if (!onglets.some((o) => p === `${base}/${o}` || p.startsWith(`${base}/${o}/`))) return null;
-  return <div className="mb-6">{children}</div>;
+  const ailleurs = actions.filter((a) => !a.facultatif && a.lien.split("#")[0] !== p && a.verbe !== "lire");
+  if (!ailleurs.length) return null;
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-2 text-xs">
+      <span className="flex items-center gap-1 text-muted-foreground"><Hand size={12} className="text-warning" /> Ailleurs, à vous :</span>
+      {ailleurs.map((a) => (
+        <Link key={a.quoi} href={a.lien} className="rounded-full border border-warning/40 px-2.5 py-0.5 text-text-2 transition-colors hover:border-warning hover:text-foreground">{a.quoi}</Link>
+      ))}
+    </div>
+  );
 }

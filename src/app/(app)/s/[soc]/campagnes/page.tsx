@@ -15,6 +15,11 @@ import { CompteRegie, type ConnexionVue } from "@/components/mkt/compte-regie";
 import { PlafondsPub, type LignePlafond } from "@/components/mkt/plafonds-pub";
 import { EntreeLeads, type EtatEntree } from "@/components/mkt/entree-leads";
 import { headers } from "next/headers";
+import { Settings2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tiroir, TiroirContenu, TiroirDeclencheur } from "@/components/ui/tiroir";
+import { Bandeau, EnTete, Tuiles } from "@/components/mkt/ecran";
+import { parcours } from "@/server/mkt/parcours";
 import { depenseMois, engageMois, NOM_PORTEE, plafonds, PORTEES } from "@/server/mkt/plafonds-pub";
 import { connexionLive, regieConfiguree, type EtatConnexion } from "@/server/mkt/connexions-regies";
 
@@ -94,20 +99,52 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
   // Le message de retour (connexion) concerne la régie dont la connexion vient de changer : la plus récente.
   const dernier = [cxLi, cxGo, cxGpt].filter(Boolean).sort((a, b) => new Date(b!.maj_le).getTime() - new Date(a!.maj_le).getTime())[0]?.fournisseur ?? "linkedin_ads";
   const actif = prepa.length > 0 || campagnes.some((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
+  const etapes = await asUser(user.id, (sql) => parcours(sql, d.id, soc));
+  const aApprouver = campagnes.filter((c) => c.statut === "proposee");
+  const actives = campagnes.filter((c) => ["approuvee", "brouillon", "active"].includes(c.statut));
+  const toutes = lignesPlafonds.find((l) => l.regie === "toutes");
+  const leadsCampagnes = campagnes.reduce((a, c) => a + (c.site as { leads: number }).leads + (c.jours as Jour[]).reduce((x, j) => x + j.leads, 0), 0);
+  const comptes = [["LinkedIn Ads", cxLi], ["Google Ads", cxGo], ["ChatGPT Ads", cxGpt]] as const;
+  const reglages = gerer && (
+    <Tiroir>
+      <TiroirDeclencheur asChild>
+        <Button variant="outline"><Settings2 /> Comptes et plafonds</Button>
+      </TiroirDeclencheur>
+      <TiroirContenu titre="Comptes publicitaires et plafonds" description="Les comptes où les campagnes sont créées, les plafonds de dépense du mois, et le branchement du site pour recevoir les leads." className="max-w-3xl">
+        <div className="space-y-6">
+          <div className="grid gap-4">
+            <CompteRegie fournisseur="linkedin_ads" soc={soc} departement={d.id} configure={regieConfiguree("linkedin_ads")} connexion={vue(cxLi)} message={dernier === "linkedin_ads" ? messageRegie : undefined} />
+            <CompteRegie fournisseur="google_ads" soc={soc} departement={d.id} configure={regieConfiguree("google_ads")} connexion={vue(cxGo)} message={dernier === "google_ads" ? messageRegie : undefined} />
+            <CompteRegie fournisseur="chatgpt_ads" soc={soc} departement={d.id} configure connexion={vue(cxGpt)} />
+          </div>
+          <PlafondsPub departement={d.id} lignes={lignesPlafonds} />
+          <EntreeLeads departement={d.id} etat={etatEntree} />
+        </div>
+      </TiroirContenu>
+    </Tiroir>
+  );
   return (
     <div className="space-y-6">
       <Rafraichir actif={actif} intervalle={5000} />
-      <header>
-        <h1 className="text-3xl font-semibold tracking-tight">Campagnes</h1>
-        <p className="mt-1 text-text-2">Proposées par les experts des régies (LinkedIn Ads, Google Ads, publicité ChatGPT), selon les moyens retenus par la stratégie. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules.</p>
-      </header>
-      {gerer && <div className="grid gap-4 lg:grid-cols-3">
-        <CompteRegie fournisseur="linkedin_ads" soc={soc} departement={d.id} configure={regieConfiguree("linkedin_ads")} connexion={vue(cxLi)} message={dernier === "linkedin_ads" ? messageRegie : undefined} />
-        <CompteRegie fournisseur="google_ads" soc={soc} departement={d.id} configure={regieConfiguree("google_ads")} connexion={vue(cxGo)} message={dernier === "google_ads" ? messageRegie : undefined} />
-        <CompteRegie fournisseur="chatgpt_ads" soc={soc} departement={d.id} configure connexion={vue(cxGpt)} />
-      </div>}
-      {gerer && <PlafondsPub departement={d.id} lignes={lignesPlafonds} />}
-      {gerer && <EntreeLeads departement={d.id} etat={etatEntree} />}
+      <EnTete titre="Campagnes" phases={etapes.phases} droite={reglages || undefined}
+        sousTitre="Les campagnes publicitaires proposées par les experts des régies, selon la stratégie. Aucune dépense sans votre approbation, campagne par campagne ; les règles d'arrêt s'appliquent seules." />
+      {aApprouver.length ? <Bandeau ton="a_vous" titre={`À vous : ${aApprouver.length > 1 ? `${aApprouver.length} campagnes` : "une campagne"} à approuver`} texte={`Dépense maximale : ${aApprouver.map((c) => `${eur(Number(c.budget_quotidien_cents) * c.duree_jours)} (${REGIE[c.plateforme] ?? c.plateforme})`).join(", ")}. Lisez la proposition ci-dessous, puis approuvez ou refusez.`} />
+        : prepa.length ? <Bandeau ton="en_cours" titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} : elle apparaîtra ici avec son ciblage, ses textes et son budget.`} />
+        : actives.length ? <Bandeau ton="en_cours" titre={`${actives.length} campagne${actives.length > 1 ? "s" : ""} en cours`} texte="Les règles d'arrêt (coût par lead, dépense, taux de clic) s'appliquent seules ; vous pouvez arrêter à tout moment." />
+        : campagnes.length ? <Bandeau ton="neutre" titre="Aucune campagne en cours" texte={campagnes.some((c) => c.statut === "refusee") ? "La dernière proposition a été refusée. Demandez au directeur une nouvelle proposition si le canal reste dans la stratégie." : "Les campagnes passées sont listées ci-dessous."} action={campagnes.some((c) => c.statut === "refusee") ? { libelle: "En parler au directeur", lien: `/s/${soc}/direction` } : undefined} />
+        : <Bandeau ton="neutre" titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />}
+      <Tuiles items={[
+        { titre: "À approuver", valeur: String(aApprouver.length), ton: aApprouver.length ? "alerte" : undefined, detail: "campagnes proposées" },
+        { titre: "En cours", valeur: String(actives.length), detail: "approuvées, en brouillon ou actives" },
+        { titre: "Dépensé ce mois", valeur: `${(toutes?.depense ?? 0).toLocaleString("fr-FR")} €`, detail: toutes?.maximum != null ? `plafond ${toutes.maximum.toLocaleString("fr-FR")} € pour la société` : "aucun plafond fixé" },
+        { titre: "Leads des campagnes", valeur: String(leadsCampagnes), detail: "réels et simulés séparés plus bas" },
+      ]} />
+      {gerer && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>Comptes :</span>
+          {comptes.map(([nom, cx]) => <span key={nom} className={`rounded-full border px-2 py-0.5 ${cx?.statut === "active" ? "border-success/40 text-success" : "border-border"}`}>{nom} · {cx?.statut === "active" ? "connecté" : cx ? cx.statut : "non connecté"}</span>)}
+        </div>
+      )}
       {campagnes.length === 0 && (prepa.length
         ? <EtatVide icone={<Megaphone />} titre="Campagne en préparation" texte={`${prepa.map((x) => `${x.nom} (${x.etat})`).join(", ")} prépare sa proposition. Elle apparaîtra ici avec son ciblage, ses textes et son budget : vous n'aurez qu'à approuver ou refuser la dépense. Rien ne sera dépensé sans votre accord.`} />
         : <EtatVide icone={<Megaphone />} titre="Pas de campagne" texte="La stratégie validée ne retient pas de régie publicitaire pour l'instant : rien à faire ici." />)}
@@ -143,6 +180,9 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
             <CardContent className="space-y-4 text-sm">
               {gerer && ["proposee", "active"].includes(c.statut) && <DecisionCampagne campagneId={c.id} statut={c.statut} total={eur(total)} reel={!c.simulation}
                 regie={c.plateforme} basculable={c.simulation && Boolean(reelPret[c.plateforme])} />}
+              <details className="group rounded-md border border-border px-3 py-2">
+              <summary className="cursor-pointer list-none text-xs text-muted-foreground hover:text-foreground">Ciblage, textes, visuels, règles d'arrêt et détail technique · voir</summary>
+              <div className="mt-3 space-y-4">
               {!c.simulation && c.id_externe && c.compte_externe && (
                 <p className="text-xs text-muted-foreground">{c.plateforme === "chatgpt_ads"
                   ? <>Sur ChatGPT Ads : campagne {c.id_externe} (Ads Manager)</>
@@ -181,6 +221,9 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
                     <div className="mt-1 text-xs text-primary">{x.appel_action}{x.url_finale ? ` → ${x.url_finale}` : ""}</div></div>
                 ))}</div>
               </details>
+              {(c.actions as Action[]).length > 0 && <p className="text-xs text-muted-foreground">Actions sur la régie : {(c.actions as Action[]).map((a) => `${a.capacite} (${a.statut})`).join(" → ")}</p>}
+              </div>
+              </details>
               {jours.length > 0 && <>
                 <div className="grid gap-3 sm:grid-cols-5">
                   <Chiffre libelle="Jour" valeur={`${c.jour_simule}/${c.duree_jours}`} />
@@ -200,7 +243,6 @@ export default async function Campagnes({ params, searchParams }: { params: Prom
                   <tbody className="divide-y divide-border">{jours.map((j) => <tr key={j.jour}><td className="py-1">J{j.jour}</td><td className="text-right">{j.impressions}</td><td className="text-right">{j.clics}</td><td className="text-right">{eur(j.depense)}</td><td className="text-right">{j.leads}</td></tr>)}</tbody>
                 </table></div>
               </>}
-              {(c.actions as Action[]).length > 0 && <p className="text-xs text-muted-foreground">Actions sur la régie : {(c.actions as Action[]).map((a) => `${a.capacite} (${a.statut})`).join(" → ")}</p>}
             </CardContent>
           </Card>
         );

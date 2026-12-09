@@ -11,6 +11,8 @@ import { EtatVide } from "@/components/ui/etat-vide";
 import { StatutMission } from "@/components/mkt/missions";
 import { Rafraichir } from "@/components/mkt/rafraichir";
 import { creerCibleAction } from "../../../mkt-actions";
+import { Bandeau, EnTete, Section, Tuiles } from "@/components/mkt/ecran";
+import { parcours } from "@/server/mkt/parcours";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +22,7 @@ export default async function Equipe({ params }: { params: Promise<{ soc: string
   const user = await requireUser();
   const d = await departementParSociete(user.id, soc);
   if (!d) redirect(`/s/${soc}`);
-  const [gerer, { agents, propositions }] = await Promise.all([
+  const [gerer, { agents, propositions, missions, etapes }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       agents: await sql`
@@ -31,23 +33,33 @@ export default async function Equipe({ params }: { params: Promise<{ soc: string
         left join mkt.missions m on m.affectation_id = f.id
         where f.departement_id = ${d.id} group by a.slug, a.nom, a.specialite, v.version order by min(f.cree_le)`,
       propositions: await sql`select * from mkt.propositions_cibles where departement_id = ${d.id} order by cree_le desc`,
+      missions: await sql`select m.id, m.titre, m.statut, m.cree_le, m.contexte->>'agent_slug' as slug, m.contexte->>'agent_nom' as agent, m.contexte->'canaux' as canaux,
+                            (select l.statut from mkt.livrables l where l.mission_id = m.id order by l.version desc limit 1) as livrable
+                          from mkt.missions m where m.departement_id = ${d.id} and m.type = 'agent' order by m.cree_le`,
+      etapes: await parcours(sql, d.id, soc),
     })),
   ]);
-  const actif = agents.some((a) => (a.missions as { statut: string }[]).some((m) => ["queued", "running", "waiting"].includes(m.statut)));
-  return (
-    <div className="space-y-6">
-      <Rafraichir actif={actif} intervalle={5000} />
-      <header>
-        <h1 className="text-3xl font-semibold tracking-tight">Équipe</h1>
-        <p className="mt-1 text-text-2">Les spécialistes que le directeur a recrutés dans le catalogue, et ce qu'il leur a confié.</p>
-      </header>
-
-      <p className="text-xs text-muted-foreground">
-        Les spécialistes travaillent deux à la fois : <b>En attente de son tour</b> démarre dès qu&apos;un autre a fini, <b>Au travail</b> est en cours.
-        Un travail <b>Livré</b> a été accepté par le directeur ; <b>Livré avec réserves</b> : le directeur l&apos;a jugé incomplet après une révision, et s&apos;en sert en tenant compte de ses manques (le détail est dans la mission).
-        Rien de tout cela ne vous demande d&apos;action : ce qui vous revient s&apos;affiche dans le bandeau ci-dessus.
-      </p>
-
+  type M = { id: string; titre: string; statut: string; slug: string; agent: string; canaux: string[] | null; livrable: string | null };
+  const ms = missions as unknown as M[];
+  const actifs = ms.filter((m) => ["queued", "running", "waiting"].includes(m.statut));
+  const actif = actifs.length > 0;
+  const livres = ms.filter((m) => m.statut === "succeeded" && m.livrable === "accepte").length;
+  const reserves = ms.filter((m) => m.statut === "succeeded" && m.livrable === "renvoye").length;
+  const arretes = ms.filter((m) => ["blocked", "failed"].includes(m.statut)).length;
+  const aCreer = propositions.filter((p) => p.statut === "proposee");
+  const AUDIT = ["business-analyst", "market-researcher", "competitor-analyst"];
+  // Les missions rangées par maillon : découverte, stratégie, chaque canal de la mise en œuvre, pilotage. La plus récente par spécialiste et par canal.
+  const groupes: { titre: string; description: string; liste: M[] }[] = [];
+  const garder = (l: M[]) => { const vu = new Map<string, M>(); for (const m of l) vu.set(`${m.slug}|${m.titre}`, m); return [...vu.values()]; };
+  groupes.push({ titre: "Découverte", description: "L'audit : offre, marché, concurrence.", liste: garder(ms.filter((m) => AUDIT.includes(m.slug))) });
+  groupes.push({ titre: "Stratégie", description: "Le stratège et les mesures qu'il a demandées.", liste: garder(ms.filter((m) => m.slug === "marketing-strategist")) });
+  const canaux = [...new Set(ms.flatMap((m) => m.canaux ?? []))];
+  for (const c of canaux) groupes.push({ titre: `Canal « ${c} »`, description: "Mise en œuvre : plans des spécialistes de ce canal.", liste: garder(ms.filter((m) => (m.canaux ?? []).includes(c))) });
+  const classees = new Set(groupes.flatMap((g) => g.liste.map((m) => m.id)));
+  const autres = garder(ms.filter((m) => !classees.has(m.id) && !AUDIT.includes(m.slug) && m.slug !== "marketing-strategist" && !(m.canaux ?? []).length));
+  if (autres.length) groupes.push({ titre: "Pilotage et demandes ponctuelles", description: "Analyses de performance, études demandées par le directeur.", liste: autres });
+  const CIBLES = propositions.length > 0 && (
+<Section n={aCreer.length ? 1 : undefined} titre="Cibles de prospection" description="Proposées par le spécialiste de la prospection directe, comptées dans le registre SIRENE.">
       {propositions.map((p) => {
         const c = p.proposition as { nom: string; description: string; naf: string[]; departements: string[]; effectif_min: string; effectif_max: string; constat_type: string; offre_entree: string };
         return (
@@ -81,37 +93,46 @@ export default async function Equipe({ params }: { params: Promise<{ soc: string
         );
       })}
 
-      {agents.length === 0 ? (
+      </Section>
+  );
+  let n = aCreer.length ? 1 : 0;
+  return (
+    <div className="space-y-6">
+      <Rafraichir actif={actif} intervalle={5000} />
+      <EnTete titre="Équipe" phases={etapes.phases} sousTitre="Les spécialistes que le directeur a recrutés, rangés par maillon : découverte, stratégie, puis chaque canal. Leur travail est relu par le directeur avant de vous arriver." />
+      {aCreer.length ? <Bandeau ton="a_vous" titre={`À vous : ${aCreer.length > 1 ? `${aCreer.length} cibles de prospection` : "une cible de prospection"} à créer`} texte="Le spécialiste de la prospection propose une cible comptée dans le registre des entreprises. La créer lance la recherche des comptes ; aucun envoi sans votre accord." />
+        : actif ? <Bandeau ton="en_cours" titre={`${actifs.length} spécialiste${actifs.length > 1 ? "s" : ""} au travail`} texte={actifs.map((m) => `${m.agent} : ${m.titre}`).join(" · ")} />
+        : arretes ? <Bandeau ton="danger" titre={`${arretes} travail${arretes > 1 ? "x" : ""} arrêté${arretes > 1 ? "s" : ""} avant la fin`} texte="Rien ne se relance seul : dites au directeur s'il faut le refaire." action={{ libelle: "En parler", lien: `/s/${soc}/direction` }} />
+        : <Bandeau ton="succes" titre="Rien ne vous attend ici" texte="L'équipe a livré ses plans ; ce qu'ils produisent est à valider dans Contenus et Campagnes." />}
+      <Tuiles items={[
+        { titre: "Spécialistes", valeur: String(new Set(ms.map((m) => m.slug)).size), detail: `${ms.length} missions confiées` },
+        { titre: "Au travail", valeur: String(actifs.length), detail: "deux à la fois au plus" },
+        { titre: "Livrés", valeur: String(livres), ton: "succes", detail: "acceptés par le directeur" },
+        { titre: "Avec réserves", valeur: String(reserves), ton: reserves ? "alerte" : undefined, detail: "incomplets, utilisés avec prudence" },
+      ]} />
+
+      {aCreer.length > 0 && CIBLES}
+
+      {ms.length === 0 ? (
         <EtatVide icone={<Users />} titre="Pas encore d'équipe" texte="Le directeur recrute ses spécialistes pour l'audit, puis selon les canaux de la stratégie validée." />
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {agents.map((a) => (
-            <Card key={a.slug}>
-              <CardHeader>
-                <div className="flex items-center gap-2.5">
-                  <span className="grid size-9 place-items-center rounded-lg bg-primary-soft text-primary"><Bot size={18} /></span>
-                  <div><CardTitle>{a.nom}</CardTitle><div className="text-xs text-muted-foreground">v{a.version} · {a.specialite}</div></div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <ul className="divide-y divide-border text-sm">
-                  {(a.missions as { id: string; titre: string; statut: string; justification: string | null; livrable: string | null }[]).filter((m) => m.id).map((m) => (
-                    <li key={m.id} className="flex items-center justify-between gap-2 py-2">
-                      <Link href={`/s/${soc}/missions/${m.id}`} className="min-w-0 hover:text-primary">
-                        <div className="truncate font-medium">{m.titre}</div>
-                        {m.justification && <div className="truncate text-xs text-muted-foreground">{m.justification}</div>}
-                      </Link>
-                      {m.statut === "succeeded" && m.livrable === "accepte" ? <Badge variant="succes">Livré</Badge>
-                        : m.statut === "succeeded" && m.livrable === "renvoye" ? <Badge variant="alerte" title="Jugé incomplet par le directeur après une révision : utilisé en tenant compte de ses manques.">Livré avec réserves</Badge>
-                        : <StatutMission statut={m.statut} equipe />}
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
+      ) : groupes.filter((g) => g.liste.length).map((g) => (
+        <Section key={g.titre} n={++n} titre={g.titre} description={g.description}>
+          <ul className="divide-y divide-border">
+            {g.liste.map((m) => (
+              <li key={m.id} className="flex items-center justify-between gap-3 py-2">
+                <Link href={`/s/${soc}/missions/${m.id}`} className="flex min-w-0 items-center gap-2.5 hover:text-primary">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary-soft text-primary"><Bot size={14} /></span>
+                  <span className="min-w-0"><span className="block truncate font-medium">{m.titre}</span><span className="block truncate text-xs text-muted-foreground">{m.agent}</span></span>
+                </Link>
+                {m.statut === "succeeded" && m.livrable === "accepte" ? <Badge variant="succes">Livré</Badge>
+                  : m.statut === "succeeded" && m.livrable === "renvoye" ? <Badge variant="alerte" title="Jugé incomplet par le directeur après une révision : utilisé en tenant compte de ses manques.">Livré avec réserves</Badge>
+                  : <StatutMission statut={m.statut} equipe />}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ))}
+      {!aCreer.length && CIBLES}
     </div>
   );
 }

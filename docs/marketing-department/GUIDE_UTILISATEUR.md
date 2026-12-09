@@ -31,11 +31,17 @@ en garde ce qui est sourcé et traite le reste comme des hypothèses. Sa page s'
 
 - **Découverte** : le fil d'échange avec le directeur (ses messages, les études livrées en cartes, ses questions cochées une fois répondues), puis « À vous » (questions, hypothèses, profil à compléter, validation) et un champ de message libre. En haut à droite, un anneau montre la part du profil connue ; un clic ouvre le détail à droite (profil élément par élément, hypothèses, études, validation).
 - **Stratégie** : un bandeau d'état (à décider, pas encore validable, en vigueur), « En bref » (résumé, objectif, faisabilité, budget, canaux ; le calcul de l'entonnoir s'ouvre à droite), puis les sections numérotées : comment vos clients achètent, positionnement et cibles, canaux retenus (et écartés), plan d'action, risques. À droite, « À trancher par vous » et votre décision.
-- **Équipe** : les spécialistes recrutés, leurs missions, la cible de prospection proposée.
-- **Contenus** : le calendrier éditorial (cochez les sujets à commander à la Rédaction) et les messages du Copywriter à valider.
-- **Campagnes** : une carte par campagne (LinkedIn Ads, Google Ads, publicité ChatGPT) avec ciblage, créations, visuels, budget et règles d'arrêt ; **Approuver la dépense** ou **Refuser** ; **Arrêter** à tout moment.
-- **Leads** : de la première prise de contact au client. Les leads arrivent des campagnes, des réponses « intéressé » à la prospection, ou de vos ajouts. Choisissez l'étape et enregistrez ; indiquez la valeur mensuelle quand un lead devient client.
-- **Résultats** : objectifs de la stratégie, entonnoir prévu face au réel, analyse de performance, réel et simulé (jamais additionnés), audience du site (Umami), éditorial, bilans et apprentissages.
+- **Équipe** : les spécialistes rangés par maillon (découverte, stratégie, puis chaque canal), la cible de prospection à créer en tête quand il y en a une.
+- **Contenus** : les sujets d'articles à cocher pour la Rédaction, puis les messages (emails, posts, annonces) groupés par canal, tous cochés d'avance : décochez ce qui ne va pas et validez le lot. Valider ne publie ni n'envoie rien.
+- **Campagnes** : une carte par campagne, la décision en premier ; ciblage, textes, visuels et détail technique repliés. Comptes publicitaires, plafonds et branchement du site sont dans **Comptes et plafonds** (panneau à droite).
+- **Leads** : d'abord les demandes du site à trier (les indésirables probables sont cochées d'avance : un clic les écarte, rien n'est supprimé), puis le suivi des leads par étape. Le simulé est replié à part.
+- **Résultats** : l'objectif face au réel, la chaîne de valeur canal par canal, l'analyse de performance (réallocations à décider), l'audience du site, l'éditorial, les bilans.
+
+Chaque écran suit la même grammaire : un **bandeau d'état** (ce qu'on attend de vous ici, ou ce qui tourne), **quelques tuiles chiffrées**, des **sections numérotées**, le détail replié ou ouvert dans un panneau à droite. En tête, une ligne discrète « Ailleurs, à vous » liste ce qui vous attend sur les autres écrans.
+
+## La chaîne de valeur (vue d'ensemble et Résultats)
+
+Une ligne par canal de la stratégie validée, une case par maillon : **plan de l'équipe → à valider par vous → en diffusion → leads → résultat** (verdict de la dernière analyse). Vert : fait ; orange : à vous ; rouge : bloqué ; pointillé : pas encore. Sous la ligne, le maillon qui bloque est expliqué, avec un lien vers l'écran où agir. Un canal tenu par vous (réseau, téléphone, salons) n'a pas de spécialiste : c'est normal.
 
 ## À savoir
 

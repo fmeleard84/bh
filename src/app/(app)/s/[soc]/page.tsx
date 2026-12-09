@@ -21,6 +21,9 @@ import { LIBELLE_ETAPE, type Etape } from "@/server/mkt/leads";
 import { ListeAVous, Phases } from "@/components/mkt/parcours";
 import { champsProfil } from "@/server/mkt/a-faire";
 import { reprendreAction, suspendreAction } from "../../mkt-actions";
+import { chaineDeValeur } from "@/server/mkt/chaine";
+import { ChaineValeur } from "@/components/mkt/chaine-valeur";
+import { Tiroir, TiroirContenu, TiroirDeclencheur } from "@/components/ui/tiroir";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +53,7 @@ const ACTIONS: Record<string, (m: Record<string, unknown>) => string> = {
   "calendrier.refuse": (m) => `${m.sujets ?? ""} sujet(s) refusé(s)`,
   "commande.envoyee": () => "Sujet envoyé à la Rédaction",
   "lead.ajoute": () => "Lead ajouté",
+  "leads.tries": (m) => `${m.nombre ?? ""} demande(s) du site ${m.verdict === "qualifie" ? "gardée(s) comme leads" : "écartée(s) comme indésirables"}`,
   "lead.etape": (m) => `Lead passé de « ${LIBELLE_ETAPE[m.de as Etape] ?? m.de ?? ""} » à « ${LIBELLE_ETAPE[m.vers as Etape] ?? m.vers ?? ""} »`,
   "analyse.enregistree": () => "Analyse de performance livrée",
   "analyse.reallocations_appliquees": () => "Réallocation de budget appliquée",
@@ -83,7 +87,7 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
     );
   }
 
-  const [gerer, { profil, journal, missions, travaille, act, etapes }] = await Promise.all([
+  const [gerer, { profil, journal, missions, travaille, act, etapes, chaine }] = await Promise.all([
     peutGerer(user.id, d.id),
     asUser(user.id, async (sql) => ({
       profil: (await sql`select p.*, d.secteur, d.objectifs_initiaux, d.suspendu_motif,
@@ -93,12 +97,13 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
       journal: await sql`select a.action, a.acteur_type, a.cree_le, a.metadonnees, u.nom as qui
                          from mkt.audit a left join hub.utilisateurs u on a.acteur_type = 'utilisateur' and u.id::text = a.acteur_id
                          where a.departement_id = ${d.id} and not (a.action = 'mission.creee' and a.metadonnees->>'type' = 'tour_directeur')
-                         order by a.id desc limit 12`,
+                         order by a.id desc limit 40`,
       missions: (await sql`select id, titre, type, statut, motif_statut, essais, maj_le, contexte->>'agent_nom' as agent from mkt.missions
-                           where departement_id = ${d.id} and type = 'agent' order by cree_le limit 30`) as unknown as LigneMission[],
+                           where departement_id = ${d.id} and type = 'agent' order by cree_le desc limit 60`) as unknown as LigneMission[],
       travaille: (await sql`select count(*)::int as n from mkt.missions where departement_id = ${d.id} and statut in ('queued', 'running')`)[0].n > 0,
       act: await activite(sql, d.id),
       etapes: await parcours(sql, d.id, soc),
+      chaine: await chaineDeValeur(sql, d.id, soc),
     })),
   ]);
   const quand = (x: Date) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" }).format(x);
@@ -146,37 +151,54 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
         <ListeAVous actions={etapes.actions} />
       </section>
 
+      {chaine && chaine.canaux.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Chaîne de valeur</h2>
+              <p className="text-xs text-muted-foreground">Pour chaque canal de la stratégie : ce que l'équipe a préparé, ce que vous avez validé, ce qui tourne, les leads, le résultat.</p>
+            </div>
+            <Link href={`/s/${s.code}/strategie`} className="text-xs text-primary hover:underline">Stratégie v{chaine.version} →</Link>
+          </div>
+          <ChaineValeur canaux={chaine.canaux} version={chaine.version} />
+        </section>
+      )}
+
       <ActiviteEnDirect a={act} soc={s.code} sansAttente />
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2"><FileText size={16} className="text-primary" /> Profil de l'entreprise</CardTitle>
-              {profil && <Badge variant={profil.valide_le ? "succes" : "alerte"}>v{profil.version} · {profil.valide_le ? "validé" : profil.deja_valide ? "nouvelle version à relire" : "à compléter et valider"}</Badge>}
-            </div>
-            <CardDescription>Ce que le directeur sait de l'entreprise. Il le complète pendant l'entretien de découverte, en séparant les faits sourcés des hypothèses.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4 text-sm">
-            <div><div className="text-xs font-medium text-muted-foreground">Description</div><p className="mt-1 whitespace-pre-wrap text-text-2">{profil?.description || s.presentation || "Non renseignée."}</p></div>
-            <div><div className="text-xs font-medium text-muted-foreground">Objectifs exprimés</div><p className="mt-1 whitespace-pre-wrap text-text-2">{profil?.objectifs_initiaux || "Non renseignés."}</p></div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {(() => { const c = champsProfil(profil); return [["Connus", c.filter((x) => x.etat === "connu").length], ["Partiels", c.filter((x) => x.etat === "partiel").length], ["Inconnus", c.filter((x) => x.etat === "manquant").length]] as [string, number][]; })().map(([k, n]) => (
-                <a key={k} href={`/s/${s.code}/direction#profil`} className="rounded-md border border-border px-3 py-2 hover:bg-surface-2">
-                  <div className="text-xs text-muted-foreground">{k}</div>
-                  <div className="font-medium">{n} élément{n > 1 ? "s" : ""} sur 15</div>
-                </a>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><History size={16} className="text-primary" /> Journal</CardTitle>
-            <CardDescription>Toutes les décisions et actions, horodatées. Rien ne s'efface.</CardDescription>
-          </CardHeader>
-          <CardContent>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {(() => {
+          const c = champsProfil(profil);
+          const connus = c.filter((x) => x.etat === "connu").length;
+          return (
+            <a href={`/s/${s.code}/direction#profil`} className="group rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40">
+              <div className="flex items-center gap-2 text-sm font-medium"><FileText size={15} className="text-primary" /> Profil de l'entreprise</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums">{connus}/{c.length}</div>
+              <div className="text-xs text-muted-foreground">éléments connus{profil ? ` · v${profil.version} ${profil.valide_le ? "validée" : profil.deja_valide ? "à relire" : "à valider"}` : ""}</div>
+            </a>
+          );
+        })()}
+        <Tiroir>
+          <TiroirDeclencheur asChild>
+            <button type="button" className="rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/40">
+              <div className="flex items-center gap-2 text-sm font-medium"><ListChecks size={15} className="text-primary" /> Missions de l'équipe</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums">{missions.length}</div>
+              <div className="text-xs text-muted-foreground">{missions.filter((m) => ["queued", "running", "waiting"].includes(m.statut)).length} en cours · <span className="text-primary">détail</span></div>
+            </button>
+          </TiroirDeclencheur>
+          <TiroirContenu titre="Missions de l'équipe" description="Ce que le directeur a confié à ses spécialistes, avec ce qui bloque ou ce qui est attendu.">
+            {missions.length ? <ListeMissions missions={missions} soc={s.code} /> : <p className="text-sm text-muted-foreground">Aucune mission pour l'instant.</p>}
+          </TiroirContenu>
+        </Tiroir>
+        <Tiroir>
+          <TiroirDeclencheur asChild>
+            <button type="button" className="rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/40">
+              <div className="flex items-center gap-2 text-sm font-medium"><History size={15} className="text-primary" /> Journal</div>
+              <div className="mt-1 truncate text-sm">{journal[0] ? (ACTIONS[journal[0].action]?.(journal[0].metadonnees ?? {}) ?? journal[0].action.replace(/[._]/g, " ")) : "—"}</div>
+              <div className="text-xs text-muted-foreground">{journal[0] ? quand(journal[0].cree_le) : ""} · <span className="text-primary">tout voir</span></div>
+            </button>
+          </TiroirDeclencheur>
+          <TiroirContenu titre="Journal" description="Toutes les décisions et actions, horodatées. Rien ne s'efface.">
             <ol className="relative space-y-4 border-l border-border pl-4">
               {journal.map((j, i) => (
                 <li key={i} className="relative">
@@ -186,19 +208,9 @@ export default async function DirectionMarketing({ params }: { params: Promise<{
                 </li>
               ))}
             </ol>
-          </CardContent>
-        </Card>
+          </TiroirContenu>
+        </Tiroir>
       </div>
-
-      {missions.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><ListChecks size={16} className="text-primary" /> Missions</CardTitle>
-            <CardDescription>Ce que le directeur et ses spécialistes ont en cours, avec ce qui bloque ou ce qui est attendu.</CardDescription>
-          </CardHeader>
-          <ListeMissions missions={missions} soc={s.code} />
-        </Card>
-      )}
 
       {missions.length === 0 && <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Prochaines étapes du directeur</h2>

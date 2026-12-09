@@ -17,7 +17,7 @@ import { essaiRegie } from "@/server/mkt/essai-regies";
 import { creerCleEntree } from "@/server/mkt/entree-leads";
 import { actualiserComptes, choisirCompte, connecterCle, deconnecter, reglerPageArrivee, type Fournisseur } from "@/server/mkt/connexions-regies";
 import { deciderSujets } from "@/server/mkt/redaction";
-import { ajouterLead, deplacerLead, ETAPES, type Etape } from "@/server/mkt/leads";
+import { ajouterLead, deplacerLead, ETAPES, trierLeads, type Etape } from "@/server/mkt/leads";
 import { appliquerReallocations, demanderAnalyse, refuserReallocations } from "@/server/mkt/analyse";
 
 /** Actions de la direction marketing. Les droits sont vérifiés dans src/server/mkt, pas ici. */
@@ -145,6 +145,22 @@ export async function deciderStrategieAction(_: EtatFormulaire, f: FormData): Pr
   return { envoye: Date.now() };
 }
 
+/** Plusieurs messages d'un coup : les cochés sont validés (ou refusés), les autres restent à valider. */
+export async function deciderContenusAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  const ids = f.getAll("contenu").map(String);
+  if (!ids.length) return { erreur: "Cochez au moins un message." };
+  const d = texte(f, "decision") === "valide" ? "valide" : "refuse";
+  try {
+    for (const id of ids) await deciderContenu(user, id, d, texte(f, "commentaire"));
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
 export async function deciderContenuAction(f: FormData) {
   const user = await requireUser();
   const d = texte(f, "decision");
@@ -209,6 +225,18 @@ export async function deplacerLeadAction(_: EtatFormulaire, f: FormData): Promis
 }
 
 /** Ajoute un lead venu d'ailleurs (appel, salon, formulaire du site…). */
+export async function trierLeadsAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
+  const user = await requireUser();
+  try {
+    await trierLeads(user, texte(f, "departement"), f.getAll("lead").map(String), texte(f, "verdict") === "qualifie" ? "qualifie" : "non_qualifie");
+  } catch (e) {
+    if (e instanceof ErreurDroit || e instanceof ErreurMetier) return { erreur: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { envoye: Date.now() };
+}
+
 export async function ajouterLeadAction(_: EtatFormulaire, f: FormData): Promise<EtatFormulaire> {
   const user = await requireUser();
   try {
