@@ -58,6 +58,26 @@ export function Phases({ phases }: { phases: Phase[] }) {
   );
 }
 
+/** Les quatre étapes en une ligne fine (fil d'Ariane), pour les pages Découverte et Stratégie. */
+export function EtapesCompactes({ phases }: { phases: Phase[] }) {
+  return (
+    <ol className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs">
+      {phases.map((p, n) => {
+        const st = STYLE[p.etat];
+        return (
+          <li key={p.cle} className="flex items-center gap-1">
+            {n > 0 && <span className="mx-1 h-px w-4 bg-border" />}
+            <Link href={p.lien} className={`flex items-center gap-1.5 rounded-full px-2 py-1 hover:bg-surface-2 ${p.etat === "a_vous" || p.etat === "en_cours" ? "bg-card ring-1 ring-border" : ""}`}>
+              <span className={`grid size-4 place-items-center rounded-full [&_svg]:size-2.5 ${st.rond}`}>{st.icone}</span>
+              <span className={st.texte}>{p.titre}</span>
+            </Link>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** Tout ce qui vous attend, regroupé par verbe : répondre et valider d'abord, compléter et lire ensuite. */
 export function ListeAVous({ actions }: { actions: ActionProprietaire[] }) {
   const ordre: Verbe[] = ["repondre", "valider", "completer", "lire"];

@@ -114,7 +114,7 @@ export default async function MissionPage({ params }: { params: Promise<{ soc: s
               <div className="text-xs font-medium text-muted-foreground">Ce que vous avez à faire</div>
               {m.statut === "waiting"
                 ? <><p className="mt-1">Répondre à sa question : son travail attend.</p><Button asChild size="sm" className="mt-2"><Link href={`/s/${soc}/direction#a-vous`}>Répondre <ArrowRight /></Link></Button></>
-                : <p className="mt-1 text-text-2">Rien. Si un point est faux, dites-le au directeur dans la conversation.</p>}
+                : <p className="mt-1 text-text-2">Rien. Si un point est faux, dites-le au directeur dans « Découverte ».</p>}
             </div>
           </div>
         </section>

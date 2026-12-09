@@ -173,3 +173,9 @@
   .glow-primary { box-shadow: 0 0 20px hsl(165 100% 50% / 0.25), 0 0 44px hsl(165 100% 50% / 0.10); }
   .text-glow { text-shadow: 0 0 12px hsl(165 100% 50% / 0.45); }
 }
+
+/* Panneau latéral (components/ui/tiroir.tsx) : entrée par la droite, fond en fondu. */
+@keyframes tiroir-entree { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes fondu-entree { from { opacity: 0; } to { opacity: 1; } }
+.tiroir-entree[data-state="open"] { animation: tiroir-entree 200ms ease-out; }
+.fondu-entree[data-state="open"] { animation: fondu-entree 200ms ease-out; }

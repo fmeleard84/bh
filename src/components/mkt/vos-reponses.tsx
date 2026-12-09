@@ -5,7 +5,7 @@ import { Check, ChevronDown, CircleHelp, Loader2, PencilLine, SendHorizontal, Sc
 import { Button } from "@/components/ui/button";
 import { repondreAction, type EtatFormulaire } from "@/app/(app)/mkt-actions";
 
-type Q = { id: string; texte: string; de: string };
+type Q = { id: string; texte: string; de: string; choix?: string[]; multiple?: boolean };
 type C = { cle: string; libelle: string; valeur: string; etat: "partiel" | "manquant" };
 
 const zone = "w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/60 focus:shadow-[0_0_0_3px_var(--c-primary-soft)]";
@@ -21,16 +21,23 @@ export function VosReponses({ departementId, questions, hypotheses, champs, jeto
   const [etat, action, enCours] = useActionState<EtatFormulaire, FormData>(repondreAction, {});
   const [jeton, setJeton] = useState(jetonInitial);
   const [rep, setRep] = useState<Record<string, string>>({});
+  // Réponses rapides choisies (Oui / Non, ou options de la question) ; la zone de texte précise.
+  const [sel, setSel] = useState<Record<string, string[]>>({});
+  const reponseDe = (id: string) => [(sel[id] ?? []).join(", "), (rep[id] ?? "").trim()].filter(Boolean).join(". ");
+  const basculer = (q: Q, c: string) => {
+    const avant = sel[q.id] ?? [];
+    setSel({ ...sel, [q.id]: avant.includes(c) ? avant.filter((x) => x !== c) : q.multiple ? [...avant, c] : [c] });
+  };
   const [verdicts, setVerdicts] = useState<Record<number, "juste" | "faux" | undefined>>({});
   const [corr, setCorr] = useState<Record<number, string>>({});
   const [comp, setComp] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!etat.envoye) return;
     setJeton(crypto.randomUUID());
-    if (!etat.erreur) { setRep({}); setVerdicts({}); setCorr({}); setComp({}); }
+    if (!etat.erreur) { setRep({}); setSel({}); setVerdicts({}); setCorr({}); setComp({}); }
   }, [etat]);
 
-  const nReponses = Object.values(rep).filter((x) => x.trim()).length;
+  const nReponses = questions.filter((q) => reponseDe(q.id)).length;
   const nVerdicts = Object.values(verdicts).filter(Boolean).length;
   const nComp = Object.values(comp).filter((x) => x.trim()).length;
   const total = nReponses + nVerdicts + nComp;
@@ -55,11 +62,23 @@ export function VosReponses({ departementId, questions, hypotheses, champs, jeto
                     {q.de !== "Directeur" && <div className="mt-0.5 text-[11px] text-muted-foreground">Question de : {q.de} (son travail attend votre réponse)</div>}
                   </div>
                 </div>
-                <textarea name="q_reponse" rows={2} className={zone} value={rep[q.id] ?? ""} disabled={desactive}
-                  onChange={(e) => setRep({ ...rep, [q.id]: e.target.value })} placeholder="Votre réponse…" />
-                <div className="mt-1.5 flex gap-2">
-                  <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setRep({ ...rep, [q.id]: "Je ne sais pas." })}>Je ne sais pas</button>
-                  {rep[q.id] && <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setRep({ ...rep, [q.id]: "" })}>Effacer</button>}
+                <input type="hidden" name="q_reponse" value={reponseDe(q.id)} />
+                {!!q.choix?.length && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {q.choix.map((c) => {
+                      const actif = (sel[q.id] ?? []).includes(c);
+                      return <button key={c} type="button" onClick={() => basculer(q, c)} disabled={desactive}
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${actif ? "border-primary bg-primary-soft font-medium text-primary" : "border-border text-text-2 hover:border-primary/50 hover:text-foreground"}`}>{actif && <Check size={11} className="mr-1 inline" />}{c}</button>;
+                    })}
+                    {q.multiple && <span className="self-center text-[11px] text-muted-foreground">plusieurs choix possibles</span>}
+                  </div>
+                )}
+                <textarea rows={q.choix?.length ? 1 : 2} className={zone} value={rep[q.id] ?? ""} disabled={desactive}
+                  onChange={(e) => setRep({ ...rep, [q.id]: e.target.value })} placeholder={q.choix?.length ? "Précisez si besoin…" : "Votre réponse…"} />
+                <div className="mt-1.5 flex gap-3">
+                  <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => { setSel({ ...sel, [q.id]: [] }); setRep({ ...rep, [q.id]: "Je ne sais pas." }); }}>Je ne sais pas</button>
+                  {reponseDe(q.id) && <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => { setSel({ ...sel, [q.id]: [] }); setRep({ ...rep, [q.id]: "" }); }}>Effacer</button>}
+                  {reponseDe(q.id) && <span className="ml-auto text-[11px] text-success">prête</span>}
                 </div>
               </li>
             ))}

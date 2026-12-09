@@ -7,7 +7,8 @@ import { usePathname } from "next/navigation";
  */
 export function BandeauOnglets({ base, children }: { base: string; children: React.ReactNode }) {
   const p = usePathname();
-  const onglets = ["strategie", "equipe", "contenus", "campagnes", "leads", "resultats", "missions"];
+  // La page Stratégie a son propre panneau « À trancher par vous ».
+  const onglets = ["equipe", "contenus", "campagnes", "leads", "resultats", "missions"];
   if (!onglets.some((o) => p === `${base}/${o}` || p.startsWith(`${base}/${o}/`))) return null;
   return <div className="mb-6">{children}</div>;
 }

@@ -130,3 +130,25 @@ export const ETAPES: { cle: CleEtape; titre: string; but: string; sortie: string
   { cle: "mise_en_oeuvre", titre: "Mise en œuvre", but: "L'équipe prépare messages, contenus, campagnes et cibles de prospection.", sortie: "Vous approuvez chaque dépense et chaque message avant envoi." },
   { cle: "pilotage", titre: "Pilotage", but: "Leads suivis jusqu'au client, résultats mesurés, budget réajusté.", sortie: "Analyse chaque mois ; vous décidez des réallocations." },
 ];
+
+// ─── Questions fermées ou à choix : boutons de réponse rapide ─────────────
+
+const OUI_NON = /^(existe-t-il|y a-t-il|avez-vous|êtes-vous|etes-vous|est-ce que|est-ce qu'|faites-vous|pouvez-vous|souhaitez-vous|vendez-vous|travaillez-vous|disposez-vous|proposez-vous|utilisez-vous|acceptez-vous|comptez-vous|voulez-vous|confirmez-vous|s'agit-il)\b/i;
+
+/**
+ * Réponses rapides proposées pour une question : les options qu'elle énumère entre parenthèses
+ * (« (bouche-à-oreille, réseau, salons, autre) ») ou après deux-points, sinon Oui / Non pour une
+ * question fermée. Rien pour une question ouverte : on y répond en texte libre.
+ */
+export function choixDe(question: string): { choix: string[]; multiple: boolean } {
+  const q = question.trim();
+  const liste = (t: string) => t.split(/,|\bou\b/).map((x) => x.trim().replace(/^(par |le |la |les |l'|un |une |des |du )/i, "").replace(/[?.…]+$/, "").trim()).filter(Boolean);
+  // Question fermée d'abord : « Existe-t-il un abonnement (Studio IA, Espace Pro…) ? » se répond par oui ou non.
+  if (OUI_NON.test(q)) return { choix: ["Oui", "Non"], multiple: false };
+  const entre = [...q.matchAll(/\(([^)]{3,160})\)/g)].map((m) => liste(m[1])).find((l) => l.length >= 2 && l.length <= 6 && l.every((x) => x.length <= 40));
+  const apres = q.match(/:\s*([^:?]{3,200})\?\s*$/);
+  const deuxPoints = apres ? liste(apres[1]) : [];
+  const options = entre ?? (deuxPoints.length >= 3 && deuxPoints.length <= 6 && deuxPoints.every((x) => x.length <= 50) ? deuxPoints : null);
+  if (options) return { choix: [...options.map((x) => x[0].toUpperCase() + x.slice(1))], multiple: true };
+  return { choix: [], multiple: false };
+}
