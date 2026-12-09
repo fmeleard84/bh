@@ -183,7 +183,7 @@ describe.skipIf(!ADMIN_URL)("mkt : découverte bornée et stratégie (lot L6)", 
     await vider();
     const [m] = await b.sql`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' order by cree_le desc limit 1`;
     expect(m.contenu).not.toMatch(/cycle de vente/);
-    expect(m.contenu).toMatch(/Valider ce profil/);
+    expect(m.contenu).toMatch(/Valider le profil/);
     tours.push(vide({ message_proprietaire: "Bien noté.", questions_au_proprietaire: ["Avez-vous des références ?"] }));
     await envoyerMessage({ id: admin }, dep, "Autre chose.", b.sql, "j2");
     await vider();
