@@ -42,6 +42,9 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
       (select count(*)::int from mkt.propositions_cibles where departement_id = ${dep} and statut = 'proposee') as cibles,
       (select count(*)::int from mkt.analyses where departement_id = ${dep}) as analyses,
       (select count(*)::int from mkt.analyses where departement_id = ${dep} and statut = 'proposee') as reallocations,
+      (select count(*)::int from mkt.missions m where m.departement_id = ${dep} and m.type = 'agent' and m.statut in ('blocked', 'failed') and m.maj_le > now() - interval '14 days'
+         and not exists (select 1 from mkt.missions x where x.departement_id = m.departement_id and x.type = 'agent' and x.cree_le > m.cree_le
+                         and x.contexte->>'agent_slug' = m.contexte->>'agent_slug' and x.statut not in ('blocked', 'failed', 'cancelled'))) as arretees,
       (select count(*)::int from mkt.leads where departement_id = ${dep} and qualification = 'qualifie' and etape in ('nouveau', 'contacte', 'rendez_vous', 'demo')) as leads_ouverts`;
   // Questions en attente : le dernier message est du directeur et pose des questions numérotées.
   const ouvertes = await questionsOuvertes(sql, dep);
@@ -57,6 +60,7 @@ export async function parcours(sql: Sql, dep: string, soc: string): Promise<{ et
   if (r.reallocations) actions.push({ quoi: "L'analyse propose de déplacer du budget", pourquoi: "Rien ne change sans votre approbation.", lien: `${b}/resultats`, libelle: "Décider", verbe: "valider" });
   if (r.profil_valide && r.profil_maj_a_relire) actions.push({ quoi: `Le directeur a enrichi le profil (v${r.profil_version})`, pourquoi: "Facultatif : relisez-le et validez cette version si elle vous convient.", lien: `${b}/direction#profil`, libelle: "Relire", facultatif: true, verbe: "completer" });
   if (r.equipe_non_aboutie) actions.push({ quoi: `${r.equipe_non_aboutie > 1 ? `${r.equipe_non_aboutie} plans de l'équipe n'ont` : "Un plan de l'équipe n'a"} pas abouti`, pourquoi: "Rien n'est proposé ni dépensé pour ce canal : dites au directeur si vous voulez le relancer autrement ou y renoncer.", lien: `${b}/direction`, libelle: "En parler", facultatif: true, verbe: "completer" });
+  if (r.arretees) actions.push({ quoi: `${r.arretees > 1 ? `${r.arretees} travaux de l'équipe se sont arrêtés` : "Un travail de l'équipe s'est arrêté"} avant la fin`, pourquoi: "Rien ne se relance tout seul : dites au directeur s'il faut le refaire, ou autrement.", lien: `${b}/direction`, libelle: "En parler", verbe: "completer" });
   if (r.leads_ouverts) actions.push({ quoi: `${r.leads_ouverts} lead${r.leads_ouverts > 1 ? "s" : ""} en cours`, pourquoi: "Indiquez les rendez-vous, démos et clients : c'est ce qui mesure l'objectif.", lien: `${b}/leads`, libelle: "Mettre à jour", verbe: "completer" });
 
   const e = (cle: string, titre: string, detail: string, etat: EtatEtape, lien: string): Etape => ({ cle, titre, detail, etat, lien });

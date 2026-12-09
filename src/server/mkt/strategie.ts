@@ -248,6 +248,8 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
   if (!d.canaux_retenus?.length) problemes.push("Aucun canal retenu.");
   if (!d.canaux_ecartes?.length) problemes.push("Aucun canal écarté : dis lesquels tu as écartés et pourquoi.");
   for (const t of ["taux_contact_demo", "taux_demo_client"] as const) {
+    // « 25 » pour 25 % : converti par le code (sinon 4 démos suffiraient pour 100 clients et le calcul dirait « atteignable »).
+    if (e[t] > 1 && e[t] <= 100) e[t] = Math.round(e[t] * 100) / 10_000;
     if (!(e[t] > 0 && e[t] <= 1)) problemes.push(`Entonnoir : ${t} doit être une proportion entre 0 et 1 (reçu ${e[t]}).`);
   }
   const somme = (d.canaux_retenus ?? []).reduce((a, c) => a + (c.budget_mensuel_eur || 0), 0);
@@ -346,6 +348,10 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
   if (manquantsBloquants(dernierProfil).length) return null; // le directeur pose d'abord les questions
   const [actif] = await sql`select 1 from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (actif) return null;
+  // Stratège arrêté deux fois (limite de travail…) depuis la dernière stratégie : plus de relance automatique.
+  const [arrets] = await sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('blocked', 'failed')
+                             and cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
+  if (arrets.n >= 2) return null;
   const [auditEnCours] = await sql`select 1 from mkt.missions where departement_id = ${dep} and type = 'agent' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (auditEnCours) return null;
   const [derniere] = await sql`select id, version, statut, commentaire_proprietaire from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;

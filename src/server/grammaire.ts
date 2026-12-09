@@ -36,6 +36,7 @@ const REGLES_A_RELIRE = new Set([
   "CAT_GRAMMAIRE/ETRE_VPPA_OU_ADJ",          // « la sous-traitance est lié »
   "CAT_GRAMMAIRE/ILS_VERBE",                 // « ils préferent »
   "CAT_GRAMMAIRE/ON_VERBE",                  // « on echange »
+  "CAT_GRAMMAIRE/AUX_ETRE_VCONJ",            // « a été interromps » (directeur TTGG, 2026-12-09)
   "AGREEMENT/AGREEMENT_NUMERAL_PLURAL",      // « 15 email »
   "CAT_HOMONYMES_PARONYMES/A_A_ACCENT2",     // « spécifique a ce segment »
 ]);

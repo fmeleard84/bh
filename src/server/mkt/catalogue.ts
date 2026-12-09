@@ -66,7 +66,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.10.0", nom: "Stratège marketing", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.11.0", nom: "Stratège marketing", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
     outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
@@ -98,7 +98,8 @@ export const CATALOGUE: DefinitionAgent[] = [
       planning: arr(obj({ periode: T(60), actions: arr(S, 4) }), 4),
       risques: arr(S, 5),
     }),
-    plafonds: { pas: 50, jetons: 350_000, duree_s: 2100, tours_outils: 7, min_lectures: 0 },
+    // 600 000 jetons : une stratégie et une révision complètes en consomment environ 360 000 (TTGG, 2026-12-09).
+    plafonds: { pas: 50, jetons: 600_000, duree_s: 3000, tours_outils: 7, min_lectures: 0 },
     politique: { escalade_proprietaire: false },
   },
   {

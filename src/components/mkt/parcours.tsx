@@ -62,7 +62,7 @@ export function Phases({ phases }: { phases: Phase[] }) {
 export function ListeAVous({ actions }: { actions: ActionProprietaire[] }) {
   const ordre: Verbe[] = ["repondre", "valider", "completer", "lire"];
   const triees = [...actions].sort((a, b) => ordre.indexOf(a.verbe) - ordre.indexOf(b.verbe) || Number(!!a.facultatif) - Number(!!b.facultatif));
-  if (!triees.length) return <p className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">Rien ne vous attend : le directeur et son équipe avancent. Revenez quand ce bandeau change.</p>;
+  if (!triees.length) return <p className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">Rien ne vous attend pour l'instant.</p>;
   return (
     <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
       {triees.map((a) => (
@@ -146,7 +146,7 @@ export function AVous({ etapes, actions, travailleurs = [], compact = false }: {
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Rien ne vous attend : le directeur et son équipe avancent.
+          Rien ne vous attend pour l'instant.
           {facultatives.map((a) => <Lien key={a.quoi} href={a.lien} className="ml-2 hover:text-foreground hover:underline">Facultatif : {a.quoi} → {a.libelle}</Lien>)}
         </p>
       );

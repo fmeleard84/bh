@@ -278,6 +278,11 @@ export async function executer(m: Mission, worker: string, sql: Sql = sysSql()):
     if (e instanceof ErreurBloquante) {
       await transition(sql, m.id, "blocked", systeme, msg, "running");
       await finRun("echec", e.code, msg);
+      // Un spécialiste arrêté ne doit pas laisser le propriétaire croire que « l'équipe avance » : le directeur est prévenu.
+      if (m.type === "agent" && m.departement_id) {
+        const { signaler } = await import("./evenements");
+        await signaler(m.departement_id, "mission_bloquee", { mission_id: m.id, titre: m.titre, agent: (m.contexte as { agent_slug?: string } | null)?.agent_slug ?? null, motif: msg }, sql).catch(() => {});
+      }
       return "blocked";
     }
     const transitoire = !(e instanceof ErreurDefinitive);

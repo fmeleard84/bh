@@ -2,7 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
 import { creerDepartement } from "../src/server/mkt/departements";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
-import { champsProfil, composerReponses, questionsOuvertes, questionsRepondues } from "../src/server/mkt/a-faire";
+import { appliquerVerdicts, champsProfil, composerReponses, estInconnu, questionsOuvertes, questionsRepondues } from "../src/server/mkt/a-faire";
+import { completude } from "../src/server/mkt/directeur";
+import { controlerStrategie } from "../src/server/mkt/strategie";
 
 describe("à vous : réponses structurées", () => {
   it("le message de réponses cite chaque question et ne garde que ce qui est rempli", () => {
@@ -18,6 +20,25 @@ describe("à vous : réponses structurées", () => {
   it("un champ du profil est connu, partiel ou inconnu", () => {
     const c = Object.fromEntries(champsProfil({ offre: ["Studio IA (taux non publié)"], cycle_vente: { texte: "Démo de 30 min. Cycle type inconnu." }, clients_actuels: { texte: "Inconnu. Aucun lead." }, budget: { texte: "Non communiqué" } }).map((x) => [x.cle, x.etat]));
     expect([c.offre, c.cycle_vente, c.clients_actuels, c.budget, c.marge]).toEqual(["connu", "partiel", "manquant", "manquant", "manquant"]);
+  });
+});
+
+describe("fin de découverte et verdicts", () => {
+  it("« Non communiqué » n'est pas une réponse", () => {
+    expect(["Non communiqué.", "Inconnu. Aucun lead.", "à définir", ""].map(estInconnu)).toEqual([true, true, true, true]);
+    expect(estInconnu("500 € par mois")).toBe(false);
+    expect(completude({ budget: { texte: "Non communiqué." } }).manquants).toContain("le budget marketing");
+  });
+  it("hypothèse confirmée marquée, hypothèse fausse retirée", () => {
+    const m = composerReponses({ questions: [], complements: [], hypotheses: [{ texte: "700 coopératives.", verdict: "juste", correction: "" }, { texte: "Créée à Paris.", verdict: "faux", correction: "Marseille" }] });
+    expect(appliquerVerdicts(["700 coopératives.", "Créée à Paris.", "Autre."], [m])).toEqual(["700 coopératives. (confirmé par le propriétaire)", "Autre."]);
+    expect(appliquerVerdicts(["700 coopératives. (confirmé par le propriétaire)"], [m])).toEqual(["700 coopératives. (confirmé par le propriétaire)"]);
+  });
+  it("un taux écrit en pourcentage est converti en proportion", () => {
+    const donnees = { canaux_retenus: [], canaux_ecartes: [], budget_mensuel_total_eur: 0, entonnoir: { objectif_clients: 100, echeance: "2027-12-31", taux_contact_demo: 3, taux_demo_client: 25, cout_par_contact_eur: 0 } };
+    const r = controlerStrategie({ resume: "", affirmations: [], sections: [], limites: [], questions_ouvertes: [], recommandations: [], donnees } as never, null);
+    expect(r.problemes.join(" ")).not.toMatch(/proportion/);
+    expect(r.calculs.demos_necessaires).toBe(400);
   });
 });
 

@@ -1,5 +1,6 @@
 import { BLOQUANTS, manquantsBloquants, remplissage } from "./decouverte";
-import { questionsOuvertes } from "./a-faire";
+import { annoncer } from "./annonces";
+import { appliquerVerdicts, estInconnu, questionsOuvertes } from "./a-faire";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type postgres from "postgres";
@@ -85,7 +86,7 @@ export const MAX_QUESTIONS_HORS_DECOUVERTE = 1;
 
 const DIRECTEUR = () => readFileSync(path.join(process.cwd(), "prompts", "directeur.md"), "utf8").trim();
 /** Valeurs de remplissage que le modèle recopie parfois (« à établir ») : jamais enregistrées. */
-const VIDE = /^(à|a) établir$|^a etablir$|^inconnue?s?$|^non (renseigné|connu|précisé)e?s?$|^n\/a$|^[-—?.\s]*$|^aucune?$/i;
+const VIDE = /^(à|a) établir$|^a etablir$|^inconnue?s?\.?$|^non (renseigné|connu|précisé|communiqué|défini)e?s?\.?$|^n\/a$|^[-—?.\s]*$|^aucune?$/i;
 export const utile = (v: string) => !VIDE.test(v.trim()) && !remplissage(v);
 const texte = (x: unknown) => (typeof x === "object" && x && "texte" in x ? String((x as { texte: string }).texte) : "");
 const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(String) : []);
@@ -124,7 +125,8 @@ export const MAX_QUESTIONS_DECOUVERTE = 9;
 export function completude(p: Record<string, unknown> | undefined): { complet: boolean; manquants: string[] } {
   const manquants = ESSENTIEL.filter(([col]) => {
     const v = p?.[col];
-    return Array.isArray(v) ? !v.length : !texte(v).trim();
+    // « Non communiqué », « Inconnu… » ne sont pas des réponses : l'élément manque toujours.
+    return Array.isArray(v) ? !v.length : estInconnu(texte(v));
   }).map(([, libelle]) => libelle);
   return { complet: manquants.length === 0, manquants };
 }
@@ -238,7 +240,7 @@ async function executerTour(ctx: Contexte): Promise<Issue> {
         if (bloquants.length) return `ENTRETIEN DE DÉCOUVERTE : pas de stratégie tant qu'il manque ${bloquants.join(", ")}. Pose ces questions au propriétaire, 3 au plus à la fois, les plus utiles d'abord, y compris si le profil est déjà validé. S'il ne sait pas, range sa réponse telle quelle dans le profil.`;
         const fin = k.complet || c.questionsPosees >= MAX_QUESTIONS_DECOUVERTE;
         return `ENTRETIEN DE DÉCOUVERTE : ${k.complet ? "le profil contient l'essentiel" : `il manque ${k.manquants.join(", ")}`} ; ${c.questionsPosees} question(s) déjà posée(s) sur ${MAX_QUESTIONS_DECOUVERTE}. ${
-          c.profilValide ? `Profil v${c.profilValide.version} validé par le propriétaire.` : fin ? "La découverte est TERMINÉE : ne pose plus de question, demande au propriétaire de valider le profil (bouton « Valider ce profil »)" + (k.complet ? "." : `, en disant les hypothèses que tu poses pour : ${k.manquants.join(", ")}.`) : "Pose seulement les questions qui comblent l'essentiel manquant."}`;
+          c.profilValide ? `Profil v${c.profilValide.version} validé par le propriétaire.` : fin ? "La découverte est TERMINÉE : ne pose plus de question, demande au propriétaire de valider le profil (bouton « Valider le profil »)" + (k.complet ? "." : `, en disant les hypothèses que tu poses pour : ${k.manquants.join(", ")}.`) : "Pose seulement les questions qui comblent l'essentiel manquant."}`;
       })(),
       c.strategie?.statut === "non_aboutie" ? "STRATÉGIE NON ABOUTIE : le travail est ARRÊTÉ, personne ne la refait tant que le propriétaire ne l'a pas demandé. Ne dis jamais que le stratège y travaille. Dis une seule fois ce qui a bloqué et ce qu'il te faudrait, puis tais-toi." : "",
       c.strategie ? `STRATÉGIE v${c.strategie.version} : ${c.strategie.statut}${c.strategie.commentaire_proprietaire ? ` (commentaire du propriétaire : ${c.strategie.commentaire_proprietaire})` : ""}. Entonnoir calculé : ${(c.strategie.calculs as { atteignable?: boolean; raisons?: string[] }).atteignable ? "atteignable" : `non atteignable (${((c.strategie.calculs as { raisons?: string[] }).raisons ?? []).join(" ; ")})`}. La stratégie est rédigée par le Marketing Strategist et se relance automatiquement : ne crée pas toi-même de mission de stratégie.${c.strategie.statut === "validee" && c.strategie.commentaire_proprietaire ? " NOUVELLE VERSION DEMANDÉE par le propriétaire (son commentaire ci-dessus) : elle se lance seule dès que la découverte est complète ; d'ici là la version validée reste en vigueur. Ne dis pas que l'équipe est prête à lancer : dis ce qui manque pour la refaire." : ""}${c.strategie.statut === "validee" ? " Stratégie validée : l'équipe est recrutée automatiquement selon les moyens choisis pour chaque canal (Rédacteur, Expert en génération de prospects, Responsable éditorial, experts des publicités LinkedIn, Google Ads, publicité ChatGPT) ; tu suis leurs livrables et en rends compte." : ""}` : c.profilValide ? "STRATÉGIE : la mission du Marketing Strategist se lance automatiquement à la fin de l'audit." : "",
@@ -330,6 +332,15 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
       const v = pm[k] ?? "";
       if (utile(v)) champs[k] = { texte: sansMarqueur(v) };
     }
+    // Verdicts du propriétaire sur les hypothèses (formulaire « Vos réponses ») : appliqués par le code.
+    const reponsesRecentes = (await tx`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'proprietaire'
+      and cree_le > coalesce((select max(cree_le) from mkt.messages where departement_id = ${dep} and auteur = 'directeur'), '-infinity')`).map((x) => String(x.contenu));
+    const hypAvant = liste((champs.hypotheses ?? actuel.hypotheses) as unknown);
+    const hypApres = appliquerVerdicts(hypAvant, reponsesRecentes);
+    if (JSON.stringify(hypApres) !== JSON.stringify(hypAvant)) champs.hypotheses = hypApres;
+    // Pas de nouvelle version pour une différence de ponctuation ou une valeur identique.
+    const pareil = (a: unknown, b: unknown) => JSON.stringify(a ?? null).replace(/[\s.,;:!]+/g, "").toLowerCase() === JSON.stringify(b ?? null).replace(/[\s.,;:!]+/g, "").toLowerCase();
+    for (const k of Object.keys(champs)) if (pareil(champs[k], actuel[k])) delete champs[k];
     if (Object.keys(champs).length) {
       const p = c.p as Record<string, unknown> | undefined;
       const fusion = { ...(p ?? {}), ...champs } as Record<string, unknown>;
@@ -373,10 +384,17 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     // Demande de validation du profil, une seule fois, quand la découverte est finie.
     const [demandee] = await tx`select 1 from mkt.decisions where departement_id = ${dep} and type = 'demander_validation_profil'`;
     let validation = "";
-    if (decouverteFinie && !c.profilValide && !demandee) {
+    // Plafond de questions atteint alors qu'il manque un élément essentiel (le budget, souvent) : le code le
+    // demande, une fois, avant de proposer la validation. Sinon le directeur dirait « j'ai ce qu'il me faut » à tort.
+    const finale = `Dernière question avant la stratégie : ${k.manquants.join(", ")} ? Une estimation suffit ; si vous ne savez pas, dites-le et je poserai une hypothèse écrite.`;
+    const finaleDejaPosee = c.questionsHistorique.some((q) => q.startsWith("Dernière question avant la stratégie"));
+    if (decouverteFinie && !c.profilValide && !demandee && !k.complet && !finaleDejaPosee && !questions.length) {
+      questions.push(finale);
+      await decision(tx, "poser_questions", { question: finale }, "appliquee", "éléments essentiels manquants à la fin de la découverte");
+    } else if (decouverteFinie && !c.profilValide && !demandee) {
       validation = k.complet
-        ? "J'ai ce qu'il me faut pour préparer la stratégie. Relisez le profil à droite et cliquez sur « Valider ce profil » : je lancerai alors la stratégie."
-        : `Je n'ai pas encore ${k.manquants.join(", ")} : je poserai des hypothèses explicites. Relisez le profil et cliquez sur « Valider ce profil » pour que je lance la stratégie.`;
+        ? "J'ai ce qu'il me faut pour préparer la stratégie. Relisez le profil et cliquez sur « Valider le profil » (dans « À vous ») : je lancerai alors la stratégie."
+        : `Je n'ai pas encore ${k.manquants.join(", ")} : je poserai des hypothèses explicites. Relisez le profil et cliquez sur « Valider le profil » (dans « À vous ») pour que je lance la stratégie.`;
       await decision(tx, "demander_validation_profil", { manquants: k.manquants }, "appliquee");
     }
     // Rapport hebdomadaire : les chiffres sont écrits par le code, jamais par le modèle.
@@ -510,6 +528,21 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     termines.push(ch.accepte
       ? `« ${ch.titre} » (${nomAgent(ch.agent)}) : terminé et validé.${essentiel ? ` ${essentiel}` : ""}`
       : `« ${ch.titre} » (${nomAgent(ch.agent)}) : terminé, mais la relecture ne l'a pas validé${revue.a_corriger?.[0] ? ` (${phrases(revue.a_corriger[0], 200)})` : ""} : à prendre avec prudence.${essentiel ? ` Ce qui en ressort : ${essentiel}` : ""}`);
+  }
+
+  // ── Spécialistes arrêtés avant la fin (limite de travail, accès…) : dit au propriétaire par le code ──
+  for (const e of c.evenements.filter((x) => x.type === "mission_bloquee")) {
+    const ch = e.charge as { titre: string; agent: string | null; motif: string };
+    const motif = /plafond|durée maximale/.test(ch.motif) ? "il a atteint sa limite de travail avant d'avoir fini" : ch.motif;
+    if (ch.agent === "marketing-strategist") {
+      const [n] = await sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('blocked', 'failed')
+                             and cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
+      await annoncer(sql, dep, n.n < 2
+        ? `Le Stratège marketing s'est arrêté (${motif}). Je relance la stratégie une fois, automatiquement : vous n'avez rien à faire, elle arrivera dans l'onglet Stratégie.`
+        : `Le Stratège marketing s'est arrêté une deuxième fois (${motif}). Je ne relance plus de moi-même : dites-moi dans la conversation si je dois réessayer, ou ce qu'il faut simplifier.`, "strategie", "Stratégie");
+    } else {
+      await annoncer(sql, dep, `${nomAgent(ch.agent ?? "")} s'est arrêté sur « ${ch.titre} » (${motif}). Je ne le relance pas de moi-même : dites-moi dans la conversation s'il faut le refaire.`, "direction", "En parler");
+    }
   }
 
   // ── Message au propriétaire ──

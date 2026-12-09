@@ -70,7 +70,28 @@ export type EtatChamp = "connu" | "partiel" | "manquant";
 export interface ChampProfil { cle: string; libelle: string; valeur: string; etat: EtatChamp; essentiel: boolean }
 const texte = (x: unknown) => (x && typeof x === "object" && "texte" in x ? String((x as { texte: string }).texte) : "");
 const liste = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(String) : []);
-const INCONNU = /^(inconnue?s?|non (communiqu|renseign|précis|connu)|à établir|à confirmer|aucune? (information|donnée))/i;
+const INCONNU = /^(inconnue?s?|non (communiqu|renseign|précis|connu|défini|fix)|pas (communiqu|défini|connu)|à (établir|confirmer|définir|préciser)|aucune? (information|donnée))/i;
+/** Valeur qui ne dit rien (« Non communiqué. », « Inconnu. Aucun lead… ») : l'élément reste à obtenir. */
+export const estInconnu = (v: string) => !v.trim() || INCONNU.test(v.trim());
+
+/** Mention ajoutée à une hypothèse que le propriétaire a confirmée : elle devient un fait (dit par lui). */
+export const CONFIRMEE = " (confirmé par le propriétaire)";
+export const estConfirmee = (h: string) => h.endsWith(CONFIRMEE);
+/**
+ * Verdicts du formulaire appliqués par le code, pas laissés au modèle : une hypothèse confirmée est
+ * marquée comme telle, une hypothèse déclarée fausse sort du profil (la correction est lue par le directeur).
+ */
+export function appliquerVerdicts(hypotheses: string[], messages: string[]): string[] {
+  const juste = new Set<string>(), faux = new Set<string>();
+  for (const m of messages) {
+    if (!m.startsWith(ENTETE_REPONSES)) continue;
+    for (const l of m.split("\n")) {
+      const j = l.match(/^- Hypothèse confirmée : (.+)$/); if (j) juste.add(norm(j[1]));
+      const f = l.match(/^- Hypothèse fausse : (.+?)(?: Correction : .*)?$/); if (f) faux.add(norm(f[1]));
+    }
+  }
+  return hypotheses.filter((h) => !faux.has(norm(h))).map((h) => (!estConfirmee(h) && juste.has(norm(h)) ? `${h}${CONFIRMEE}` : h));
+}
 const LACUNE = /\binconnue?s?\b|non (publi|communiqu|renseign)|pas d'objectif chiffré|à établir|à confirmer/i;
 
 export const CHAMPS_PROFIL: { cle: string; libelle: string; liste?: boolean; essentiel?: boolean }[] = [
@@ -95,7 +116,7 @@ export function champsProfil(p: Record<string, unknown> | undefined, nettoyer: (
   return CHAMPS_PROFIL.map((c) => {
     const valeur = nettoyer(c.liste ? liste(p?.[c.cle]).join(" · ") : texte(p?.[c.cle])).trim();
     // Une liste (offre, segments…) est connue dès qu'elle a un élément ; un texte peut n'être que partiel (« cycle de vente inconnu »).
-    const etat: EtatChamp = !valeur || INCONNU.test(valeur) ? "manquant" : !c.liste && LACUNE.test(valeur) ? "partiel" : "connu";
+    const etat: EtatChamp = estInconnu(valeur) ? "manquant" : !c.liste && LACUNE.test(valeur) ? "partiel" : "connu";
     return { cle: c.cle, libelle: c.libelle, valeur, etat, essentiel: !!c.essentiel };
   });
 }
