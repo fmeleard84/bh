@@ -3,7 +3,7 @@ import { ADMIN_URL, creerBaseTest, type BaseTest } from "./db";
 import { creerDepartement } from "../src/server/mkt/departements";
 import { synchroniserCatalogue } from "../src/server/mkt/catalogue";
 import { appliquerVerdicts, champsProfil, composerReponses, estInconnu, questionsOuvertes, questionsRepondues } from "../src/server/mkt/a-faire";
-import { completude } from "../src/server/mkt/directeur";
+import { completude, sansStrategieImaginaire } from "../src/server/mkt/directeur";
 import { controlerStrategie } from "../src/server/mkt/strategie";
 import { sansCJK } from "../src/server/mkt/llm";
 
@@ -34,6 +34,11 @@ describe("fin de découverte et verdicts", () => {
     const m = composerReponses({ questions: [], complements: [], hypotheses: [{ texte: "700 coopératives.", verdict: "juste", correction: "" }, { texte: "Créée à Paris.", verdict: "faux", correction: "Marseille" }] });
     expect(appliquerVerdicts(["700 coopératives.", "Créée à Paris.", "Autre."], [m])).toEqual(["700 coopératives. (confirmé par le propriétaire)", "Autre."]);
     expect(appliquerVerdicts(["700 coopératives. (confirmé par le propriétaire)"], [m])).toEqual(["700 coopératives. (confirmé par le propriétaire)"]);
+  });
+  it("pas d'annonce d'une stratégie qui n'existe pas", () => {
+    const t = "La stratégie est arrivée dans l'onglet Stratégie. Voici ce que j'en retiens : vente proactive. Lisez la stratégie dans l'onglet et dites-moi.";
+    expect(sansStrategieImaginaire(t, false)).toBe("Voici ce que j'en retiens : vente proactive.");
+    expect(sansStrategieImaginaire(t, true)).toBe(t);
   });
   it("les caractères chinois restants sont retirés partout", () => {
     expect(sansCJK({ a: "La vente 主要 est proactive , ici.", b: ["ok", "démo 演示"], n: 3 })).toEqual({ a: "La vente est proactive, ici.", b: ["ok", "démo"], n: 3 });

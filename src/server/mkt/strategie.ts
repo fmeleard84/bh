@@ -353,7 +353,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
   const [arrets] = await sql`select count(*)::int as n from mkt.missions where departement_id = ${dep} and contexte->>'agent_slug' = 'marketing-strategist' and statut in ('blocked', 'failed')
                              and cree_le > greatest(coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity'),
                                                     coalesce((select max(cree_le) from mkt.messages where departement_id = ${dep} and auteur = 'proprietaire'), '-infinity'))`;
-  if (arrets.n >= 2 && !forcer) return null; // « forcer » : relance demandée explicitement (administrateur)
+  const plusDEssai = arrets.n >= 2 && !forcer; // « forcer » : relance demandée explicitement (administrateur)
   const [auditEnCours] = await sql`select 1 from mkt.missions where departement_id = ${dep} and type = 'agent' and statut in ('planned', 'queued', 'running', 'waiting')`;
   if (auditEnCours) return null;
   const [derniere] = await sql`select id, version, statut, commentaire_proprietaire from mkt.strategies where departement_id = ${dep} order by version desc limit 1`;
@@ -365,7 +365,8 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
                            where m.departement_id = ${dep} and m.contexte->>'agent_slug' = 'marketing-strategist'
                              and l.version = (select max(version) from mkt.livrables x where x.mission_id = m.id)
                              and m.cree_le > coalesce((select max(cree_le) from mkt.strategies where departement_id = ${dep}), '-infinity')`;
-  if (essais.filter((e) => e.statut === "renvoye").length >= 2) {
+  // Deux livrables renvoyés, ou plus de relance permise alors qu'une version complète existe : la meilleure est soumise.
+  if (essais.filter((e) => e.statut === "renvoye").length >= 2 || (plusDEssai && essais.some((e) => e.statut === "renvoye"))) {
     // Deux essais sans livrable conforme : plutôt qu'un arrêt silencieux, la meilleure version (le
     // moins de problèmes restants) est soumise au propriétaire, problèmes affichés comme réserves.
     const [meilleur] = await sql`select l.id, l.contenu, l.controles, l.revue, m.id as mission_id, m.departement_id, m.contexte
@@ -387,6 +388,7 @@ export async function assurerMissionStrategie(sql: Sql, dep: string, profilTexte
       (meilleur.controles?.calculs ?? calculerEntonnoir((meilleur.contenu as Livrable).donnees as unknown as DonneesStrategie)) as Entonnoir, reserves);
     return null;
   }
+  if (plusDEssai) return null;
   const v = await versionPubliee("marketing-strategist", sql);
   if (!v) return null;
   const audits = await sql`

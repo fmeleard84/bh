@@ -305,8 +305,21 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
       `${aCorriger}Rédige le résumé de ton livrable et ses affirmations : chaque fait cite au moins une page de la liste ci-dessus ; le reste est hypothèse (dis pourquoi) ou inconnue.`);
     const analyse = await morceau<Pick<Livrable, "sections" | "limites" | "questions_ouvertes" | "recommandations">>(n, "analyse", schemaAnalyse(), 3500,
       `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRédige maintenant l'analyse (sections courtes), les limites de ton travail, les questions ouvertes et tes recommandations au directeur.`);
+    // Stratège : le diagnostic d'achat et l'économie partent du profil (ce que le propriétaire a dit), pas des
+    // pages lues ; « uniquement ce que tu as lu » le laissait vide à chaque version (TTGG, 2026-12-09).
+    const sourcesStrategie = v.slug === "marketing-strategist"
+      ? " Le profil de l'entreprise (réponses du propriétaire) compte comme source : « diagnostic_achat » (en commençant par « comment_ils_achetent », à partir des clients actuels, du cycle de vente et des freins) et « economie » se remplissent toujours, en hypothèse dite si besoin." : "";
     const donnees = await morceau<{ donnees: Record<string, unknown> }>(n, "donnees", schemaDonnees(v.schema_donnees), 3500,
-      `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRemplis les données structurées de ton livrable, uniquement avec ce que tu as lu (« non affiché » ou liste vide sinon).`);
+      `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRemplis les données structurées de ton livrable, uniquement avec ce que tu as lu (« non affiché » ou liste vide sinon).${sourcesStrategie}`);
+    // Filet : diagnostic encore vide, un appel court ne rédige que lui.
+    const diag = (donnees.donnees as { diagnostic_achat?: { comment_ils_achetent?: string } }).diagnostic_achat;
+    const schemaDiag = (v.schema_donnees as { properties?: Record<string, object> }).properties?.diagnostic_achat;
+    if (v.slug === "marketing-strategist" && schemaDiag && !diag?.comment_ils_achetent?.trim()) {
+      // Le filet ne doit jamais faire échouer la mission : s'il échoue, le contrôle redemandera le diagnostic.
+      const r = await morceau<{ diagnostic_achat: Record<string, unknown> }>(n, "diagnostic", { type: "object", additionalProperties: false, required: ["diagnostic_achat"], properties: { diagnostic_achat: schemaDiag } }, 1500,
+        `Tes constats :\n${JSON.stringify(constats)}\n\nRédige seulement le diagnostic d'achat : comment les clients achètent (en partant des clients actuels et de la façon dont ils ont été gagnés, d'après le profil), s'ils cherchent activement ce service, leurs déclencheurs, s'ils se nomment un par un, combien de comptes, leurs freins, et les familles de canaux qui en découlent.`).catch(() => null);
+      if (r?.diagnostic_achat) (donnees.donnees as Record<string, unknown>).diagnostic_achat = r.diagnostic_achat;
+    }
     return { ...constats, ...analyse, donnees: donnees.donnees };
   };
   // Dernière version conforme aux contrôles : si une révision ultérieure régresse, c'est elle qui est soumise.

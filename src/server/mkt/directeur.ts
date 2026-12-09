@@ -79,6 +79,13 @@ export interface Tour {
   sujets_editoriaux?: { titre: string; angle: string; elements: string; segment: string }[];
 }
 
+/** Retire les phrases qui annoncent une stratégie prête alors qu'aucune n'attend le propriétaire. */
+export function sansStrategieImaginaire(texte: string, proposee: boolean): string {
+  if (proposee) return texte;
+  const fausse = (p: string) => /strat[ée]gie\b[^.!?]{0,60}\b(est|a été)\s+(arriv[ée]e|prête|disponible|propos[ée]e|livr[ée]e)|onglet strat[ée]gie|(lisez|relisez|validez) la strat[ée]gie/i.test(p);
+  return texte.split("\n").map((l) => l.split(/(?<=[.!?])\s+/).filter((p) => !fausse(p)).join(" ")).join("\n").trim();
+}
+
 /** Questions numérotées d'un message du directeur. */
 const questionsDe = (contenu: string) => String(contenu).split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s*/, ""));
 /** Hors découverte, une question au plus par message : le propriétaire n'a pas à répondre à chaque tour. */
@@ -406,7 +413,8 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
     }
     // Deux tours rapprochés (ex. validation du profil et fin d'audit à quelques secondes) voient le même
     // état : le second ne répète pas au propriétaire ce que le premier vient de lui dire.
-    let annonce = sansActionAnnoncee(sansFaisabiliteContraire(tour.message_proprietaire.trim(), c.strategie?.calculs as { atteignable?: boolean } | undefined));
+    let annonce = sansStrategieImaginaire(sansActionAnnoncee(sansFaisabiliteContraire(tour.message_proprietaire.trim(), c.strategie?.calculs as { atteignable?: boolean } | undefined)),
+      (await tx`select 1 from mkt.strategies where departement_id = ${dep} and statut = 'proposee'`).length > 0);
     if (annonce.split(/\s+/).length >= 8) { // un accusé de réception court peut légitimement se répéter
       const [dernier] = await tx`select contenu from mkt.messages where departement_id = ${dep} and auteur = 'directeur' and cree_le > now() - interval '15 minutes' order by cree_le desc limit 1`;
       if (dernier && proximite(annonce, String(dernier.contenu)) >= 0.6) annonce = "";
@@ -521,6 +529,8 @@ export async function appliquer(sql: Sql, tourId: string, dep: string, tour: Tou
   const termines: string[] = [];
   for (const e of c.evenements.filter((x) => x.type === "mission_terminee")) {
     const ch = e.charge as { mission_id: string; titre: string; agent: string; accepte: boolean };
+    // Stratégie relue et renvoyée : c'est le code qui le dit (le modèle l'annonçait « arrivée dans l'onglet »).
+    if (ch.agent === "marketing-strategist" && !ch.accepte) { termines.push("La stratégie rédigée n'a pas passé la relecture : elle n'est pas encore dans l'onglet Stratégie. Je la fais reprendre, ou je vous soumets la meilleure version avec ses réserves."); continue; }
     if (!["market-researcher", "business-analyst", "competitor-analyst"].includes(ch.agent)) continue;
     const [l] = await sql`select contenu->>'resume' as resume, revue from mkt.livrables where mission_id = ${ch.mission_id} order by version desc limit 1`;
     const revue = (l?.revue ?? {}) as { synthese?: string; a_corriger?: string[] };
