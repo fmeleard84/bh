@@ -27,11 +27,17 @@ interface Redaction {
   script_appel: string;
 }
 
+/**
+ * Aucun texte ne commence par une salutation : c'est le code qui l'écrit. La consigne ne suffisait pas
+ * (Muse Glimmer, « Bonjour Jean » dans 5 notes LinkedIn sur 5, 2026-12-22) ; le moteur fait respecter
+ * ce motif du schéma, et sansSalutation reste le filet.
+ */
+export const SANS_SALUTATION = "^(?!\\s*(?:[Bb]onjour|[Bb]onsoir|[Ss]alut|[Hh]ello|[Cc]her|[Cc]hère|[Mm]adame|[Mm]onsieur|[ÀàAa] l'attention)\\b)";
 const MSG = { type: "object", additionalProperties: false, required: ["objet", "corps"],
-  properties: { objet: { type: "string", maxLength: 80 }, corps: { type: "string", maxLength: 900 } } };
-const SCHEMA = {
+  properties: { objet: { type: "string", maxLength: 80 }, corps: { type: "string", maxLength: 900, pattern: SANS_SALUTATION } } };
+export const SCHEMA = {
   type: "object", additionalProperties: false, required: ["j0", "j7", "j14", "linkedin_note", "script_appel"],
-  properties: { j0: MSG, j7: MSG, j14: MSG, linkedin_note: { type: "string", maxLength: 260 }, script_appel: { type: "string", maxLength: 900 } },
+  properties: { j0: MSG, j7: MSG, j14: MSG, linkedin_note: { type: "string", maxLength: 260, pattern: SANS_SALUTATION }, script_appel: { type: "string", maxLength: 900 } },
 };
 
 interface ContactLigne {
@@ -50,6 +56,11 @@ export function salutation(gabarit: Gabarit, c: { prenom: string | null; nom: st
   const prenom = prenomUsuel(c.prenom);
   if (gabarit === "generique") return `Bonjour,\n\nÀ l'attention ${deNom([prenom, c.nom].filter(Boolean).join(" "))} :`;
   return prenom ? `Bonjour ${prenom},` : "Bonjour,";
+}
+
+/** Note LinkedIn : salutation écrite par le code (comme pour les emails), sur sa propre ligne. */
+export function noteAvecSalutation(note: string, prenom: string | null): string {
+  return `${prenom ? `Bonjour ${prenom},` : "Bonjour,"}\n${sansSalutation(note)}`;
 }
 
 /** Retire une salutation que le modèle aurait écrite malgré la consigne. */
@@ -172,7 +183,7 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
       gabarit === "generique"
         ? "L'adresse est générique (boîte d'accueil) : n'appelle pas le destinataire par son prénom dans le texte."
         : `Tu peux t'adresser à ${prenomUsuel(contact.prenom) ?? "lui"} par son prénom, avec parcimonie.`,
-      "N'écris AUCUNE salutation (ni « Bonjour », ni « À l'attention de ») : l'outil l'ajoute. Commence directement par la phrase qui dit qui écrit.",
+      "N'écris AUCUNE salutation (ni « Bonjour », ni « À l'attention de »), ni dans les emails ni dans la note LinkedIn : l'outil l'ajoute. Commence directement par la phrase qui dit qui écrit.",
       compte.source_constats === "site"
         ? "Les constats ont été observés sur le site de sa société."
         : "Les constats viennent de son profil LinkedIn (sa société n'a pas de site connu) : ne parle JAMAIS de « votre site » ; tu peux dire « votre profil ».",
@@ -194,7 +205,7 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
       data[k].corps = `${salutation(gabarit, contact as { prenom: string | null; nom: string })}\n\n${sansSalutation(sansDomaine(data[k].corps, compte.site_url, tous))}`;
       data[k].objet = sansDomaine(data[k].objet, compte.site_url, true);
     }
-    data.linkedin_note = sansDomaine(data.linkedin_note, compte.site_url, true);
+    data.linkedin_note = noteAvecSalutation(sansDomaine(data.linkedin_note, compte.site_url, true), gabarit === "generique" ? null : prenomUsuel(contact.prenom));
     const ctx = { prenom: gabarit === "generique" ? null : prenomUsuel(contact.prenom), constats, autres: `${l.offre_entree ?? ""} ${JSON.stringify(l.gabarit)} ${compte.entreprise ?? ""} ${l.marque ?? ""}`, // le nom de la société (« L4 LOGISTICS ») n'est pas un chiffre inventé
                   sansSite: compte.source_constats !== "site" };
     const controles: Record<string, Controle> = {
@@ -219,7 +230,7 @@ async function rediger(l: Record<string, any>, compte: Record<string, any>, cont
     // Relecture des phrases suspectes, filtrée mot à mot (mots anglais, déformés, collés, sans accents).
     relecture: "lot",
     // Qwen écrit plus long que la consigne : on vise sous le maximum (contrôlé ensuite par le code).
-    rappel: "Longueurs : j0 entre 55 et 75 mots (90 au grand maximum), objet de 3 à 7 mots, aucun lien ; j7 entre 40 et 55 mots (70 au maximum) ; j14 entre 25 et 40 mots (50 au maximum) ; note LinkedIn 200 caractères au plus ; script d'appel 3 à 5 phrases. Aucune salutation. Compte les mots avant de répondre.",
+    rappel: "Longueurs : j0 entre 55 et 75 mots (90 au grand maximum), objet de 3 à 7 mots, aucun lien ; j7 entre 40 et 55 mots (70 au maximum) ; j14 entre 25 et 40 mots (50 au maximum) ; note LinkedIn 180 caractères au plus (l'outil y ajoute la salutation) ; script d'appel 3 à 5 phrases. Aucune salutation. Compte les mots avant de répondre.",
   });
   const controles = finaliser(data);
   return { data, modele, controles };
