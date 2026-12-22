@@ -33,6 +33,7 @@ export function sansCJK<T>(x: T): T {
  */
 export function coupePropre(t: string, max: number): string {
   if (t.length < max - 2) return t;
+  t = t.slice(0, max); // le moteur ne borne plus forcément la longueur
   const fin = Math.max(t.lastIndexOf(". "), t.lastIndexOf(" ; "), t.lastIndexOf("! "), t.lastIndexOf("? "), t.endsWith(".") ? t.length - 1 : -1);
   let r = fin >= t.length * 0.6 ? t.slice(0, fin + 1) : t.slice(0, Math.max(t.lastIndexOf(" "), 1));
   const ouverte = r.lastIndexOf("("), fermee = r.lastIndexOf(")");
@@ -201,7 +202,20 @@ export function degenere(t: string): string | null {
 
 interface Flux { texte: string; fin: string; coupe: string | null }
 
+/**
+ * Sous Muse Glimmer (trooper, depuis le 2026-12-22) une réponse imposée (response_format) ne doit pas être
+ * streamée : le flux revient vide. Par défaut, appel non streamé ; BH_LLM_JSON_FLUX=1 rétablit le flux.
+ * La dégénérescence est alors jugée sur le texte complet.
+ */
+const JSON_EN_FLUX = process.env.BH_LLM_JSON_FLUX === "1";
+
 async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolean): Promise<{ choix: Flux[]; jetons: number }> {
+  if (!JSON_EN_FLUX) {
+    const r = await appel(corps, prioritaire);
+    const texte = String(r.choix.message.content ?? "");
+    if (!texte.trim()) throw new ErreurTransitoire(`LLM : réponse vide (${r.choix.finish_reason})`);
+    return { choix: [{ texte, fin: r.choix.finish_reason, coupe: degenere(texte) }], jetons: r.jetons };
+  }
   await jeton(prioritaire);
   const arret = new AbortController();
   const delai = setTimeout(() => arret.abort(), 300_000);
@@ -292,14 +306,18 @@ const trooper: FournisseurLLM = {
       if (contientCJK(utile) && !dernierEssai) { derniere = "caractères chinois, japonais ou coréens dans la sortie"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue; }
       if (contientCJK(utile)) console.warn("LLM dernier essai : caractères chinois gardés, relecture puis retrait");
       let brut: T | undefined;
-      try { brut = JSON.parse(utile) as T; } catch { /* traité plus bas */ }
+      try { brut = JSON.parse(utile) as T; } catch {
+        // JSON extrait du texte par l'adaptateur, plus garanti par le moteur : texte autour ou balises.
+        const a = utile.indexOf("{"), b = utile.lastIndexOf("}");
+        if (a >= 0 && b > a) try { brut = JSON.parse(utile.slice(a, b + 1)) as T; } catch { /* traité plus bas */ }
+      }
       // Livrable entier sans accents : nouvel essai plutôt qu'une relecture de chaque phrase.
       if (brut !== undefined && sortieSansAccents(brut) && essai < temperatures.length - 1) {
         derniere = "sortie écrite sans accents"; console.warn(`LLM essai ${essai + 1} : ${derniere}`); continue;
       }
       try {
         if (brut === undefined) throw new Error("JSON invalide");
-        return { data: sansCoupes(sansCJK(await relu(brut)), o.schema), jetons, modele: modeleCourant };
+        return { data: sansCoupes(sansCJK(await relu(completer(brut, o.schema) as T)), o.schema), jetons, modele: modeleCourant };
       } catch {
         // Sortie coupée (dégénérescence, troncature) : on garde ce qui a été écrit de valide.
         const repare = reparerJson(utile, o.schema);
