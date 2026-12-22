@@ -264,8 +264,8 @@ async function appelJsonFlux(corps: Record<string, unknown>, prioritaire: boolea
 }
 
 const BUDGET_REFLEXION = Number(process.env.BH_LLM_BUDGET_REFLEXION ?? 1000);
-/** Pénalité de répétition (contre les boucles du décodage contraint) ; 1 ou 0 = non envoyée. */
-const PENALITE_REPETITION = Number(process.env.BH_LLM_PENALITE_REPETITION ?? 1.05);
+/** Pénalité de répétition ; 1 ou 0 = non envoyée. Retirée sous Glimmer (2026-12-22) : plus de décodage contraint, et pas de gain mesuré (8 essais, anglicismes 4 avec contre 3 sans). */
+const PENALITE_REPETITION = Number(process.env.BH_LLM_PENALITE_REPETITION ?? 1);
 
 const trooper: FournisseurLLM = {
   async json<T>(o: { systeme: string; messages: Message[]; schema: object; maxTokens?: number; prioritaire?: boolean; reflexion?: boolean; relecture?: ModeRelecture }) {
