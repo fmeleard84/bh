@@ -29,7 +29,9 @@ export interface DonneesStrategie {
   canaux_retenus: { canal: string; pourquoi: string; moyens?: string[]; budget_mensuel_eur: number; indicateur: string; objectif_mensuel: number }[];
   canaux_ecartes: { canal: string; pourquoi: string }[];
   entonnoir: { objectif_clients: number; echeance: string; taux_contact_demo: number; taux_demo_client: number; cout_par_contact_eur: number;
-    demos_par_semaine_max: number; taille_marche_cible: number; bases: string[] };
+    demos_par_semaine_max: number; taille_marche_cible: number; bases: string[];
+    /** Clients déjà gagnés, comptés dans taille_marche_cible : ils ne sont plus à démarcher. */
+    clients_actuels?: number };
   budget_mensuel_total_eur: number;
   validation_canaux_payants?: ValidationCanal[];
   faisabilite: { atteignable: boolean; explication: string };
@@ -151,6 +153,70 @@ export function resumeSelonCalcul(resume: string, k: Entonnoir): string {
   return `${nettoye} ${explication}`.trim();
 }
 
+/**
+ * Doublons d'une liste de canaux (même nom, à la casse et aux espaces près) : le premier est gardé.
+ * Glimmer, en recopiant un JSON mal refermé, répétait un canal ou écartait trois fois « Google Ads » (2026-12-22).
+ */
+export function sansDoublons(l: Livrable): { livrable: Livrable; rectification: string | null } {
+  const d = l.donnees as unknown as DonneesStrategie | undefined;
+  if (!d) return { livrable: l, rectification: null };
+  const cle = (c: { canal?: string }) => String(c.canal ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const retires: string[] = [];
+  const unique = <T extends { canal?: string }>(xs: T[] | undefined): T[] | undefined => {
+    if (!Array.isArray(xs)) return xs;
+    const vus = new Set<string>();
+    return xs.filter((c) => { const k = cle(c); if (!k || !vus.has(k)) { vus.add(k); return true; } retires.push(c.canal ?? ""); return false; });
+  };
+  const retenus = unique(d.canaux_retenus), ecartes = unique(d.canaux_ecartes);
+  if (!retires.length) return { livrable: l, rectification: null };
+  return { livrable: { ...l, donnees: { ...l.donnees, canaux_retenus: retenus, canaux_ecartes: ecartes } as Livrable["donnees"] },
+    rectification: `Canal répété retiré : ${[...new Set(retires)].map((c) => `« ${c} »`).join(", ")}.` };
+}
+
+/**
+ * Taux de l'entonnoir relevé d'une version à l'autre sans chiffre réel pour le justifier : le modèle
+ * ajustait son hypothèse pour faire tenir le calcul (20 % → 25 %, 2026-12-22). Le code reprend le taux
+ * précédent ; le calcul dit ensuite honnêtement si l'objectif tient.
+ */
+export function tauxSansRelevement(l: Livrable, precedent: Livrable | undefined): { livrable: Livrable; rectification: string | null } {
+  const d = l.donnees as unknown as DonneesStrategie | undefined, p = precedent?.donnees as unknown as DonneesStrategie | undefined;
+  if (!d?.entonnoir || !p?.entonnoir) return { livrable: l, rectification: null };
+  // Relèvement permis seulement si la révision apporte une base nouvelle qui cite un chiffre réel (propriétaire, mesure).
+  const anciennes = new Set(p.entonnoir.bases ?? []);
+  if (tauxJustifie((d.entonnoir.bases ?? []).filter((x) => !anciennes.has(x)))) return { livrable: l, rectification: null };
+  const e = { ...d.entonnoir }; const faits: string[] = [];
+  for (const [t, nom] of [["taux_contact_demo", "contact → démo"], ["taux_demo_client", "démo → client"]] as const) {
+    const avant = Number(p.entonnoir[t]), apres = Number(e[t]);
+    if (avant > 0 && avant <= 1 && apres > avant * 1.001) { e[t] = avant; faits.push(`${nom} ${pourcent(apres)} ramené à ${pourcent(avant)}`); }
+  }
+  if (!faits.length) return { livrable: l, rectification: null };
+  return { livrable: { ...l, donnees: { ...l.donnees, entonnoir: e } as Livrable["donnees"] },
+    rectification: `Taux relevé sans chiffre réel pour le justifier, repris de la version précédente : ${faits.join(", ")}.` };
+}
+const pourcent = (x: number) => `${(Math.round(x * 1000) / 10).toLocaleString("fr-FR")} %`;
+
+/**
+ * Repères donnés au stratège avant qu'il chiffre l'entonnoir : la date, les comptages du registre et
+ * les règles que le code vérifiera. Sans eux, Glimmer raisonnait sur deux ans et visait plus de
+ * contacts que le marché n'en compte (5 sorties sur 5, 2026-12-22).
+ */
+export function reperesEntonnoir(mesures: { type: string; statut: string; entree: Record<string, unknown>; resultat: unknown }[], maintenant = new Date()): string {
+  const comptages = mesures.filter((m) => m.type === "comptage_entreprises" && m.statut === "mesure")
+    .map((m) => ({ total: Number((m.resultat as { total?: number })?.total), entree: m.entree }))
+    .filter((m) => m.total > 0)
+    .map((m) => `- ${m.total.toLocaleString("fr-FR")} entreprises (${Object.entries(m.entree).map(([k, v]) => `${k} : ${Array.isArray(v) ? v.join(", ") : v}`).join(" ; ")})`);
+  return [
+    `Repères calculés par BH pour l'entonnoir (le code le recalcule ensuite avec ces règles) :`,
+    `- nous sommes le ${maintenant.toISOString().slice(0, 10)} ; l'horizon est l'échéance du profil, jamais au-delà : compte les semaines d'ici là ;`,
+    comptages.length ? `- comptages au registre pendant ta mission :\n${comptages.join("\n")}` : "- aucun comptage au registre pendant ta mission : estime le marché et dis-le dans « bases » ;",
+    `- « clients_actuels » : le nombre de clients actuels du profil, déjà comptés dans le marché ; il reste taille_marche_cible − clients_actuels comptes à démarcher ;`,
+    `- démos nécessaires = objectif_clients ÷ taux_demo_client ; elles ne dépassent pas demos_par_semaine_max × semaines d'ici l'échéance ;`,
+    `- contacts nécessaires = démos nécessaires ÷ taux_contact_demo ; ils ne dépassent pas la moitié des comptes restant à démarcher ;`,
+    `- taux contact → démo : 2 à 10 % en prospection B2B ; au-delà de ${Math.round(TAUX_CONTACT_DEMO_MAX * 100)} %, refusé sans chiffre réel du propriétaire sur ce taux ;`,
+    `- si l'objectif ne tient pas, ne relève pas les taux pour le faire tenir : dis qu'il n'est pas atteignable tel quel et ce qu'il faudrait.`,
+  ].join("\n");
+}
+
 /** Entonnoir recalculé par le code, avec les raisons d'impossibilité. */
 export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()): Entonnoir {
   const e = d.entonnoir;
@@ -191,13 +257,18 @@ export function calculerEntonnoir(d: DonneesStrategie, maintenant = new Date()):
   const contacts = contactsPayants + contactsMain;
   const contactsMainSemaine = Number.isFinite(contactsMain) && semaines > 0 ? Math.ceil(contactsMain / semaines) : 0;
   const budgetDisponible = d.budget_mensuel_total_eur * Math.max(mois, 1);
-  const saturation = e.taille_marche_cible > 0 ? contacts / e.taille_marche_cible : null;
+  // Le marché compté au registre contient les clients actuels : on ne démarche que les autres.
+  const dejaClients = Number(e.clients_actuels) > 0 && Number(e.clients_actuels) < e.taille_marche_cible ? Math.round(Number(e.clients_actuels)) : 0;
+  const restants = e.taille_marche_cible - dejaClients;
+  const saturation = restants > 0 ? contacts / restants : null;
   const raisons: string[] = [];
   if (!fin) raisons.push(`échéance illisible (« ${e.echeance} ») : format AAAA-MM-JJ attendu`);
   else if (!semaines) raisons.push(`échéance dépassée (${e.echeance}, nous sommes le ${maintenant.toISOString().slice(0, 10)})`);
   if (demos > capacite) raisons.push(`${Number.isFinite(demos) ? demos : "∞"} démos nécessaires pour ${clients} clients, capacité de ${capacite} démos d'ici l'échéance`);
   if (budgetNecessaire > budgetDisponible * 1.05) raisons.push(`${Math.round(budgetNecessaire)} € nécessaires pour ${contactsPayants} contacts obtenus par la publicité, ${Math.round(budgetDisponible)} € disponibles d'ici l'échéance`);
-  if (saturation !== null && saturation > 0.5) raisons.push(`${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
+  if (saturation !== null && saturation > 0.5) raisons.push(dejaClients
+    ? `${contacts} contacts nécessaires pour ${restants} comptes restant à démarcher (${e.taille_marche_cible} au marché moins ${dejaClients} clients actuels) : plus de la moitié de ce qui reste`
+    : `${contacts} contacts nécessaires pour un marché de ${e.taille_marche_cible} : plus de la moitié du marché`);
   // Le plan lui-même : les objectifs mensuels des canaux qui visent des rendez-vous ou des démos
   // doivent produire, d'ici l'échéance, les démos que l'entonnoir exige.
   const prevues = canauxDemos.length || rythme > 0 ? Math.floor(rythme * mois) : null;
@@ -264,7 +335,7 @@ export function controlerStrategie(l: Livrable, budgetAnnonce: number | null): {
       problemes.push(`Canal « ${c.canal} » : indicateur de vanité (${c.indicateur}) ; donne un indicateur de résultat (rendez-vous, démos, clients).`);
     }
   }
-  if (e.taux_contact_demo > TAUX_CONTACT_DEMO_MAX && !/propri[ée]taire|mesur|r[ée]el|constat/i.test((e.bases ?? []).join(" ")))
+  if (e.taux_contact_demo > TAUX_CONTACT_DEMO_MAX && !tauxJustifie(e.bases ?? []))
     problemes.push(`Entonnoir : ${Math.round(e.taux_contact_demo * 100)} % des contacts deviendraient des démos ; en prospection B2B, c'est plutôt 2 à 10 %. Reprends un taux prudent, ou cite dans « bases » le chiffre réel du propriétaire qui le justifie.`);
   // Le coût par contact ne sert qu'aux régies payantes sans mesure : les autres ont leurs leads et rendez-vous mesurés.
   const regiesSansMesure = (d.canaux_retenus ?? []).filter((c) => (c.budget_mensuel_eur ?? 0) > 0 && (c.moyens ?? []).some((m) => REGIES_PAYANTES.includes(m))
@@ -301,6 +372,15 @@ const ECART_FAISABILITE = "Tu annonces l'objectif atteignable";
 const REGIES_PAYANTES = ["linkedin_ads", "google_ads", "chatgpt_ads", "meta_ads"];
 /** Au-delà, un taux contact → démo doit venir d'un chiffre réel du propriétaire. */
 const TAUX_CONTACT_DEMO_MAX = 0.25;
+/**
+ * Un taux est justifié par une base qui parle du taux lui-même et cite un chiffre réel (propriétaire, mesure,
+ * constat), sans le dire hypothèse. Avant, « propriétaire » n'importe où dans les bases (« capacité selon le
+ * profil propriétaire ») suffisait : Glimmer passait à 50 % contact → démo pour tenir le marché (2026-12-22).
+ */
+export function tauxJustifie(bases: string[]): boolean {
+  return bases.some((b) => /taux|contact\S*\s*(?:→|->|vers|en)\s*d[ée]mo|d[ée]mo\S*\s*(?:→|->|vers|en)\s*client|\d\s*%/i.test(b)
+    && /propri[ée]taire|mesur|r[ée]el|constat/i.test(b) && !/hypoth|[àa] tester|non (?:prouv|sourc|mesur)|suppos|estim/i.test(b));
+}
 const DIRECTS = ["prospection_directe", "signaux_achat", "reseau_proprietaire", "telephone"];
 
 /** Régies payantes et la mesure qui les justifie. */

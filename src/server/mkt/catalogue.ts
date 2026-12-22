@@ -66,7 +66,7 @@ export const CATALOGUE: DefinitionAgent[] = [
     politique: { escalade_proprietaire: false },
   },
   {
-    slug: "marketing-strategist", version: "1.11.0", nom: "Stratège marketing", categorie: "Stratégie",
+    slug: "marketing-strategist", version: "1.12.0", nom: "Stratège marketing", categorie: "Stratégie",
     specialite: "Stratégie d'acquisition chiffrée : canaux retenus et écartés, budget, entonnoir, plan de tests",
     competences: ["arbitrage de canaux", "entonnoir chiffré", "budget", "plan de tests"],
     outils: ["compter_entreprises", "volumes_recherche", "audience_linkedin", "recherche_web", "lire_page"],
@@ -84,7 +84,7 @@ export const CATALOGUE: DefinitionAgent[] = [
       canaux_ecartes: arr(obj({ canal: T(140), pourquoi: S }), 6),
       entonnoir: obj({
         objectif_clients: N, echeance: { type: "string", pattern: "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$" }, taux_contact_demo: N, taux_demo_client: N, cout_par_contact_eur: N,
-        demos_par_semaine_max: N, taille_marche_cible: N, bases: arr(S, 6),
+        demos_par_semaine_max: N, taille_marche_cible: N, clients_actuels: N, bases: arr(S, 6),
       }),
       budget_mensuel_total_eur: N,
       // Chaque régie payante envisagée (retenue ou écartée) : mesurée, puis jugée.

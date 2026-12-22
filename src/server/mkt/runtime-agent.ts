@@ -11,7 +11,7 @@ import { definitions, outil } from "./outils";
 import { ErreurBloquante, ErreurDefinitive, enregistrerExecuteur, type Contexte, type Issue } from "./orchestrateur";
 import { signaler } from "./evenements";
 import { alignerCiblagesLinkedin, alignerValidationLinkedin, controlerPlanGoogle, controlerPlanLinkedin, controlerValidationCanaux, type MesureEnregistree } from "./controles-mesures";
-import { controlerStrategie, montantMensuel, proposerStrategie, rectifierFaisabilite, reprendreManquants, type DonneesStrategie, type Entonnoir } from "./strategie";
+import { controlerStrategie, montantMensuel, proposerStrategie, rectifierFaisabilite, reprendreManquants, reperesEntonnoir, sansDoublons, tauxSansRelevement, type DonneesStrategie, type Entonnoir } from "./strategie";
 import { ESSAIS_EQUIPE, controlerCible, controlerContenus, enregistrerContenus, enregistrerPropositionCible } from "./equipe";
 import { controlerPlan, plafondCanal, proposerCampagnes } from "./campagnes";
 import { PLATEFORME_DU_SPECIALISTE } from "./plateformes";
@@ -309,8 +309,9 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     // pages lues ; « uniquement ce que tu as lu » le laissait vide à chaque version (TTGG, 2026-12-09).
     const sourcesStrategie = v.slug === "marketing-strategist"
       ? " Le profil de l'entreprise (réponses du propriétaire) compte comme source : « diagnostic_achat » (en commençant par « comment_ils_achetent », à partir des clients actuels, du cycle de vente et des freins) et « economie » se remplissent toujours, en hypothèse dite si besoin." : "";
+    const reperes = v.slug === "marketing-strategist" ? `\n\n${reperesEntonnoir(mesures)}` : "";
     const donnees = await morceau<{ donnees: Record<string, unknown> }>(n, "donnees", schemaDonnees(v.schema_donnees), 3500,
-      `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRemplis les données structurées de ton livrable, uniquement avec ce que tu as lu (« non affiché » ou liste vide sinon).${sourcesStrategie}`);
+      `${aCorriger}Tes constats :\n${JSON.stringify(constats)}\n\nRemplis les données structurées de ton livrable, uniquement avec ce que tu as lu (« non affiché » ou liste vide sinon).${sourcesStrategie}${reperes}`);
     // Filet : diagnostic encore vide, un appel court ne rédige que lui.
     const diag = (donnees.donnees as { diagnostic_achat?: { comment_ils_achetent?: string } }).diagnostic_achat;
     const schemaDiag = (v.schema_donnees as { properties?: Record<string, object> }).properties?.diagnostic_achat;
@@ -322,6 +323,13 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     }
     return { ...constats, ...analyse, donnees: donnees.donnees };
   };
+  // Stratège : canaux répétés retirés, taux relevés sans chiffre réel repris de la version précédente (rectifications jointes).
+  const nettoyer = (l: Livrable, precedent?: Livrable): { livrable: Livrable; rectifications: string[] } => {
+    if (v.slug !== "marketing-strategist") return { livrable: l, rectifications: [] };
+    const a = sansDoublons(l), b = tauxSansRelevement(a.livrable, precedent);
+    return { livrable: b.livrable, rectifications: [a.rectification, b.rectification].filter((x): x is string => !!x) };
+  };
+  const avecRectifications = (c: ResultatControle, r: string[]): ResultatControle => r.length ? { ...c, rectifications: [...r, ...(c.rectifications ?? [])] } : c;
   // Dernière version conforme aux contrôles : si une révision ultérieure régresse, c'est elle qui est soumise.
   let conforme: { n: number; l: Livrable; c: ResultatControle } | null = null;
   const enregistrer = async (n: number, l: Livrable, c: ResultatControle) => {
@@ -391,17 +399,19 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     return ajout.length ? { ...l, questions_ouvertes: [...ajout, ...(l.questions_ouvertes ?? [])] } : l;
   };
   let n = 1;
-  let livrable = await rediger(n, []);
-  let controle = await avecCible(n, livrable, controlerTout(livrable, lues));
+  const premier = nettoyer(await rediger(n, []));
+  let livrable = premier.livrable;
+  let controle = await avecCible(n, livrable, avecRectifications(controlerTout(livrable, lues), premier.rectifications));
   await enregistrer(n, livrable, controle);
   if (!controle.ok) {
     const verifiees = await verifierCitations(n, livrable);
     await remesurer(n, controle.problemes);
     n++;
     const avantRevision = livrable;
-    livrable = await rediger(n, [...controle.problemes,
-      ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined, regie === "linkedin_ads" ? { mesures, marche } : undefined));
+    const r1 = nettoyer(await rediger(n, [...controle.problemes,
+      ...(verifiees ? ["Les pages que tu avais citées sans les lire, et les sites des concurrents, ont été lus pour toi (texte ci-dessus) : garde un fait seulement si la page le soutient, sinon classe-le en hypothèse ; reprends l'offre et les prix des concurrents depuis leur propre site, et cite-le."] : [])]), avantRevision);
+    ({ livrable, controle } = rectifierSiBesoin(r1.livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined, regie === "linkedin_ads" ? { mesures, marche } : undefined));
+    controle = avecRectifications(controle, r1.rectifications);
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
   }
@@ -423,8 +433,9 @@ async function executerAgent(ctx: Contexte): Promise<Issue> {
     await remesurer(n, controle.problemes);
     n++;
     const avantRevision = livrable;
-    livrable = await rediger(n, [...revue.a_corriger, ...controle.problemes]);
-    ({ livrable, controle } = rectifierSiBesoin(livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined, regie === "linkedin_ads" ? { mesures, marche } : undefined));
+    const r2 = nettoyer(await rediger(n, [...revue.a_corriger, ...controle.problemes]), avantRevision);
+    ({ livrable, controle } = rectifierSiBesoin(r2.livrable, lues, controlerTout, v.slug === "marketing-strategist" ? { precedent: avantRevision, mesures } : undefined, regie === "linkedin_ads" ? { mesures, marche } : undefined));
+    controle = avecRectifications(controle, r2.rectifications);
     controle = await avecCible(n, livrable, controle);
     await enregistrer(n, livrable, controle);
     revue = await revoir(2);
